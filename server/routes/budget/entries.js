@@ -7,7 +7,6 @@ import express from 'express';
 import { validateRequest } from '../../api/validate-request.ts';
 import { SAVINGS_CHART_CATEGORY } from '../../../public/utils/budget-chart-category.js';
 import { transferPair, mirrorTransfer, deleteTransfer } from '../../services/budget-transfers.js';
-import { createLogger } from '../../logger.js';
 import * as db from '../../db.js';
 import { str, oneOf, date as validateDate, num, rrule, MAX_TITLE, MONTH_RE } from '../../middleware/validate.js';
 import { normalizeBudgetVisibility, BUDGET_MASKED_CATEGORY } from '../../authorize/index.ts';
@@ -32,8 +31,19 @@ import {
   expectedSubscriptionEntries, expectedSubscriptionTotals,
 } from '../../services/subscription-budget-projection.js';
 
-const log = createLogger('Budget');
 const router = express.Router();
+
+/**
+ * A path id as the number the schema checked: plain decimal digits with an
+ * optional minus, at most MAX_PATH_ID (validateRequest(), #2810). `0`, `-0`
+ * and `-1` find no entry (404), a leading zero reaches the row.
+ * @param {any} req
+ * @param {string} [name]
+ * @returns {number}
+ */
+function pathId(req, name = 'id') {
+  return Number(req.params[name]);
+}
 
 /**
  * "Alle N" (#636): ganze Zahl in [1, MAX_INTERVAL_COUNT].
@@ -62,8 +72,7 @@ function intervalCountCheck(value) {
  * Kontoauszug sprach also ueber andere Buchungen als die Liste darunter.
  */
 router.get('/summary', validateRequest(), (req, res) => {
-  try {
-    // The default month is a household-calendar question, not a UTC one.
+  // The default month is a household-calendar question, not a UTC one.
     // Keep the summary and list on the same local period at month boundaries.
     const month = req.query.month || todayKey(db.get()).slice(0, 7);
 
@@ -144,7 +153,7 @@ router.get('/summary', validateRequest(), (req, res) => {
       from, to, filter: expectedSubscriptionFilter(req), accountId: accountFiltered ? accountId : null,
     });
 
-    res.json({
+  res.json({
       data: {
         month,
         income:     totals.income   || 0,
@@ -168,11 +177,7 @@ router.get('/summary', validateRequest(), (req, res) => {
           ...(expected.omitted ? { expected_omitted: true } : {}),
         },
       },
-    });
-  } catch (err) {
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
+  });
 });
 
 /**
@@ -193,8 +198,7 @@ export function resolveExportRange({ from, to, month }) {
  * Response: text/csv
  */
 router.get('/export', validateRequest(), (req, res) => {
-  try {
-    const { from, to } = resolveExportRange(req.query);
+  const { from, to } = resolveExportRange(req.query);
     const filename = (DATE_RE.test(req.query.from || '') && DATE_RE.test(req.query.to || ''))
       ? `budget-${from}_${to}.csv`
       : `budget-${req.query.month || thisMonthLocalKey()}.csv`;
@@ -255,11 +259,7 @@ router.get('/export', validateRequest(), (req, res) => {
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send('﻿' + header + rows); // BOM für Excel
-  } catch (err) {
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
+  res.send('﻿' + header + rows); // BOM für Excel
 });
 
 /* SUCHE IM HAUPTBUCH (Re-Critique 2026-09-27, C6).
@@ -286,8 +286,7 @@ const LEDGER_SEARCH_MAX_LENGTH = 100;
  * Response: { data: Entry[] }  |  { data: Entry[], meta: { query, limit, truncated } }
  */
 router.get('/', validateRequest(), (req, res) => {
-  try {
-    if (req.query.q !== undefined && !req.query.loan_id) return searchEntries(req, res);
+  if (req.query.q !== undefined && !req.query.loan_id) return searchEntries(req, res);
     // Match the summary above: the default follows the household timezone.
     const month = req.query.month || todayKey(db.get()).slice(0, 7);
     const loanId = req.query.loan_id ? parseInt(req.query.loan_id, 10) : null;
@@ -390,16 +389,12 @@ router.get('/', validateRequest(), (req, res) => {
     // Maske einer fremden 'shared_amount'-Rate weg (#659). Auf die maskierte
     // Sicht gefiltert passt eine solche Rate deshalb zu keinem Darlehen - sonst
     // verriete die Treffermenge, wofuer das Geld war.
-    res.json({
+  res.json({
       data: loanId ? masked.filter((row) => !row.details_hidden) : masked,
       // Nur wenn die Gesamtgrenze der Projektion gegriffen hat: die Liste
       // traegt dann keine erwartete Abo-Zeile und sagt es.
       ...(expectedOmitted ? { meta: { expected_omitted: true } } : {}),
-    });
-  } catch (err) {
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
+  });
 });
 
 function searchEntries(req, res) {
@@ -531,8 +526,7 @@ router.post('/', validateRequest(), (req, res) => {
   } catch (err) {
     if (sendDocumentDeletionConflict(res, err)) return;
     if (sendDocumentLinkRefusal(res, err)) return;
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
+    throw err;
   }
 });
 
@@ -546,8 +540,7 @@ router.post('/', validateRequest(), (req, res) => {
  * Response: { data: Anker-Buchung + series: Definition | null }
  */
 router.put('/:id/series', validateRequest(), (req, res) => {
-  try {
-    const id    = parseInt(req.params.id, 10);
+  const id    = pathId(req);
     const entry = db.get().prepare('SELECT * FROM budget_entries WHERE id = ?').get(id);
     if (!entry) return res.status(404).json({ error: 'Entry not found', code: 404 });
     if (!mayEdit(req, entry) || (entry.transfer_entry_id && !mayEdit(req, transferPair(db.get(), entry)))) return res.status(403).json({ error: 'You cannot modify this entry.', code: 403 });
@@ -864,10 +857,6 @@ router.put('/:id/series', validateRequest(), (req, res) => {
       series: definition,
       attachments: attachmentsFor(parentId, documentViewer(req)),
     } });
-  } catch (err) {
-    log.error('PUT /budget/:id/series error:', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
 });
 
 /**
@@ -876,8 +865,7 @@ router.put('/:id/series', validateRequest(), (req, res) => {
  * Response: 204 No Content
  */
 router.delete('/:id/series', validateRequest(), (req, res) => {
-  try {
-    const id    = parseInt(req.params.id, 10);
+  const id    = pathId(req);
     const entry = db.get().prepare('SELECT * FROM budget_entries WHERE id = ?').get(id);
     if (!entry) return res.status(404).json({ error: 'Entry not found', code: 404 });
     if (!mayEdit(req, entry) || (entry.transfer_entry_id && !mayEdit(req, transferPair(db.get(), entry)))) return res.status(403).json({ error: 'You cannot modify this entry.', code: 403 });
@@ -897,10 +885,6 @@ router.delete('/:id/series', validateRequest(), (req, res) => {
     })();
 
     res.status(204).end();
-  } catch (err) {
-    log.error('DELETE /budget/:id/series error:', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
 });
 
 /**
@@ -911,7 +895,7 @@ router.delete('/:id/series', validateRequest(), (req, res) => {
  */
 router.put('/:id', validateRequest(), (req, res) => {
   try {
-    const id    = parseInt(req.params.id, 10);
+    const id    = pathId(req);
     const entry = db.get().prepare('SELECT * FROM budget_entries WHERE id = ?').get(id);
     if (!entry) return res.status(404).json({ error: 'Entry not found', code: 404 });
     if (!mayEdit(req, entry) || (entry.transfer_entry_id && !mayEdit(req, transferPair(db.get(), entry)))) return res.status(403).json({ error: 'You cannot modify this entry.', code: 403 });
@@ -1144,8 +1128,7 @@ router.put('/:id', validateRequest(), (req, res) => {
   } catch (err) {
     if (sendDocumentDeletionConflict(res, err)) return;
     if (sendDocumentLinkRefusal(res, err)) return;
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
+    throw err;
   }
 });
 
@@ -1161,8 +1144,7 @@ router.put('/:id', validateRequest(), (req, res) => {
  * Kontoauszug stehen lassen, um die es geht.
  */
 router.patch('/:id/confirm', validateRequest(), (req, res) => {
-  try {
-    const id    = parseInt(req.params.id, 10);
+  const id    = pathId(req);
     const entry = db.get().prepare('SELECT * FROM budget_entries WHERE id = ?').get(id);
     if (!entry) return res.status(404).json({ error: 'Entry not found', code: 404 });
     if (!mayEdit(req, entry) || (entry.transfer_entry_id && !mayEdit(req, transferPair(db.get(), entry)))) return res.status(403).json({ error: 'You cannot modify this entry.', code: 403 });
@@ -1201,10 +1183,6 @@ router.patch('/:id/confirm', validateRequest(), (req, res) => {
 
     const updated = entryWithLoanMeta(id);
     res.json({ data: { ...updated, attachments: attachmentsFor(id, documentViewer(req)) } });
-  } catch (err) {
-    log.error('PATCH /budget/:id/confirm error:', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
 });
 
 /**
@@ -1213,8 +1191,7 @@ router.patch('/:id/confirm', validateRequest(), (req, res) => {
  * Response: 204 No Content
  */
 router.delete('/:id', validateRequest(), (req, res) => {
-  try {
-    const id    = parseInt(req.params.id, 10);
+  const id    = pathId(req);
     const entry = db.get().prepare('SELECT * FROM budget_entries WHERE id = ?').get(id);
     if (!entry) return res.status(404).json({ error: 'Entry not found', code: 404 });
     if (!mayEdit(req, entry) || (entry.transfer_entry_id && !mayEdit(req, transferPair(db.get(), entry)))) return res.status(403).json({ error: 'You cannot modify this entry.', code: 403 });
@@ -1247,10 +1224,6 @@ router.delete('/:id', validateRequest(), (req, res) => {
     }
 
     res.status(204).end();
-  } catch (err) {
-    log.error('', err);
-    res.status(500).json({ error: 'Internal error', code: 500 });
-  }
 });
 
 export default router;
