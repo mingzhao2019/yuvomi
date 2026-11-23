@@ -47,6 +47,9 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
   校验和常见客户端的协议容错。
 - Yuvomi 负责权限、数据模型、提醒和重复规则的语义。任何客户端分叉只能修复表示层
   或已确认的客户端错误，不能让同一条 RFC RRULE 在不同客户端得到不同业务含义。
+- 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile，并通过
+  内部适配器传递；当前 profile 只做观测和路由提示，不改变权限、重复规则或完成语义。
+  新的客户端分叉必须先记录真实请求样本和 focused regression test。
 - 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
   Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
   观察结果、兼容字段、回归用例和是否只读。

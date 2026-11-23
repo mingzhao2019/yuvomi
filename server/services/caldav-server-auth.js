@@ -46,11 +46,21 @@ function parseBasicAuthorization(value) {
 }
 
 /**
- * Detects only a compatibility profile.  It is an input to future, narrowly
+ * Detects only a compatibility profile. It is an input to future, narrowly
  * scoped representation quirks; RFC semantics must never depend on this value.
+ *
+ * Some Apple/Android clients do not use a browser-like User-Agent. Keep the
+ * optional header map deliberately small and untrusted: it is only a routing
+ * hint, never an authorization or data-model decision.
  */
-function detectCaldavClientProfile(userAgent = '') {
-  const ua = String(userAgent).toLowerCase();
+function detectCaldavClientProfile(userAgent = '', requestHeaders = {}) {
+  const headerSignals = [
+    requestHeaders['x-client'],
+    requestHeaders['x-client-name'],
+    requestHeaders['x-app-name'],
+    requestHeaders['x-ical-client'],
+  ].filter(Boolean).join(' ');
+  const ua = `${String(userAgent)} ${headerSignals}`.toLowerCase();
   if (ua.includes('feishu') || ua.includes('lark')) return 'feishu';
   if (ua.includes('davx5')) return 'davx5';
   if (ua.includes('tasks.org')) return 'tasks-org';
@@ -59,7 +69,8 @@ function detectCaldavClientProfile(userAgent = '') {
   if (ua.includes('thunderbird') || ua.includes('lightning')) return 'thunderbird';
   if (ua.includes('em client')) return 'em-client';
   if (ua.includes('outlook')) return 'outlook';
-  if (ua.includes('mac os') || ua.includes('iphone') || ua.includes('ipad') || ua.includes('ios')) return 'apple';
+  if (ua.includes('calendaragent') || ua.includes('dataaccessd') || ua.includes('icloud')
+    || ua.includes('mac os') || ua.includes('iphone') || ua.includes('ipad') || ua.includes('ios')) return 'apple';
   if (ua.includes('android')) return 'android';
   return 'generic';
 }
@@ -125,7 +136,7 @@ export async function authenticateCaldavRequest(req, { touch = true } = {}) {
     accountUsername: row.account_username,
     displayName: row.display_name,
     role: row.role,
-    profile: detectCaldavClientProfile(req.headers['user-agent']),
+    profile: detectCaldavClientProfile(req.headers['user-agent'], req.headers),
   };
 }
 

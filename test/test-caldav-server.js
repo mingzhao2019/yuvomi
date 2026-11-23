@@ -475,6 +475,12 @@ test('authentication accepts only enabled, non-revoked app passwords and exposes
   assert.equal(revoked.status, 401);
 });
 
+test('client profile detection accepts native Apple headers without changing authorization semantics', () => {
+  assert.equal(auth.detectCaldavClientProfile('CalendarAgent/1.0'), 'apple');
+  assert.equal(auth.detectCaldavClientProfile('unknown/1.0', { 'x-client-name': 'Tasks.org' }), 'tasks-org');
+  assert.equal(auth.detectCaldavClientProfile('unknown/1.0'), 'generic');
+});
+
 test('deleting a server object removes its local task/event and records sync state', () => {
   const object = store.getObject(userId, calendarKey(), 'from-client.ics').object;
   const before = store.syncObjects(userId, calendarKey(), '').token;
