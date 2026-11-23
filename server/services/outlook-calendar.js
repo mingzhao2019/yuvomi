@@ -2495,6 +2495,7 @@ export {
   graphPath,
   rruleToGraphRecurrence,
   graphRecurrenceToRRule,
+  ReauthRequiredError,
 };
 
 export const __test = {
