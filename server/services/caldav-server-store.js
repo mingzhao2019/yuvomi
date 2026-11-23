@@ -438,6 +438,51 @@ function appendEventComponent(raw, lines) {
   return `${normalized.slice(0, at)}\\r\\n${component}${marker}${normalized.slice(at + marker.length)}`;
 }
 
+function fullTodoComponents(raw) {
+  return [...normalizeIcs(raw).matchAll(/BEGIN:VTODO[\s\S]*?END:VTODO\r?\n?/gi)]
+    .map((match) => match[0]);
+}
+
+function appendTodoComponent(raw, component) {
+  const normalized = normalizeIcs(raw);
+  const marker = '\r\nEND:VCALENDAR\r\n';
+  const at = normalized.toUpperCase().lastIndexOf(marker);
+  if (at < 0) throw new CaldavStoreError(400, 'Calendar object has no END:VCALENDAR.', 'caldav_invalid_calendar');
+  const clean = String(component).replace(/\r?\n$/, '');
+  return `${normalized.slice(0, at)}\r\n${clean}${marker}${normalized.slice(at + marker.length)}`;
+}
+
+/**
+ * Merge a partial VTODO PUT that contains only recurrence exceptions into the
+ * last complete object. RFC clients normally send the whole resource, but
+ * several reminder clients update an exception component on its own. The
+ * merge is deliberately limited to same-UID RECURRENCE-ID components; it is
+ * never used for a master PUT, where the incoming resource remains authoritative.
+ */
+function mergeTodoOverrides(existingRaw, incomingRaw) {
+  let merged = normalizeIcs(existingRaw);
+  for (const incoming of fullTodoComponents(incomingRaw)) {
+    const uid = uidFromIcsComponent(incoming);
+    const recurrenceId = recurrenceKeyFromIcsComponent(incoming);
+    if (!uid || !recurrenceId) {
+      throw new CaldavStoreError(
+        400,
+        'A partial VTODO PUT must contain UID and RECURRENCE-ID.',
+        'caldav_invalid_recurrence_id',
+      );
+    }
+    let replaced = false;
+    merged = merged.replace(/BEGIN:VTODO[\s\S]*?END:VTODO\r?\n?/gi, (current) => {
+      if (uidFromIcsComponent(current) !== uid
+        || recurrenceKeyFromIcsComponent(current) !== recurrenceId) return current;
+      replaced = true;
+      return incoming.endsWith('\r\n') ? incoming : `${incoming}\r\n`;
+    });
+    if (!replaced) merged = appendTodoComponent(merged, incoming);
+  }
+  return merged;
+}
+
 function eventOverrideSnapshot(database, source, info, raw) {
   const feedZone = resolveFeedZone(householdTimeZone(database));
   const master = source.row;
@@ -641,7 +686,7 @@ function parseEventSetForWrite(raw, info) {
   return { master, overrides };
 }
 
-function parseTodoForWrite(raw, info) {
+function parseTodoForWrite(raw, info, existingRaw = null) {
   if (info.component !== 'VTODO' || componentCount(raw, 'VTODO') < 1 || componentCount(raw, 'VEVENT') !== 0) {
     throw new CaldavStoreError(400, 'Expected one or more VTODO components.', 'caldav_invalid_vtodo');
   }
@@ -651,6 +696,24 @@ function parseTodoForWrite(raw, info) {
     throw new CaldavStoreError(400, 'Every VTODO must have a UID and valid properties.', 'caldav_invalid_vtodo');
   }
   const masters = todos.filter((todo) => !todo.override);
+  if (masters.length === 0 && todos.length > 0 && todos.every((todo) => todo.override)) {
+    if (!existingRaw) {
+      throw new CaldavStoreError(
+        400,
+        'A VTODO recurrence exception requires an existing master object.',
+        'caldav_invalid_recurrence_id',
+      );
+    }
+    const existing = parseTodoForWrite(existingRaw, info);
+    if (todos.some((todo) => todo.uid !== existing.uid)) {
+      throw new CaldavStoreError(
+        400,
+        'A partial VTODO PUT must use the existing master UID.',
+        'caldav_uid_mismatch',
+      );
+    }
+    return parseTodoForWrite(mergeTodoOverrides(existingRaw, raw), info);
+  }
   if (masters.length !== 1) {
     throw new CaldavStoreError(
       400,
@@ -704,7 +767,7 @@ function parseTodoForWrite(raw, info) {
   // The local task model has one row per logical task and does not yet expose
   // per-occurrence VTODO edits. Keep the complete client object in the raw
   // snapshot instead of flattening exceptions into a fake task recurrence.
-  return master;
+  return { ...master, raw: normalizeIcs(raw) };
 }
 
 function ensureIfMatch(existing, ifMatch, ifNoneMatch) {
@@ -972,7 +1035,9 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
   ensureIfMatch(existing, ifMatch, ifNoneMatch);
   const eventSet = info.component === 'VEVENT' ? parseEventSetForWrite(raw, info) : null;
   const event = eventSet?.master || null;
-  const todo = info.component === 'VTODO' ? parseTodoForWrite(raw, info) : null;
+  const todo = info.component === 'VTODO'
+    ? parseTodoForWrite(raw, info, existing?.raw_ics || null)
+    : null;
   const uid = event?.uid || todo?.uid;
   const targetHref = objectHref(href, uid);
   const byUid = database.prepare(
@@ -1078,7 +1143,7 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
       entity_type: entityType,
       entity_id: entityId,
       uid,
-      raw_ics: raw,
+      raw_ics: todo.raw || raw,
     }));
     const etag = etagFor(storedRaw);
     const lastModified = httpDate();

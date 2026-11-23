@@ -120,6 +120,28 @@ function recurringTodoIcs({ uid = 'todo-series@test', includeExceptions = true }
   ].join('\r\n');
 }
 
+function todoOverrideIcs({
+  uid = 'todo-series@test',
+  recurrenceId = '20261201T170000Z',
+  summary = '单独更新的采购',
+} = {}) {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//VTODO Partial Test//EN',
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    `RECURRENCE-ID:${recurrenceId}`,
+    `SUMMARY:${summary}`,
+    'DUE:20261203T190000Z',
+    'STATUS:NEEDS-ACTION',
+    'X-CLIENT-PARTIAL:keep-me',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
 function seriesEventIcs({ uid = 'series-1@test', includeOverride = true } = {}) {
   const master = [
     'BEGIN:VEVENT',
@@ -304,12 +326,35 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
   const fetched = store.getObject(userId, key, 'todo-series.ics').object;
   assert.equal((fetched.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 2);
 
+  const partial = store.writeObject(userId, key, todoOverrideIcs(), {
+    href: 'todo-series.ics',
+    ifMatch: fetched.etag,
+  });
+  assert.equal((partial.object.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 2);
+  assert.match(partial.object.raw_ics, /SUMMARY:每周采购/);
+  assert.match(partial.object.raw_ics, /SUMMARY:单独更新的采购/);
+  assert.match(partial.object.raw_ics, /DUE:20261203T190000Z/);
+  assert.match(partial.object.raw_ics, /X-CLIENT-PARTIAL:keep-me/);
+  assert.match(partial.object.raw_ics, /EXDATE:20261208T170000Z/);
+  assert.match(partial.object.raw_ics, /RDATE:20261222T170000Z/);
+
+  const appended = store.writeObject(userId, key, todoOverrideIcs({
+    recurrenceId: '20261215T170000Z',
+    summary: '新增的采购例外',
+  }), {
+    href: 'todo-series.ics',
+    ifMatch: partial.object.etag,
+  });
+  assert.equal((appended.object.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 3);
+  assert.match(appended.object.raw_ics, /SUMMARY:单独更新的采购/);
+  assert.match(appended.object.raw_ics, /SUMMARY:新增的采购例外/);
+
   const updated = store.writeObject(userId, key, recurringTodoIcs().replace(
     'SUMMARY:每周采购',
     'SUMMARY:每周采购（更新）',
   ), {
     href: 'todo-series.ics',
-    ifMatch: fetched.etag,
+    ifMatch: appended.object.etag,
   });
   assert.match(updated.object.raw_ics, /SUMMARY:每周采购（更新）/);
   assert.match(updated.object.raw_ics, /SUMMARY:改到周三采购/);

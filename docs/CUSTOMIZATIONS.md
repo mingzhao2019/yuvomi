@@ -182,9 +182,10 @@
   DATE-TIME 和绝对结束时间的 PERIOD，展开为 `RRULE ∪ DTSTART/RDATE − EXDATE`，并在
   round-trip 中保留；PERIOD duration 因无法安全表示 DST/事件时长而明确报错。VTODO 的
   `RELATED-TO` 映射为子任务关系，未知父 UID 仍保留；VTODO 的 `RECURRENCE-ID`/`EXDATE`/
-  `RDATE` 组合会作为完整 VTODO 对象 round-trip；主项 RRULE 仍映射到本地任务，例外组件
-  保留在原始 ICS 快照中，不能静默丢弃。当前本地任务模型尚未提供逐 occurrence 的编辑/完成
-  投影，非法 UID、多个 master、没有 RRULE/RDATE 的例外组合返回明确错误。
+  `RDATE` 组合会作为完整 VTODO 对象 round-trip；只提交单个 `RECURRENCE-ID` 时按 ETag
+  合并回原对象。主项 RRULE 仍映射到本地任务，例外组件保留在原始 ICS 快照中，不能静默
+  丢弃。当前本地任务模型尚未提供逐 occurrence 的编辑/完成投影，非法 UID、多个 master、
+  没有 RRULE/RDATE 的例外组合返回明确错误。
   RDATE-only 事件允许单 occurrence 例外/删除；日历 UI 的“本次及以后”截断或分割在有限集合
  successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
 - 客户端差异只进入 `detectCaldavClientProfile()` 和后续兼容性注册表；Apple Calendar/Reminders、

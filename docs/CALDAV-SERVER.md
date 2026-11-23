@@ -33,10 +33,11 @@ Google、Outlook 或只读外部 CalDAV 订阅误标成可写集合。
 未知父 UID 会保留在原始 ICS 中，已知的多层关系按 Yuvomi 的单层子任务模型归并到顶层父任务。
 VTODO 的系列主项与 `RECURRENCE-ID` 例外、主项 `EXDATE`/`RDATE` 会按同一个
 多组件对象 round-trip；主项的 RRULE 仍映射到本地任务的重复规则，例外组件保存在原始
-ICS 快照中，不会被压平成一个错误的本地任务。当前本地任务模型还没有逐 occurrence 的
-编辑表，因此本地任务列表/完成逻辑不伪造例外实例；客户端提交完整对象时，删除例外也会
-按完整 PUT 生效。例外必须属于同一 UID、只能有一个 master，且要有 RRULE 或 RDATE 集合，
-非法组合返回明确的 CalDAV 错误。
+ICS 快照中，不会被压平成一个错误的本地任务。客户端提交完整对象时，完整 PUT 是权威替换；
+只提交一个带 `RECURRENCE-ID` 的 VTODO 时，服务端会按 ETag 合并回原对象并保留其他例外。
+当前本地任务模型还没有逐 occurrence 的编辑表，因此本地任务列表/完成逻辑不伪造例外实例。
+例外必须属于同一 UID、只能有一个 master，且要有 RRULE 或 RDATE 集合，非法组合返回明确的
+CalDAV 错误。
 RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日历 UI 的“本次及以后”
 截断/分割暂时返回明确的 `rdate_series_mutation_unsupported`，不会把有限的 RDATE 集合误写成
 一个 RRULE。
