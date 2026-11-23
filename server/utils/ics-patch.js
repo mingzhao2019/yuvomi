@@ -459,9 +459,19 @@ export function patchICSEvent(icsText, uid, fields = {}, {
  * dieselbe Zone wie DUE (`seriesAnchor`).
  *
  * @param {object} fields { SUMMARY, DESCRIPTION, DUE, PRIORITY, STATUS, COMPLETED, PERCENT-COMPLETE }
+ * @param {object} [options]
+ * @param {boolean} [options.touch=true] Add SEQUENCE when writing.
+ * @param {string|null} [options.recurrenceId=null] Patch the matching
+ *        RECURRENCE-ID component instead of the VTODO master.
  */
-export function patchICSTodo(icsText, uid, fields = {}, { touch = true } = {}) {
-  const patched = patchICSComponent(icsText, uid, fields, 'VTODO', MANAGED_VTODO, { touch });
+export function patchICSTodo(icsText, uid, fields = {}, {
+  touch = true,
+  recurrenceId = null,
+} = {}) {
+  const patched = patchICSComponent(icsText, uid, fields, 'VTODO', MANAGED_VTODO, {
+    touch,
+    recurrenceId,
+  });
   const tzid = /;TZID=([^;:]+)/.exec(fields?.DUE?.params ?? '')?.[1];
   if (patched === null || !tzid) return patched;
   return ensureVTimezone(patched, tzid, Number.parseInt(fields.DUE.value.slice(0, 4), 10));

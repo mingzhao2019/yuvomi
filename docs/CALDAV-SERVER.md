@@ -43,8 +43,13 @@ ICS 快照中，不会被压平成一个错误的本地任务。客户端提交�
 只提交一个带 `RECURRENCE-ID` 的 VTODO 时，服务端会按 ETag 合并回原对象并保留其他例外。
 服务端已为 native VTODO 例外建立独立的逐 occurrence 投影表：它保存规范化 recurrence key、
 标题、到期时间、优先级、状态、完成时间和完整原始 VTODO 组件；因此本地任务主表仍只代表
-master，任务列表/完成逻辑不会把例外伪造成普通任务。当前投影还没有接入任务 UI 的逐
-occurrence 编辑/完成入口，CalDAV 原始对象仍是 wire truth。例外必须属于同一 UID、只能有一个
+master，任务列表/完成逻辑不会把例外伪造成普通任务。现在也提供
+`GET/PATCH /api/v1/tasks/:id/occurrences/:recurrenceId`（GET 路径省略最后一段）用于读取和
+编辑已有的显式例外：PATCH 通过完整对象和 `If-Match` ETag 写回，保留 VALARM/未知属性，且
+只允许 native VTODO 的创建者或管理员修改。该 API 只处理已有 `RECURRENCE-ID` 例外，不把
+RRULE 生成的普通 occurrence 物化为任务；任务 UI 的入口和逐 occurrence 完成历史仍未接入，
+CalDAV 原始对象仍是 wire truth。RFC PRIORITY 只有三个优先级区间，Yuvomi 的 `urgent`/`high`
+在 wire 上按既有映射归入高优先级区间。例外必须属于同一 UID、只能有一个
 master，且要有 RRULE 或 RDATE 集合，非法组合返回明确的 CalDAV 错误。
 RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日历 UI 的“本次及以后”
 截断/分割暂时返回明确的 `rdate_series_mutation_unsupported`，不会把有限的 RDATE 集合误写成
@@ -73,8 +78,8 @@ PROPPATCH 写回，集合路径和数据库 ID 分离保存。
 
 1. 为客户端新建的本地集合补 UI 管理入口；增加共享日历/任务列表的权限矩阵和管理员审计，
    并把现有集合删除结果接入管理界面和同步提示。
-2. 将已落地的 VTODO occurrence 投影接入本地提醒事项的逐 occurrence 编辑/完成 API 与 UI，
-   再逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、Thunderbird、eM Client、
+2. 将已落地的 VTODO occurrence API 接入本地提醒事项 UI 和完成历史/权限语义；补充 RRULE
+   生成 occurrence 的读取策略，再逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、Thunderbird、eM Client、
    DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。

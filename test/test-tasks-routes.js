@@ -24,6 +24,7 @@ const { createTasksApp } = await import('./tasks-app.js');
 const { pushService } = await import('../server/services/push.js');
 const { pendingCreations, processPendingCreations, todoUidFor } =
   await import('../server/services/caldav-todo-outbound.js');
+const caldavServerStore = await import('../server/services/caldav-server-store.js');
 
 const moduleDatabase = get();
 const db = buildMigratedDatabase(MIGRATIONS);
@@ -82,11 +83,14 @@ const base = `http://127.0.0.1:${server.address().port}/api/v1/tasks`;
 
 test.after(() => { server.close(); db.close(); });
 
-async function call(method, path, { as, body } = {}) {
+async function call(method, path, { as, body, headers = {} } = {}) {
   if (as) actor = as;
+  const requestHeaders = body === undefined
+    ? { ...headers }
+    : { 'Content-Type': 'application/json', ...headers };
   const res = await fetch(`${base}${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: requestHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -2304,4 +2308,67 @@ test('Serie: Original und Kopie einer Teilaufgabe zahlen auch in umgekehrter Rei
   assert.equal(balanceOf(kid), 5, 'S2 zahlt: die Gutschrift von S1 ist zurückgenommen');
   await tick(s1, 'done');
   assert.equal(balanceOf(kid), 5, 'S1 zahlt nicht noch einmal: die Serie ist für heute über S2 vergütet');
+});
+
+test('native CalDAV VTODO occurrence routes expose and ETag-protect exception edits', async () => {
+  const raw = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//Route Test//EN',
+    'BEGIN:VTODO',
+    `UID:route-occurrence-${randomUUID()}@test`,
+    'DTSTAMP:20310505T080000Z',
+    'SUMMARY:系列任务',
+    'DUE:20310506T080000Z',
+    'RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTH=5;BYMONTHDAY=6',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  const created = caldavServerStore.writeObject(ALICE, 'tasks:local', raw, {
+    href: `route-occurrence-${randomUUID()}.ics`,
+    ifNoneMatch: '*',
+  });
+  const taskId = created.object.entity_id;
+  // Add a real exception through the protocol-shaped write first; the REST
+  // endpoint is deliberately only an editor for an existing wire identity.
+  const withException = raw.replace(
+    'END:VTODO\r\nEND:VCALENDAR',
+    [
+      'END:VTODO',
+      'BEGIN:VTODO',
+      raw.match(/UID:([^\r\n]+)/)?.[0],
+      'DTSTAMP:20310505T080000Z',
+      'RECURRENCE-ID:20330506T080000Z',
+      'SUMMARY:例外任务',
+      'DUE:20330507T090000Z',
+      'END:VTODO',
+      'END:VCALENDAR',
+    ].join('\r\n'),
+  );
+  const object = caldavServerStore.writeObject(ALICE, 'tasks:local', withException, {
+    href: created.object.href,
+    ifMatch: created.object.etag,
+  });
+
+  const listed = await call('GET', `/${taskId}/occurrences`, { as: { id: ALICE, role: 'admin' } });
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.equal(listed.body.data[0].recurrence_id, '2033-05-06T08:00:00Z');
+  assert.equal(listed.body.etag, object.object.etag);
+
+  const changed = await call('PATCH', `/${taskId}/occurrences/${encodeURIComponent(listed.body.data[0].recurrence_id)}`, {
+    as: { id: ALICE, role: 'admin' },
+    headers: { 'If-Match': listed.body.etag },
+    body: { title: '例外任务（已改）', status: 'done' },
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(changed.body.data.title, '例外任务（已改）');
+  assert.equal(changed.body.data.status, 'done');
+
+  const stale = await call('PATCH', `/${taskId}/occurrences/${encodeURIComponent(listed.body.data[0].recurrence_id)}`, {
+    as: { id: ALICE, role: 'admin' },
+    headers: { 'If-Match': listed.body.etag },
+    body: { title: '不应覆盖新版本' },
+  });
+  assert.equal(stale.status, 412, JSON.stringify(stale.body));
+  assert.equal(stale.body.reason, 'caldav_etag_mismatch');
 });

@@ -59,6 +59,7 @@ import {
   TASK_MAX_POINTS as MAX_POINTS, MAX_ROTATION_POOL,
 } from '../services/task-fields.js';
 import { personAvatarUrlSql } from '../services/person-avatar.js';
+import { listTodoOccurrences, updateTodoOccurrence } from '../services/caldav-server-store.js';
 
 const log = createLogger('Tasks');
 
@@ -1711,6 +1712,62 @@ router.get('/', validateRequest(), (req, res) => {
       .map(attachTaskList);
     res.json({ data: attachRotation(attachTags(attachDocumentCounts(rows, documentViewer(req)))) });
 
+});
+
+// --------------------------------------------------------
+// GET /api/v1/tasks/:id/occurrences
+// Explicit RECURRENCE-ID exceptions of a native CalDAV VTODO.  Generated
+// occurrences stay derived from the master RRULE/RDATE; only exceptions have
+// an independent wire identity and can be edited through this endpoint.
+// --------------------------------------------------------
+router.get('/:id/occurrences', (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const me = req.authUserId || req.session.userId;
+    const task = Number.isInteger(taskId) && taskId > 0
+      ? db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(taskId)
+      : null;
+    if (!task || !rowVisible(db.get(), 'tasks', task, me)) {
+      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+    }
+    const result = listTodoOccurrences(me, taskId);
+    return res.json({ data: result.occurrences, etag: result.etag, uid: result.uid });
+  } catch (err) {
+    if (err?.status && String(err.code || '').startsWith('caldav_')) {
+      const reason = err.code === 'caldav_native_task_not_found' ? 'tasks_task_not_found' : err.code;
+      return res.status(err.status).json({ error: err.message, code: err.status, reason });
+    }
+    log.error('GET /:id/occurrences error:', err);
+    return res.status(500).json({ error: 'Internal server error.', code: 500 });
+  }
+});
+
+// PATCH /api/v1/tasks/:id/occurrences/:recurrenceId
+// Body: { title?, description?, due_date?, due_time?, priority?, status? }
+// If-Match is optional but recommended for concurrent edits.
+// --------------------------------------------------------
+router.patch('/:id/occurrences/:recurrenceId', (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const me = req.authUserId || req.session.userId;
+    const task = Number.isInteger(taskId) && taskId > 0
+      ? db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(taskId)
+      : null;
+    if (!task || !rowVisible(db.get(), 'tasks', task, me)) {
+      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+    }
+    const result = updateTodoOccurrence(me, taskId, req.params.recurrenceId, req.body, {
+      ifMatch: req.get('If-Match') || null,
+    });
+    return res.json({ data: result.occurrence, etag: result.etag, uid: result.uid });
+  } catch (err) {
+    if (err?.status && String(err.code || '').startsWith('caldav_')) {
+      const reason = err.code === 'caldav_native_task_not_found' ? 'tasks_task_not_found' : err.code;
+      return res.status(err.status).json({ error: err.message, code: err.status, reason });
+    }
+    log.error('PATCH /:id/occurrences/:recurrenceId error:', err);
+    return res.status(500).json({ error: 'Internal server error.', code: 500 });
+  }
 });
 
 // --------------------------------------------------------

@@ -22,7 +22,9 @@ import { isLinkedOccurrence, upsertOccurrenceOverride } from './calendar-occurre
 import { occurrenceSlotOf } from './calendar-events.js';
 import { __test as calendarExportTest, resolveFeedZone } from './ics-export.js';
 import { icsFieldsForEvent } from './caldav-outbound.js';
-import { buildTodoICS, icsFieldsForTask, todoUidFor } from './caldav-todo-outbound.js';
+import {
+  buildTodoICS, dueField, icsFieldsForTask, priorityToVtodo, todoUidFor,
+} from './caldav-todo-outbound.js';
 import { formatICSDate, parseICS, parseVTODO } from './ics-parser.js';
 import { patchICSEvent, patchICSTodo } from '../utils/ics-patch.js';
 import { vtimezoneFor } from '../utils/vtimezone.js';
@@ -30,7 +32,9 @@ import { householdTimeZone } from '../utils/timezone.js';
 import { parseOwnUid } from '../utils/own-uid.js';
 import { loadTags, setTags } from '../utils/task-tags.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
-import { replaceTodoOccurrenceProjections } from './caldav-todo-occurrences.js';
+import {
+  loadTodoOccurrenceProjections, replaceTodoOccurrenceProjections,
+} from './caldav-todo-occurrences.js';
 import {
   reminderAtsFromIcalAlarms,
   replaceOwnerEventReminders,
@@ -1375,6 +1379,216 @@ export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
     journal(database, key, existing.href, 'delete', null);
   })();
   return { href: existing.href };
+}
+
+function nativeTaskCollectionKey(database, task) {
+  if (!task || task.external_source !== 'caldav-server') return null;
+  if (task.task_list_id == null) return 'tasks:local';
+  const list = database.prepare(
+    "SELECT id FROM task_lists WHERE id = ? AND provider = 'local'",
+  ).get(task.task_list_id);
+  return list ? collectionKeyForTaskList(task.task_list_id) : null;
+}
+
+function nativeTodoObjectForTask(userId, taskId) {
+  const database = db.get();
+  const task = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+  const key = nativeTaskCollectionKey(database, task);
+  if (!key) {
+    throw new CaldavStoreError(
+      404,
+      'This task is not backed by a native CalDAV VTODO.',
+      'caldav_native_task_not_found',
+    );
+  }
+  const { info, objects } = listObjects(userId, key);
+  const object = objects.find((entry) => Number(entry.entity_id) === Number(taskId));
+  if (!object) {
+    throw new CaldavStoreError(
+      404,
+      'This task is not visible in its native CalDAV collection.',
+      'caldav_native_task_not_found',
+    );
+  }
+  return { database, task, key, info, object };
+}
+
+function ensureTodoOccurrenceProjection(database, taskId, raw) {
+  const existing = loadTodoOccurrenceProjections(database, taskId);
+  if (existing.length || !/BEGIN:VTODO[\s\S]*RECURRENCE-ID/i.test(String(raw || ''))) {
+    return existing;
+  }
+  return replaceTodoOccurrenceProjections(database, taskId, raw);
+}
+
+function publicTodoOccurrence(row) {
+  return {
+    recurrence_id: row.recurrence_id,
+    title: row.title,
+    description: row.description,
+    due_date: row.due_date,
+    due_time: row.due_time,
+    priority: row.priority,
+    status: row.status,
+    completed_at: row.completed_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function validDateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function validTimeKey(value) {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function todoOccurrenceFields(database, current, changes) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+    throw new CaldavStoreError(400, 'Occurrence changes must be an object.', 'caldav_occurrence_invalid_input');
+  }
+  const allowed = new Set(['title', 'description', 'due_date', 'due_time', 'priority', 'status']);
+  const unknown = Object.keys(changes).filter((key) => !allowed.has(key));
+  if (unknown.length) {
+    throw new CaldavStoreError(
+      400,
+      `Unsupported occurrence field: ${unknown[0]}.`,
+      'caldav_occurrence_invalid_field',
+    );
+  }
+  if (!Object.keys(changes).length) {
+    throw new CaldavStoreError(400, 'At least one occurrence field is required.', 'caldav_occurrence_empty');
+  }
+
+  const fields = {};
+  if (Object.hasOwn(changes, 'title')) {
+    if (typeof changes.title !== 'string' || !changes.title.trim() || changes.title.length > 200) {
+      throw new CaldavStoreError(400, 'title must be non-empty text of at most 200 characters.', 'caldav_occurrence_invalid_input');
+    }
+    fields.SUMMARY = changes.title.trim();
+  }
+  if (Object.hasOwn(changes, 'description')) {
+    if (changes.description !== null && typeof changes.description !== 'string') {
+      throw new CaldavStoreError(400, 'description must be text or null.', 'caldav_occurrence_invalid_input');
+    }
+    if (typeof changes.description === 'string' && changes.description.length > 5000) {
+      throw new CaldavStoreError(400, 'description is too long.', 'caldav_occurrence_invalid_input');
+    }
+    fields.DESCRIPTION = changes.description;
+  }
+  if (Object.hasOwn(changes, 'priority')) {
+    if (!['none', 'low', 'medium', 'high', 'urgent'].includes(changes.priority)) {
+      throw new CaldavStoreError(400, 'priority is invalid.', 'caldav_occurrence_invalid_input');
+    }
+    fields.PRIORITY = priorityToVtodo(changes.priority);
+  }
+
+  const dueChanged = Object.hasOwn(changes, 'due_date') || Object.hasOwn(changes, 'due_time');
+  if (dueChanged) {
+    let date = current.due_date;
+    let time = current.due_time;
+    if (Object.hasOwn(changes, 'due_date')) {
+      if (changes.due_date == null || changes.due_date === '') {
+        date = null;
+        if (!Object.hasOwn(changes, 'due_time')) time = null;
+      }
+      else if (!validDateKey(changes.due_date)) {
+        throw new CaldavStoreError(400, 'due_date must be a valid YYYY-MM-DD date.', 'caldav_occurrence_invalid_input');
+      } else date = changes.due_date;
+    }
+    if (Object.hasOwn(changes, 'due_time')) {
+      if (changes.due_time == null || changes.due_time === '') time = null;
+      else if (!validTimeKey(changes.due_time)) {
+        throw new CaldavStoreError(400, 'due_time must be a valid HH:MM time.', 'caldav_occurrence_invalid_input');
+      } else time = changes.due_time;
+    }
+    if (time && !date) {
+      throw new CaldavStoreError(400, 'due_time requires due_date.', 'caldav_occurrence_invalid_input');
+    }
+    fields.DUE = dueField(date, time, householdTimeZone(database));
+  }
+
+  if (Object.hasOwn(changes, 'status')) {
+    if (!['open', 'in_progress', 'done'].includes(changes.status)) {
+      throw new CaldavStoreError(400, 'status is invalid.', 'caldav_occurrence_invalid_input');
+    }
+    if (changes.status === 'done') {
+      fields.STATUS = 'COMPLETED';
+      fields['PERCENT-COMPLETE'] = '100';
+      if (current.status !== 'done') fields.COMPLETED = utcStamp();
+    } else {
+      fields.STATUS = changes.status === 'in_progress' ? 'IN-PROCESS' : 'NEEDS-ACTION';
+      fields.COMPLETED = null;
+      fields['PERCENT-COMPLETE'] = null;
+    }
+  }
+  return fields;
+}
+
+/**
+ * List explicit native VTODO RECURRENCE-ID projections for a task.
+ *
+ * Generated occurrences are intentionally not materialized here: the master
+ * RRULE/RDATE remains the authority for their dates.  This endpoint exposes
+ * only the exception components that have their own editable wire identity.
+ */
+export function listTodoOccurrences(userId, taskId) {
+  const context = nativeTodoObjectForTask(userId, taskId);
+  const rows = ensureTodoOccurrenceProjection(
+    context.database,
+    taskId,
+    context.object.raw_ics,
+  );
+  return {
+    task_id: Number(taskId),
+    href: context.object.href,
+    uid: context.object.uid,
+    etag: context.object.etag,
+    occurrences: rows.map(publicTodoOccurrence),
+  };
+}
+
+/**
+ * Patch one native VTODO exception while preserving all unknown ICS fields.
+ * The complete object is then written through the same ETag/transaction path
+ * as a CalDAV PUT, so the protocol representation and local projection cannot
+ * diverge.
+ */
+export function updateTodoOccurrence(userId, taskId, recurrenceId, changes, { ifMatch = null } = {}) {
+  const context = nativeTodoObjectForTask(userId, taskId);
+  assertWritableOwner(context.database, userId, 'task', taskId);
+  const wantedId = String(recurrenceId || '').trim();
+  if (!wantedId) {
+    throw new CaldavStoreError(400, 'recurrence_id is required.', 'caldav_occurrence_invalid_id');
+  }
+  const rows = ensureTodoOccurrenceProjection(context.database, taskId, context.object.raw_ics);
+  const current = rows.find((row) => row.recurrence_id === wantedId);
+  if (!current) {
+    throw new CaldavStoreError(404, 'VTODO occurrence not found.', 'caldav_occurrence_not_found');
+  }
+  ensureIfMatch(context.object, ifMatch, null);
+  const fields = todoOccurrenceFields(context.database, current, changes);
+  const raw = patchICSTodo(context.object.raw_ics, context.object.uid, fields, {
+    recurrenceId: wantedId,
+  });
+  if (!raw) {
+    throw new CaldavStoreError(409, 'The VTODO occurrence is no longer present.', 'caldav_occurrence_not_found');
+  }
+  const written = writeObject(userId, context.key, raw, {
+    href: context.object.href,
+    ifMatch: context.object.etag,
+  });
+  const occurrence = loadTodoOccurrenceProjections(context.database, taskId)
+    .find((row) => row.recurrence_id === wantedId);
+  return {
+    task_id: Number(taskId),
+    href: written.object.href,
+    uid: written.object.uid,
+    etag: written.object.etag,
+    occurrence: occurrence ? publicTodoOccurrence(occurrence) : null,
+  };
 }
 
 export function setCollectionMeta(userId, key, props = {}) {

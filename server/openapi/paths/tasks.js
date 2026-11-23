@@ -204,6 +204,26 @@ export function tasksPaths() {
       put: op({ summary: 'Update task', operationId: 'updateTask', tag: 'Tasks', params: [idParam()], stateChanging: true, requestBody: jsonBody('#/components/schemas/TaskUpdateInput'), responses: typedResponses(200, 'Task updated', 'TaskUpdatedResponse', { 400: BAD_REQUEST, 403: LOCKED, 404: NO_TASK, 409: FOREIGN_SERIES_CONFLICT }), description: 'On a locked task (`locked: 1`) only the creator and administrators may change the definition - title, description, category, priority, dates, recurrence, points, visibility, tags, sync target, the lock itself, and assigning other members. Everyone else may still send the full body as long as the outcome differs only in `status` or in their own entry in `assigned_to`; anything else answers 403. The comparison is against the stored values, not against which fields were sent. Rotation fields follow the rule of the rest of the body: absent means untouched; `rotation_mode: null` clears mode, pool and pointer together. Sending only `rotation_pool` re-deals the pool positions but keeps the pointer, so an edited order continues the rotation from where it stands instead of resetting it; changing the mode starts the round fresh. Returns `{ data: Task }`; the task additionally carries `next_due_date` (YYYY-MM-DD) under the same rule as PATCH /tasks/{id}/status: the due date of the next occurrence still pending and visible to the caller when this call moved a recurring task into `done`, and `null` in every other case - no status change, a change that is not a transition into `done`, a task without recurrence, a series that has ended, or a next occurrence the caller cannot see.' }),
       delete: op({ summary: 'Delete task', operationId: 'deleteTask', tag: 'Tasks', params: [idParam()], stateChanging: true, responses: typedResponses(200, 'Task deleted', 'OkResponse', { 403: LOCKED, 404: NO_TASK }), description: 'On a locked task, the creator and administrators only (403 otherwise).' }),
     },
+    '/api/v1/tasks/{id}/occurrences': {
+      get: op({
+        summary: 'List native CalDAV VTODO exceptions',
+        tag: 'Tasks',
+        params: [idParam()],
+        responses: typedResponses(200, 'Explicit RECURRENCE-ID projections', 'OkResponse', { 404: NO_TASK }),
+        description: 'Returns only explicit VTODO `RECURRENCE-ID` exceptions backed by the native CalDAV server. Generated occurrences remain derived from the master `RRULE`/`RDATE`; the response also carries the current object `etag` and `uid` for a subsequent edit. A task that is not native CalDAV-backed answers 404.',
+      }),
+    },
+    '/api/v1/tasks/{id}/occurrences/{recurrenceId}': {
+      patch: op({
+        summary: 'Edit one native CalDAV VTODO exception',
+        tag: 'Tasks',
+        params: [idParam(), stringPathParam('recurrenceId', 'Canonical RFC recurrence identity')],
+        stateChanging: true,
+        requestBody: jsonBody(null, 'One or more of title, description, due_date, due_time, priority and status.'),
+        responses: typedResponses(200, 'Updated VTODO exception', 'OkResponse', { 400: BAD_REQUEST, 403: LOCKED, 404: NO_TASK, 409: apiError('The object or occurrence changed in the meantime; use the latest ETag.') }),
+        description: 'Patches the matching VTODO exception in the complete stored ICS object, preserving VALARM and unknown vendor properties. `If-Match` is optional but recommended; the response carries the new object `etag`. Only the task creator and administrators may edit an exception, because the wire object is a task definition. This endpoint does not alter the master recurrence rule or create a local follow-up task.',
+      }),
+    },
     '/api/v1/tasks/{id}/status': {
       patch: op({ summary: 'Update task status', operationId: 'updateTaskStatus', tag: 'Tasks', params: [idParam()], stateChanging: true, requestBody: jsonBody('#/components/schemas/TaskStatusInput'), responses: typedResponses(200, 'Status changed', 'TaskStatusResponse', { 400: BAD_REQUEST, 403: { $ref: '#/components/responses/Forbidden' }, 404: NO_TASK, 409: FOREIGN_SERIES_CONFLICT }), description: 'Body: { status, done_by_user_id? }. Sending `archived` files the task away without touching its status - use PATCH /archive instead. Deliberately open on a locked task: ticking one off is the interaction the lock exists to preserve. `done_by_user_id` names who actually did the task (#1205), which is not necessarily the caller - on a shared tablet it rarely is. It has to be a household member (400 otherwise), it only applies to the transition into `done` and is ignored on any other status change, and it decides where the points go: a named member who takes part in rewards receives them instead of the assignees, a named member who does not take part means no points at all rather than crediting someone who did not do it. Omit it and nothing changes: the history shows the caller and the assignees rule applies. The naming is as idempotent as the completion itself - correcting it means reopening the task and ticking it off again. A paired wall display reaches this route too, and only this one of the writing routes (#1209): for it the field is required rather than optional, only the transition into `done` is allowed, and the task has to be visible to the whole household, which answers 404 rather than 403 so an invisible task is not confirmed to exist. Returns `{ data: { id, status, archived_at, next_due_date } }`. `next_due_date` (YYYY-MM-DD) is the due date of the next occurrence still pending - not done and not archived, so one that is `in_progress` counts - when this call completed a recurring task, and `null` in every other case: a task without recurrence, a series that has ended, a status change that is not a transition into `done`, and the `archived` shortcut, which omits the field.' }),
     },
@@ -291,6 +311,8 @@ const CASE_REASONS = {
   '/api/v1/tasks/reorder': { patch: `${TASK_GONE}, ${REORDER_DENIED}` },
   '/api/v1/tasks/reorder/reset': { post: `${TASK_GONE}, ${REORDER_DENIED}` },
   '/api/v1/tasks/{id}': { get: TASK_GONE, put: `${TASK_GONE}, ${TODO_RECURRENCE_MANAGED}, ${FOREIGN_SERIES}`, delete: TASK_GONE },
+  '/api/v1/tasks/{id}/occurrences': { get: TASK_GONE },
+  '/api/v1/tasks/{id}/occurrences/{recurrenceId}': { patch: `${TASK_GONE}, \`caldav_occurrence_not_found\` (404, the requested explicit VTODO exception does not exist), \`caldav_object_read_only\` (403, only the native task creator or an administrator may edit the wire object)` },
   '/api/v1/tasks/{id}/status': { patch: `${TASK_GONE}, \`display_action\` (403, a paired display can only tick a task off), ${FOREIGN_SERIES}` },
   '/api/v1/tasks/{id}/archive': { patch: TASK_GONE },
   '/api/v1/tasks/{id}/check': { patch: TASK_GONE },

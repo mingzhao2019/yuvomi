@@ -606,6 +606,79 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
   );
 });
 
+test('lists and patches one native VTODO occurrence without losing wire properties', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
+    uid: 'todo-occurrence-api@test',
+  }), {
+    href: 'todo-occurrence-api.ics',
+    ifNoneMatch: '*',
+  });
+  const before = store.listTodoOccurrences(userId, created.object.entity_id);
+  assert.equal(before.occurrences.length, 1);
+  assert.equal(before.occurrences[0].recurrence_id, '2026-12-01T17:00:00Z');
+
+  const updated = store.updateTodoOccurrence(
+    userId,
+    created.object.entity_id,
+    before.occurrences[0].recurrence_id,
+    {
+      title: '例外已编辑',
+      due_date: '2026-12-03',
+      due_time: '09:30',
+      priority: 'high',
+      status: 'done',
+    },
+    { ifMatch: before.etag },
+  );
+  assert.notEqual(updated.etag, before.etag);
+  assert.deepEqual(
+    updated.occurrence && {
+      recurrence_id: updated.occurrence.recurrence_id,
+      title: updated.occurrence.title,
+      due_date: updated.occurrence.due_date,
+      due_time: updated.occurrence.due_time,
+      priority: updated.occurrence.priority,
+      status: updated.occurrence.status,
+    },
+    {
+      recurrence_id: '2026-12-01T17:00:00Z',
+      title: '例外已编辑',
+      due_date: '2026-12-03',
+      due_time: '09:30',
+      priority: 'high',
+      status: 'done',
+    },
+  );
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /X-CLIENT-OVERRIDE:keep-me/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /SUMMARY:例外已编辑/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /DUE:20261203T083000Z/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /PRIORITY:2/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /STATUS:COMPLETED/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /COMPLETED:\d{8}T\d{6}Z/);
+  assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /SUMMARY:每周采购/);
+
+  const clearedDue = store.updateTodoOccurrence(
+    userId,
+    created.object.entity_id,
+    before.occurrences[0].recurrence_id,
+    { due_date: null },
+    { ifMatch: updated.etag },
+  );
+  assert.equal(clearedDue.occurrence.due_date, null);
+  assert.equal(clearedDue.occurrence.due_time, null);
+
+  assert.throws(
+    () => store.updateTodoOccurrence(
+      userId,
+      created.object.entity_id,
+      before.occurrences[0].recurrence_id,
+      { title: '过期写入' },
+      { ifMatch: before.etag },
+    ),
+    (error) => error.status === 412 && error.code === 'caldav_etag_mismatch',
+  );
+});
+
 test('rejects malformed VTODO recurrence exception sets explicitly', () => {
   const key = 'tasks:local';
   const noMasterRule = recurringTodoIcs()
