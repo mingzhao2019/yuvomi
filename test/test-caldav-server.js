@@ -104,14 +104,18 @@ function todoIcs({ summary = '买牛奶', uid = 'todo-1@test', relatedTo = null 
   ].join('\r\n');
 }
 
-function recurringTodoIcs({ uid = 'todo-series@test', includeExceptions = true } = {}) {
+function recurringTodoIcs({
+  uid = 'todo-series@test',
+  includeExceptions = true,
+  rule = 'FREQ=WEEKLY;COUNT=4',
+} = {}) {
   const master = [
     'BEGIN:VTODO',
     `UID:${uid}`,
     'DTSTAMP:20261123T080000Z',
     'SUMMARY:每周采购',
     'DUE:20261124T170000Z',
-    'RRULE:FREQ=WEEKLY;COUNT=4',
+    `RRULE:${rule}`,
     ...(includeExceptions ? ['EXDATE:20261208T170000Z', 'RDATE:20261222T170000Z'] : []),
     'X-CLIENT-SERIES:keep-me',
     'END:VTODO',
@@ -442,6 +446,24 @@ test('writes VTODOs as local tasks and keeps client-specific properties', () => 
       recurrence_rule: null,
     },
   );
+});
+
+test('keeps native VTODO alternating-year recurrence rules intact', () => {
+  const rule = 'FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=24';
+  const result = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
+    uid: 'biennial-reminder@test',
+    rule,
+    includeExceptions: false,
+  }), {
+    href: 'biennial-reminder.ics',
+    ifNoneMatch: '*',
+  });
+  assert.deepEqual(
+    database.prepare('SELECT is_recurring, recurrence_rule FROM tasks WHERE id = ?')
+      .get(result.object.entity_id),
+    { is_recurring: 1, recurrence_rule: rule },
+  );
+  assert.match(result.object.raw_ics, /RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=24/);
 });
 
 test('round-trips VTODO recurrence exceptions without flattening them into a fake task series', () => {
