@@ -325,8 +325,12 @@ function taskParentUid(database, row) {
      WHERE collection_key = 'tasks:local' AND entity_type = 'task' AND entity_id = ?
      LIMIT 1
   `).get(row.id);
-  const parentUid = snapshot ? parseVTODO(snapshot.raw_ics)[0]?.parentUid : null;
+  const parentUid = snapshot ? masterTodoFromSnapshot(snapshot.raw_ics)?.parentUid : null;
   return parentUid && !taskForCaldavUid(database, parentUid) ? parentUid : null;
+}
+
+function masterTodoFromSnapshot(raw) {
+  return parseVTODO(raw).find((todo) => !todo.override) || null;
 }
 
 function visibleTaskRows(database, userId) {
@@ -638,14 +642,69 @@ function parseEventSetForWrite(raw, info) {
 }
 
 function parseTodoForWrite(raw, info) {
-  if (info.component !== 'VTODO' || componentCount(raw, 'VTODO') !== 1 || componentCount(raw, 'VEVENT') !== 0) {
-    throw new CaldavStoreError(400, 'Expected exactly one VTODO.', 'caldav_invalid_vtodo');
+  if (info.component !== 'VTODO' || componentCount(raw, 'VTODO') < 1 || componentCount(raw, 'VEVENT') !== 0) {
+    throw new CaldavStoreError(400, 'Expected one or more VTODO components.', 'caldav_invalid_vtodo');
   }
+  const blocks = componentBlocks(raw, 'VTODO');
   const todos = parseVTODO(raw);
-  if (todos.length !== 1 || !todos[0].uid || todos[0].override || todos[0].seriesExceptions) {
-    throw new CaldavStoreError(400, 'This CalDAV server currently accepts one VTODO without recurrence exceptions.', 'caldav_unsupported_vtodo');
+  if (todos.length !== blocks.length || todos.some((todo) => !todo.uid)) {
+    throw new CaldavStoreError(400, 'Every VTODO must have a UID and valid properties.', 'caldav_invalid_vtodo');
   }
-  return todos[0];
+  const masters = todos.filter((todo) => !todo.override);
+  if (masters.length !== 1) {
+    throw new CaldavStoreError(
+      400,
+      'A calendar object must contain exactly one VTODO master.',
+      'caldav_invalid_vtodo',
+    );
+  }
+  const masterIndex = todos.findIndex((todo) => !todo.override);
+  const master = masters[0];
+  const masterBlock = blocks[masterIndex];
+  if (todos.some((todo) => todo.uid !== master.uid)) {
+    throw new CaldavStoreError(
+      400,
+      'All VTODO components in one object must use the same UID.',
+      'caldav_uid_mismatch',
+    );
+  }
+
+  const overrides = todos.filter((todo) => todo.override);
+  const hasRrule = Boolean(master.rrule || master.yuvomiRrule);
+  const hasRdate = hasIcsProperty(masterBlock, 'RDATE');
+  const hasExdate = hasIcsProperty(masterBlock, 'EXDATE');
+  if ((hasExdate && !hasRrule && !hasRdate) || (overrides.length && !hasRrule && !hasRdate)) {
+    throw new CaldavStoreError(
+      400,
+      'VTODO recurrence exceptions require an RRULE or RDATE set on the master.',
+      'caldav_invalid_recurrence_id',
+    );
+  }
+  if (blocks.some((block, index) => index !== masterIndex
+    && (hasIcsProperty(block, 'RDATE') || hasIcsProperty(block, 'EXDATE')))) {
+    throw new CaldavStoreError(
+      400,
+      'VTODO RDATE and EXDATE are only valid on the master.',
+      'caldav_invalid_vtodo_recurrence',
+    );
+  }
+  const recurrenceIds = new Set();
+  for (const [index, todo] of todos.entries()) {
+    if (!todo.override) continue;
+    const recurrenceId = recurrenceKeyFromIcsComponent(blocks[index]);
+    if (!recurrenceId || recurrenceIds.has(String(recurrenceId))) {
+      throw new CaldavStoreError(
+        400,
+        'Every VTODO override must have a unique RECURRENCE-ID.',
+        'caldav_invalid_recurrence_id',
+      );
+    }
+    recurrenceIds.add(String(recurrenceId));
+  }
+  // The local task model has one row per logical task and does not yet expose
+  // per-occurrence VTODO edits. Keep the complete client object in the raw
+  // snapshot instead of flattening exceptions into a fake task recurrence.
+  return master;
 }
 
 function ensureIfMatch(existing, ifMatch, ifNoneMatch) {
@@ -768,7 +827,7 @@ function reconcileTaskRelations(database) {
     'UPDATE tasks SET parent_task_id = ? WHERE id = ? AND parent_task_id IS NOT ?',
   );
   for (const snapshot of snapshots) {
-    const todo = parseVTODO(snapshot.raw_ics)[0];
+    const todo = masterTodoFromSnapshot(snapshot.raw_ics);
     const parentId = resolveTaskParentId(
       database,
       snapshot.created_by,

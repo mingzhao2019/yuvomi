@@ -87,6 +87,39 @@ function todoIcs({ summary = '买牛奶', uid = 'todo-1@test', relatedTo = null 
   ].join('\r\n');
 }
 
+function recurringTodoIcs({ uid = 'todo-series@test', includeExceptions = true } = {}) {
+  const master = [
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'SUMMARY:每周采购',
+    'DUE:20261124T170000Z',
+    'RRULE:FREQ=WEEKLY;COUNT=4',
+    ...(includeExceptions ? ['EXDATE:20261208T170000Z', 'RDATE:20261222T170000Z'] : []),
+    'X-CLIENT-SERIES:keep-me',
+    'END:VTODO',
+  ];
+  const override = [
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'RECURRENCE-ID:20261201T170000Z',
+    'SUMMARY:改到周三采购',
+    'DUE:20261202T180000Z',
+    'STATUS:NEEDS-ACTION',
+    'X-CLIENT-OVERRIDE:keep-me',
+    'END:VTODO',
+  ];
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//VTODO Series Test//EN',
+    ...master,
+    ...(includeExceptions ? override : []),
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
 function seriesEventIcs({ uid = 'series-1@test', includeOverride = true } = {}) {
   const master = [
     'BEGIN:VEVENT',
@@ -247,6 +280,75 @@ test('writes VTODOs as local tasks and keeps client-specific properties', () => 
       external_uid: 'todo-1@test',
       recurrence_rule: null,
     },
+  );
+});
+
+test('round-trips VTODO recurrence exceptions without flattening them into a fake task series', () => {
+  const key = 'tasks:local';
+  const created = store.writeObject(userId, key, recurringTodoIcs(), {
+    href: 'todo-series.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal((created.object.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 2);
+  assert.match(created.object.raw_ics, /RRULE:FREQ=WEEKLY;COUNT=4/);
+  assert.match(created.object.raw_ics, /EXDATE:20261208T170000Z/);
+  assert.match(created.object.raw_ics, /RDATE:20261222T170000Z/);
+  assert.match(created.object.raw_ics, /RECURRENCE-ID:20261201T170000Z/);
+  assert.match(created.object.raw_ics, /X-CLIENT-OVERRIDE:keep-me/);
+  assert.equal(
+    database.prepare('SELECT recurrence_rule FROM tasks WHERE id = ?').get(created.object.entity_id)
+      .recurrence_rule,
+    'FREQ=WEEKLY;COUNT=4',
+  );
+
+  const fetched = store.getObject(userId, key, 'todo-series.ics').object;
+  assert.equal((fetched.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 2);
+
+  const updated = store.writeObject(userId, key, recurringTodoIcs().replace(
+    'SUMMARY:每周采购',
+    'SUMMARY:每周采购（更新）',
+  ), {
+    href: 'todo-series.ics',
+    ifMatch: fetched.etag,
+  });
+  assert.match(updated.object.raw_ics, /SUMMARY:每周采购（更新）/);
+  assert.match(updated.object.raw_ics, /SUMMARY:改到周三采购/);
+  assert.match(updated.object.raw_ics, /RDATE:20261222T170000Z/);
+
+  const collapsed = store.writeObject(userId, key, recurringTodoIcs({ includeExceptions: false }), {
+    href: 'todo-series.ics',
+    ifMatch: updated.object.etag,
+  });
+  assert.equal((collapsed.object.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 1);
+  assert.doesNotMatch(collapsed.object.raw_ics, /RECURRENCE-ID:/);
+  assert.doesNotMatch(collapsed.object.raw_ics, /EXDATE:/);
+  assert.doesNotMatch(collapsed.object.raw_ics, /RDATE:/);
+});
+
+test('rejects malformed VTODO recurrence exception sets explicitly', () => {
+  const key = 'tasks:local';
+  const noMasterRule = recurringTodoIcs()
+    .replace('RRULE:FREQ=WEEKLY;COUNT=4\r\n', '')
+    .replace('EXDATE:20261208T170000Z\r\n', '')
+    .replace('RDATE:20261222T170000Z\r\n', '');
+  assert.throws(
+    () => store.writeObject(userId, key, noMasterRule, {
+      href: 'todo-invalid-series.ics',
+      ifNoneMatch: '*',
+    }),
+    (error) => error.status === 400 && error.code === 'caldav_invalid_recurrence_id',
+  );
+
+  const differentUid = recurringTodoIcs({ uid: 'todo-invalid-uid@test' }).replace(
+    'UID:todo-invalid-uid@test\r\nDTSTAMP:20261123T080000Z\r\nRECURRENCE-ID',
+    'UID:other-series@test\r\nDTSTAMP:20261123T080000Z\r\nRECURRENCE-ID',
+  );
+  assert.throws(
+    () => store.writeObject(userId, key, differentUid, {
+      href: 'todo-invalid-uid.ics',
+      ifNoneMatch: '*',
+    }),
+    (error) => error.status === 400 && error.code === 'caldav_uid_mismatch',
   );
 });
 

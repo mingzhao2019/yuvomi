@@ -1,6 +1,6 @@
 # custom 分支定制边界
 
-最后核对：2026-11-23（本次原生 CalDAV/VTODO 服务端里程碑完成聚焦测试和静态核对；两组既有基线失败已记录在 UPSTREAM-SYNC.md）。本文根据定制分支的开发记录、提交历史
+最后核对：2026-11-24（本次原生 CalDAV/VTODO 服务端里程碑完成聚焦测试和静态核对；两组既有基线失败已记录在 UPSTREAM-SYNC.md）。本文根据定制分支的开发记录、提交历史
 和当前代码整理，目的是上游同步时防止把定制功能当成普通文件差异而覆盖掉。
 
 ## 分支和版本约定
@@ -178,16 +178,23 @@
 - VEVENT/VTODO 的 PUT 先经过 Radicale 的 RFC 校验，再由 Node 解析并更新本地模型。服务端
   保存完整原始 ICS，只用 `patchICSEvent`/`patchICSTodo` 替换 Yuvomi 管理的字段，保留参加者、
   扩展属性、未知提醒和供应商字段。VEVENT 的系列主项与 `RECURRENCE-ID` 例外作为一个
-  多组件对象保存，并映射到 Yuvomi 的 occurrence override；VTODO 的 `RELATED-TO` 映射为
-  子任务关系，未知父 UID 仍保留。VEVENT 的 `RDATE`、VTODO 的 `RECURRENCE-ID`/`EXDATE`/
-  `RDATE` 组合必须返回明确错误，不能静默丢弃。
+  多组件对象保存，并映射到 Yuvomi 的 occurrence override；VEVENT 的 `RDATE` 支持 DATE、
+  DATE-TIME 和绝对结束时间的 PERIOD，展开为 `RRULE ∪ DTSTART/RDATE − EXDATE`，并在
+  round-trip 中保留；PERIOD duration 因无法安全表示 DST/事件时长而明确报错。VTODO 的
+  `RELATED-TO` 映射为子任务关系，未知父 UID 仍保留；VTODO 的 `RECURRENCE-ID`/`EXDATE`/
+  `RDATE` 组合会作为完整 VTODO 对象 round-trip；主项 RRULE 仍映射到本地任务，例外组件
+  保留在原始 ICS 快照中，不能静默丢弃。当前本地任务模型尚未提供逐 occurrence 的编辑/完成
+  投影，非法 UID、多个 master、没有 RRULE/RDATE 的例外组合返回明确错误。
+  RDATE-only 事件允许单 occurrence 例外/删除；日历 UI 的“本次及以后”截断或分割在有限集合
+ successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
 - 客户端差异只进入 `detectCaldavClientProfile()` 和后续兼容性注册表；Apple Calendar/Reminders、
   Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、Dida/TickTick、飞书和其他 Android
   客户端不能改变 RFC 规则本身。按年/隔年重复、时区、例外、VALARM、VTODO 完成状态必须先
   有兼容性测试再增加分叉。
-- 这一阶段暂不支持通过 MKCALENDAR 新建集合、VEVENT 的 RDATE 和 VTODO 的复杂系列例外；
-  本地日历由 Yuvomi 管理，客户端可以读取、订阅、写入其中的事件和任务。后续实现集合
-  创建、共享权限、Feishu 双向镜像及多客户端分叉时，必须追加迁移和 focused compatibility
+- 这一阶段暂不支持通过 MKCALENDAR 新建集合和 VTODO 复杂系列例外的本地逐 occurrence 编辑；
+  VTODO 例外的协议 round-trip 已支持。本地日历由 Yuvomi
+  管理，客户端可以读取、订阅、写入其中的事件和任务。VEVENT RDATE 的客户端差异、集合
+  创建、共享权限、Feishu 双向镜像及多客户端分叉，必须追加迁移和 focused compatibility
   tests，并更新 `docs/CALDAV-SERVER.md`。
 
 ## 高风险文件和区域

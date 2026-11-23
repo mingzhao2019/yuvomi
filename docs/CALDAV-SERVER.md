@@ -27,10 +27,19 @@ Google、Outlook 或只读外部 CalDAV 订阅误标成可写集合。
 
 当前已落地的对象语义包括：一个 VEVENT 对象内的系列主项与
 `RECURRENCE-ID` 例外会映射到 Yuvomi 的 occurrence override 模型，读取时仍作为一个
-多组件对象返回；VTODO 的 `RELATED-TO` 会映射到本地父子任务关系，未知父 UID 会保留在
-原始 ICS 中，已知的多层关系按 Yuvomi 的单层子任务模型归并到顶层父任务。VTODO 的
-`RECURRENCE-ID`/`EXDATE`/`RDATE` 和 VEVENT 的 `RDATE` 仍明确拒绝，避免把客户端的系列
-语义静默改成错误的本地数据。
+多组件对象返回；VEVENT 的 `RDATE` 支持 DATE/DATE-TIME 以及绝对结束时间的 PERIOD，
+按 RFC 5545 的“RRULE ∪ DTSTART/RDATE − EXDATE”展开，并在 ICS 读写之间保留；无法安全
+表达的 PERIOD duration 形式明确拒绝。VTODO 的 `RELATED-TO` 会映射到本地父子任务关系，
+未知父 UID 会保留在原始 ICS 中，已知的多层关系按 Yuvomi 的单层子任务模型归并到顶层父任务。
+VTODO 的系列主项与 `RECURRENCE-ID` 例外、主项 `EXDATE`/`RDATE` 会按同一个
+多组件对象 round-trip；主项的 RRULE 仍映射到本地任务的重复规则，例外组件保存在原始
+ICS 快照中，不会被压平成一个错误的本地任务。当前本地任务模型还没有逐 occurrence 的
+编辑表，因此本地任务列表/完成逻辑不伪造例外实例；客户端提交完整对象时，删除例外也会
+按完整 PUT 生效。例外必须属于同一 UID、只能有一个 master，且要有 RRULE 或 RDATE 集合，
+非法组合返回明确的 CalDAV 错误。
+RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日历 UI 的“本次及以后”
+截断/分割暂时返回明确的 `rdate_series_mutation_unsupported`，不会把有限的 RDATE 集合误写成
+一个 RRULE。
 
 ## 兼容性策略
 
@@ -48,8 +57,9 @@ Google、Outlook 或只读外部 CalDAV 订阅误标成可写集合。
 
 1. 为本地集合补 UI 管理、客户端新建日历和集合属性写入；增加共享日历/任务列表的权限
    矩阵和管理员审计。
-2. 完善 VEVENT 的 `RDATE`、VTODO 重复例外和更复杂的父子关系，逐项对照 Apple、
-   Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端的 wire format。
+2. 将已 round-trip 的 VTODO 重复例外投影到本地提醒事项的逐 occurrence 编辑/完成模型，
+   并逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、Thunderbird、eM Client、
+   DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
 4. 将客户端 profile 从检测函数升级为版本化兼容性注册表；每个分支必须有 focused test，
