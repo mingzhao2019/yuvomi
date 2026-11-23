@@ -30,6 +30,7 @@ import { householdTimeZone } from '../utils/timezone.js';
 import { parseOwnUid } from '../utils/own-uid.js';
 import { loadTags, setTags } from '../utils/task-tags.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
+import { replaceTodoOccurrenceProjections } from './caldav-todo-occurrences.js';
 import {
   reminderAtsFromIcalAlarms,
   replaceOwnerEventReminders,
@@ -1304,6 +1305,7 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
         row = insertTask(database, userId, todo, taskParentId, taskListId);
         entityId = Number(row.id);
       }
+      replaceTodoOccurrenceProjections(database, entityId, todo.raw || raw);
       entityType = 'task';
     }
     const object = database.prepare(

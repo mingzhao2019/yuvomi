@@ -184,8 +184,9 @@
   `RELATED-TO` 映射为子任务关系，未知父 UID 仍保留；VTODO 的 `RECURRENCE-ID`/`EXDATE`/
   `RDATE` 组合会作为完整 VTODO 对象 round-trip；只提交单个 `RECURRENCE-ID` 时按 ETag
   合并回原对象。主项 RRULE 仍映射到本地任务，例外组件保留在原始 ICS 快照中，不能静默
-  丢弃。当前本地任务模型尚未提供逐 occurrence 的编辑/完成投影，非法 UID、多个 master、
-  没有 RRULE/RDATE 的例外组合返回明确错误。
+  丢弃；native VTODO 例外还会写入独立的 occurrence 投影表，保存规范化 recurrence key、
+  状态/完成时间与完整组件，但尚未接入任务 UI 的逐 occurrence 编辑/完成入口。非法 UID、
+  多个 master、没有 RRULE/RDATE 的例外组合返回明确错误。
   RDATE-only 事件允许单 occurrence 例外/删除；日历 UI 的“本次及以后”截断或分割在有限集合
   successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
 - 客户端差异只进入版本化的 `caldav-client-profiles.js` 注册表；Apple Calendar/Reminders、
@@ -196,8 +197,8 @@
   295 的映射表隔离，PROPPATCH 可更新集合显示名和 VEVENT 颜色。原生 `DELETE` 支持删除
   客户端创建的本地集合：默认日历和默认提醒集合受保护；日历删除会把事件回到默认日历并
   迁移快照，提醒列表删除会清理任务、提醒和快照。共享集合的细粒度权限和 VTODO 复杂系列
-  例外的本地逐 occurrence 编辑仍未完成；VTODO 例外的协议 round-trip 已支持。本地日历和
-  提醒列表可以由客户端读取、订阅、写入。VEVENT RDATE 的客户端差异、共享权限、Feishu
+  例外的本地逐 occurrence 编辑/完成入口仍未完成；VTODO 例外的协议 round-trip 与服务端
+  occurrence 投影已支持。本地日历和提醒列表可以由客户端读取、订阅、写入。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。
 

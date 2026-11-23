@@ -461,6 +461,30 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
       .recurrence_rule,
     'FREQ=WEEKLY;COUNT=4',
   );
+  const initialProjection = database.prepare(`
+    SELECT recurrence_id, title, due_date, due_time, status, priority, raw_ics
+      FROM caldav_server_todo_occurrences
+     WHERE task_id = ?
+  `).get(created.object.entity_id);
+  assert.deepEqual(
+    {
+      recurrence_id: initialProjection.recurrence_id,
+      title: initialProjection.title,
+      due_date: initialProjection.due_date,
+      due_time: initialProjection.due_time,
+      status: initialProjection.status,
+      priority: initialProjection.priority,
+    },
+    {
+      recurrence_id: '2026-12-01T17:00:00Z',
+      title: '改到周三采购',
+      due_date: '2026-12-02',
+      due_time: '19:00',
+      status: 'open',
+      priority: 'none',
+    },
+  );
+  assert.match(initialProjection.raw_ics, /X-CLIENT-OVERRIDE:keep-me/);
 
   const fetched = store.getObject(userId, key, 'todo-series.ics').object;
   assert.equal((fetched.raw_ics.match(/^BEGIN:VTODO$/gm) || []).length, 2);
@@ -476,6 +500,26 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
   assert.match(partial.object.raw_ics, /X-CLIENT-PARTIAL:keep-me/);
   assert.match(partial.object.raw_ics, /EXDATE:20261208T170000Z/);
   assert.match(partial.object.raw_ics, /RDATE:20261222T170000Z/);
+  const partialProjection = database.prepare(`
+    SELECT recurrence_id, title, due_date, due_time, raw_ics
+      FROM caldav_server_todo_occurrences
+     WHERE task_id = ?
+  `).get(created.object.entity_id);
+  assert.deepEqual(
+    {
+      recurrence_id: partialProjection.recurrence_id,
+      title: partialProjection.title,
+      due_date: partialProjection.due_date,
+      due_time: partialProjection.due_time,
+    },
+    {
+      recurrence_id: '2026-12-01T17:00:00Z',
+      title: '单独更新的采购',
+      due_date: '2026-12-03',
+      due_time: '20:00',
+    },
+  );
+  assert.match(partialProjection.raw_ics, /X-CLIENT-PARTIAL:keep-me/);
 
   const appended = store.writeObject(userId, key, todoOverrideIcs({
     recurrenceId: '20261215T170000Z',
@@ -488,16 +532,42 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
   assert.match(appended.object.raw_ics, /SUMMARY:单独更新的采购/);
   assert.match(appended.object.raw_ics, /SUMMARY:新增的采购例外/);
 
+  const completed = store.writeObject(userId, key, todoOverrideIcs({
+    recurrenceId: '20261215T170000Z',
+    summary: '已完成的采购例外',
+  }).replace(
+    'STATUS:NEEDS-ACTION',
+    'STATUS:COMPLETED\r\nCOMPLETED:20261215T180000Z',
+  ), {
+    href: 'todo-series.ics',
+    ifMatch: appended.object.etag,
+  });
+  const completedProjection = database.prepare(`
+    SELECT status, completed_at, title
+      FROM caldav_server_todo_occurrences
+     WHERE task_id = ? AND recurrence_id = ?
+  `).get(created.object.entity_id, '2026-12-15T17:00:00Z');
+  assert.deepEqual(completedProjection, {
+    status: 'done',
+    completed_at: '2026-12-15T18:00:00Z',
+    title: '已完成的采购例外',
+  });
+
   const updated = store.writeObject(userId, key, recurringTodoIcs().replace(
     'SUMMARY:每周采购',
     'SUMMARY:每周采购（更新）',
   ), {
     href: 'todo-series.ics',
-    ifMatch: appended.object.etag,
+    ifMatch: completed.object.etag,
   });
   assert.match(updated.object.raw_ics, /SUMMARY:每周采购（更新）/);
   assert.match(updated.object.raw_ics, /SUMMARY:改到周三采购/);
   assert.match(updated.object.raw_ics, /RDATE:20261222T170000Z/);
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM caldav_server_todo_occurrences WHERE task_id = ?')
+      .get(created.object.entity_id).count,
+    1,
+  );
 
   const collapsed = store.writeObject(userId, key, recurringTodoIcs({ includeExceptions: false }), {
     href: 'todo-series.ics',
@@ -507,6 +577,11 @@ test('round-trips VTODO recurrence exceptions without flattening them into a fak
   assert.doesNotMatch(collapsed.object.raw_ics, /RECURRENCE-ID:/);
   assert.doesNotMatch(collapsed.object.raw_ics, /EXDATE:/);
   assert.doesNotMatch(collapsed.object.raw_ics, /RDATE:/);
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM caldav_server_todo_occurrences WHERE task_id = ?')
+      .get(created.object.entity_id).count,
+    0,
+  );
 });
 
 test('rejects malformed VTODO recurrence exception sets explicitly', () => {

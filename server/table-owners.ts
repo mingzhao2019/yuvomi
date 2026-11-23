@@ -83,6 +83,7 @@ export const TABLE_OWNERS: Readonly<Record<string, Owner>> = Object.freeze({
   caldav_server_journal: 'calendar',
   caldav_server_objects: 'calendar',
   caldav_server_settings: 'calendar',
+  caldav_server_todo_occurrences: 'calendar',
   caldav_todo_pending_deletions: 'calendar',
   caldav_upload_attempts: 'calendar',
   calendar_event_completions: 'calendar',
