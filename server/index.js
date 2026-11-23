@@ -117,6 +117,13 @@ import { sendModuleGateRefusal } from './middleware/gate-now.js';
 import { BODY_LIMIT, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from './utils/upload-limit.js';
 import { createServiceWorkerResponseLoader } from './utils/service-worker.js';
 import { createStaticAssets } from './utils/static-assets.js';
+import {
+  caldavWellKnownRouter,
+  caldavDavRouter,
+  caldavServerInternalRouter,
+} from './routes/caldav-server.js';
+import caldavServerManagementRouter from './routes/caldav-server-management.js';
+import { startRadicale, stopRadicale } from './services/caldav-radicale.js';
 
 const log     = createLogger('Server');
 const logSync = createLogger('Sync');
@@ -208,6 +215,11 @@ app.use(compression());
 // Sessions: auch deren Schreiben (Login, Logout) gehoert dazu. Vor /mcp und
 // allen Routern, damit kein Schreibzugriff durchrutscht.
 app.use(createRestoreWriteGate(db.isRestoreRunning, db.isDatabaseOpen));
+// DAV payloads are not JSON. Keep the public proxy and loopback adapter before
+// the global parsers so text/calendar and PROPFIND XML arrive unchanged.
+app.use('/.well-known/caldav', caldavWellKnownRouter);
+app.use('/dav', caldavDavRouter);
+app.use('/__internal/caldav', caldavServerInternalRouter);
 app.use(express.json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));
 // Ohne Rumpf `{}` statt undefined (#2209): Express 5 setzt nichts, und jede
@@ -719,6 +731,7 @@ app.use('/api/v1', (req, res, next) => {
   res.json = (body) => json(inlineAvatarUrls(body, lookup));
   return next();
 });
+app.use('/api/v1/caldav-server', caldavServerManagementRouter);
 app.use('/api/v1/dashboard', dashboardRouter);
 app.use('/api/v1/tasks', tasksRouter);
 app.use('/api/v1/shopping', shoppingRouter);
@@ -916,6 +929,13 @@ const server = app.listen(PORT, BIND_ADDRESS, () => {
   logYuvomi.info(`Server running on port ${server.address()?.port ?? PORT}${boundTo} | Version ${APP_VERSION}`);
   logYuvomi.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
+  // Native CalDAV is opt-in through the database setting (or the explicit
+  // CALDAV_SERVER_ENABLED=true deployment switch). A missing Python/Radicale
+  // runtime must not make the ordinary Yuvomi app unavailable; DAV then
+  // returns a visible 503 until the runtime is repaired.
+  startRadicale({ internalPort: server.address()?.port ?? PORT })
+    .catch((err) => logYuvomi.error('Native CalDAV server failed to start:', err.message));
+
   // Ein Sicherheitsschalter, der still nicht greift, ist schlimmer als keiner:
   // der Betreiber glaubt, das Anmeldeformular sei zu (#847). Beide Fail-open-
   // Zustaende melden sich, auch der erwartete einer frischen Installation.
@@ -1008,6 +1028,11 @@ async function shutdown(signal) {
   if (!requestsDone) server.closeAllConnections();
 
   let clean = false;
+  try {
+    await stopRadicale(deadline);
+  } catch (err) {
+    log.error('Stopping the native CalDAV server failed:', err.message);
+  }
   try {
     clean = (await db.closeForShutdown(deadline)) && requestsDone;
   } catch (err) {

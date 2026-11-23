@@ -1,0 +1,1105 @@
+/**
+ * Node-owned storage adapter for the embedded Radicale CalDAV server.
+ *
+ * Radicale owns RFC 4791/6578 protocol handling and filtering.  This module
+ * owns Yuvomi's database, visibility rules, and the translation between local
+ * VEVENT/VTODO rows and complete iCalendar objects.  The snapshot table is
+ * intentional: a PUT must not erase properties that Yuvomi does not model.
+ */
+
+import { createHash } from 'node:crypto';
+import * as db from '../db.js';
+import {
+  localCalendarIdSql,
+  ensureDefaultCalendar,
+  validateCalendarName,
+  validateCalendarColor,
+} from './local-calendars.js';
+import { personReader, readerBinds, readerVisibleWhere, taskVisibleWhere } from '../authorize/index.ts';
+import { resolveProjectedEventRows } from './calendar-event-reader.js';
+import { isLinkedOccurrence, upsertOccurrenceOverride } from './calendar-occurrence-overrides.js';
+import { occurrenceSlotOf } from './calendar-events.js';
+import { __test as calendarExportTest, resolveFeedZone } from './ics-export.js';
+import { icsFieldsForEvent } from './caldav-outbound.js';
+import { buildTodoICS, icsFieldsForTask, todoUidFor } from './caldav-todo-outbound.js';
+import { formatICSDate, parseICS, parseVTODO } from './ics-parser.js';
+import { patchICSEvent, patchICSTodo } from '../utils/ics-patch.js';
+import { vtimezoneFor } from '../utils/vtimezone.js';
+import { householdTimeZone } from '../utils/timezone.js';
+import { parseOwnUid } from '../utils/own-uid.js';
+import { loadTags, setTags } from '../utils/task-tags.js';
+import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
+import {
+  reminderAtsFromIcalAlarms,
+  replaceOwnerEventReminders,
+} from './calendar-event-reminders.js';
+import { syncTaskCompletion } from './task-completions.js';
+
+const ROOT_PRODID = '-//Yuvomi//CalDAV Server//EN';
+const MAX_ICS_BYTES = 2 * 1024 * 1024;
+
+class CaldavStoreError extends Error {
+  constructor(status, message, code = 'caldav_store_error') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function utcStamp(date = new Date()) {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function httpDate(value = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date().toUTCString() : date.toUTCString();
+}
+
+function normalizeIcs(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (Buffer.byteLength(raw, 'utf8') > MAX_ICS_BYTES) {
+    throw new CaldavStoreError(413, 'The calendar object is too large.', 'caldav_object_too_large');
+  }
+  return `${raw.split('\n').join('\r\n').replace(/(?:\r\n)+$/, '')}\r\n`;
+}
+
+function etagFor(raw) {
+  return `"${createHash('sha256').update(raw, 'utf8').digest('hex')}"`;
+}
+
+function collectionKeyForCalendar(id) {
+  return `calendar:${Number(id)}`;
+}
+
+function collectionSegmentForKey(key) {
+  if (key === 'tasks:local') return 'tasks';
+  const match = /^calendar:(\d+)$/.exec(String(key));
+  return match ? `cal-${match[1]}` : null;
+}
+
+function calendarIdForKey(key) {
+  const match = /^calendar:(\d+)$/.exec(String(key));
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function principalPath(principal) {
+  return `/${String(principal).replace(/^\/+|\/+$/g, '')}`;
+}
+
+function pathSegments(path) {
+  return String(path || '').split('/').filter(Boolean);
+}
+
+function objectHref(rawHref, uid) {
+  const href = String(rawHref || '').split('/').filter(Boolean).pop() || `${uid}.ics`;
+  if (href.length > 255 || href === '.' || href === '..' || /[\x00-\x1f\x7f]/.test(href)) {
+    throw new CaldavStoreError(400, 'Invalid calendar object name.', 'caldav_invalid_href');
+  }
+  return href;
+}
+
+function componentCount(raw, component) {
+  return (String(raw).match(new RegExp(`^BEGIN:${component}\\s*$`, 'gim')) || []).length;
+}
+
+function unfoldedIcs(raw) {
+  return String(raw ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n[ \t]/g, '');
+}
+
+function componentBlocks(raw, component) {
+  const re = new RegExp(`BEGIN:${component}([\\s\\S]*?)END:${component}`, 'gi');
+  return [...unfoldedIcs(raw).matchAll(re)].map((match) => match[1]);
+}
+
+function hasIcsProperty(block, name) {
+  return new RegExp(`^${name}(?:;[^:\\n]*)?:`, 'im').test(String(block ?? ''));
+}
+
+function recurrenceKeyOfEvent(event) {
+  if (!event?.recurrenceId) return null;
+  const raw = event.recurrenceIdRaw;
+  if (!raw?.value) return event.recurrenceId;
+  return formatICSDate(raw.value, Boolean(raw.isDate), raw.tzid) || event.recurrenceId;
+}
+
+function eventOverrideChanges(event, block) {
+  const changes = {};
+  const fields = [
+    ['SUMMARY', 'title', event.summary],
+    ['DESCRIPTION', 'description', event.description],
+    ['DTSTART', 'start_datetime', event.dtstart],
+    ['DTEND', 'end_datetime', event.dtend],
+    ['LOCATION', 'location', event.location],
+    ['COLOR', 'color', event.color],
+  ];
+  for (const [property, field, value] of fields) {
+    if (hasIcsProperty(block, property)) changes[field] = value;
+  }
+  return changes;
+}
+
+function removeMissingEventOverrides(database, masterId, keepKeys) {
+  const children = database.prepare(
+    'SELECT id, recurrence_id FROM calendar_events WHERE recurrence_parent_id = ?'
+  ).all(masterId);
+  for (const child of children) {
+    if (keepKeys.has(String(child.recurrence_id))) continue;
+    database.prepare('DELETE FROM calendar_events WHERE id = ?').run(child.id);
+  }
+}
+
+function calendarObject(source, feedZone, calendarName) {
+  const event = source.row;
+  const overrides = Array.isArray(source.overrides) ? source.overrides : [];
+  const linkedKeys = new Set();
+  for (const override of overrides) {
+    if (override.recurrence_id) linkedKeys.add(String(override.recurrence_id));
+    const slot = occurrenceSlotOf(override);
+    if (slot?.key) linkedKeys.add(String(slot.key));
+    if (slot?.legacyKey) linkedKeys.add(String(slot.legacyKey));
+  }
+  const master = {
+    ...event,
+    exception_dates: (event.exception_dates || [])
+      .filter((date) => !linkedKeys.has(String(date))),
+  };
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    `PRODID:${ROOT_PRODID}`,
+    'CALSCALE:GREGORIAN',
+    `X-WR-CALNAME:${String(calendarName || 'Yuvomi').replace(/([\\;,])/g, '\\$1')}`,
+  ];
+  if (feedZone) lines.push(`X-WR-TIMEZONE:${feedZone}`);
+  if (event.tzid && !event.all_day) {
+    lines.push(...vtimezoneFor(event.tzid, new Date().getUTCFullYear()));
+  }
+  lines.push(...calendarExportTest.buildVEvent(master, utcStamp(), false, feedZone));
+  for (const override of overrides) {
+    lines.push(...calendarExportTest.buildVEvent(
+      { ...override, recurrence_rule: null },
+      utcStamp(),
+      false,
+      feedZone,
+      master,
+    ));
+  }
+  lines.push('END:VCALENDAR');
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function collectionFromPath(userId, principal, path) {
+  const segments = pathSegments(path);
+  if (!segments.length) return { kind: 'root' };
+  if (segments[0] !== principal) return null;
+  if (segments.length === 1) return { kind: 'principal' };
+  if (segments.length !== 2) return null;
+  if (segments[1] === 'tasks') return { kind: 'collection', key: 'tasks:local' };
+  const match = /^cal-(\d+)$/.exec(segments[1]);
+  if (!match) return null;
+  const id = Number(match[1]);
+  if (!Number.isInteger(id) || id < 1) return null;
+  return { kind: 'collection', key: collectionKeyForCalendar(id) };
+}
+
+function objectFromPath(userId, principal, path) {
+  const segments = pathSegments(path);
+  if (segments.length !== 3 || segments[0] !== principal) return null;
+  const collection = collectionFromPath(userId, principal, `/${segments[0]}/${segments[1]}/`);
+  if (!collection || collection.kind !== 'collection') return null;
+  return { ...collection, href: segments[2] };
+}
+
+function collectionInfo(database, userId, key) {
+  if (key === 'tasks:local') {
+    return {
+      key,
+      href: 'tasks',
+      displayName: 'Yuvomi Tasks',
+      description: 'Yuvomi reminders',
+      tag: 'VCALENDAR',
+      component: 'VTODO',
+      readOnly: false,
+    };
+  }
+  const calendarId = calendarIdForKey(key);
+  if (!calendarId) return null;
+  const row = database.prepare('SELECT * FROM local_calendars WHERE id = ?').get(calendarId);
+  if (!row) return null;
+  return {
+    key,
+    href: collectionSegmentForKey(key),
+    displayName: row.name,
+    color: row.color,
+    description: 'Yuvomi calendar',
+    tag: 'VCALENDAR',
+    component: 'VEVENT',
+    readOnly: false,
+    calendarId,
+    createdBy: row.created_by,
+  };
+}
+
+function allCollections(database, userId) {
+  ensureDefaultCalendar(database);
+  const calendars = database.prepare(
+    'SELECT id FROM local_calendars ORDER BY sort_order, id'
+  ).all();
+  return [
+    ...calendars.map(({ id }) => collectionInfo(database, userId, collectionKeyForCalendar(id))),
+    collectionInfo(database, userId, 'tasks:local'),
+  ];
+}
+
+function visibleEventRows(database, userId, calendarId) {
+  const reader = personReader(userId);
+  const visible = readerVisibleWhere(reader, 'events', 'e', '?');
+  const rows = database.prepare(`
+    SELECT e.*, lc.name AS local_calendar_name
+      FROM calendar_events e
+      LEFT JOIN local_calendars lc ON lc.id = ${localCalendarIdSql('e')}
+     WHERE e.external_source = 'local'
+       AND ${localCalendarIdSql('e')} = ?
+       AND ${visible}
+     ORDER BY e.start_datetime, e.id
+  `).all(calendarId, ...readerBinds(reader, 'events'));
+  if (!rows.length) return rows;
+  const placeholders = rows.map(() => '?').join(',');
+  const exceptions = database.prepare(`
+    SELECT event_id, exception_date
+      FROM calendar_event_exceptions
+     WHERE event_id IN (${placeholders})
+     ORDER BY event_id, exception_date
+  `).all(...rows.map((row) => row.id));
+  const byId = new Map();
+  for (const row of exceptions) {
+    if (!byId.has(row.event_id)) byId.set(row.event_id, []);
+    byId.get(row.event_id).push(row.exception_date);
+  }
+  return rows.map((row) => ({ ...row, exception_dates: byId.get(row.id) || [] }));
+}
+
+function taskForCaldavUid(database, uid) {
+  const value = String(uid || '').trim();
+  if (!value) return null;
+  const direct = database.prepare(`
+    SELECT * FROM tasks
+     WHERE external_uid = ?
+       AND archived_at IS NULL
+       AND external_source IN ('local', 'caldav-server')
+     LIMIT 1
+  `).get(value);
+  if (direct) return direct;
+
+  // A local task without a remote UID is exported with Yuvomi's deterministic
+  // UID.  Resolve that form as well, but never use a UID from another
+  // installation to guess a local row.
+  const parsed = parseOwnUid(value);
+  if (parsed?.kind !== 'task') return null;
+  const candidate = database.prepare(`
+    SELECT * FROM tasks
+     WHERE id = ?
+       AND archived_at IS NULL
+       AND external_uid IS NULL
+       AND external_source IN ('local', 'caldav-server')
+     LIMIT 1
+  `).get(parsed.id);
+  if (!candidate) return null;
+  if (parsed.installation !== null && todoUidFor('tasks', candidate.id) !== value) return null;
+  return candidate;
+}
+
+function taskParentUid(database, row) {
+  if (row.parent_task_id) {
+    const parent = database.prepare(
+      'SELECT id, external_uid FROM tasks WHERE id = ?'
+    ).get(row.parent_task_id);
+    if (parent) return parent.external_uid || todoUidFor('tasks', parent.id);
+  }
+
+  // Keep an unresolved RELATED-TO round-trippable.  Once the referenced task
+  // appears locally, the normal parent_task_id projection takes precedence.
+  const snapshot = database.prepare(`
+    SELECT raw_ics FROM caldav_server_objects
+     WHERE collection_key = 'tasks:local' AND entity_type = 'task' AND entity_id = ?
+     LIMIT 1
+  `).get(row.id);
+  const parentUid = snapshot ? parseVTODO(snapshot.raw_ics)[0]?.parentUid : null;
+  return parentUid && !taskForCaldavUid(database, parentUid) ? parentUid : null;
+}
+
+function visibleTaskRows(database, userId) {
+  const reader = personReader(userId);
+  const visible = taskVisibleWhere(reader, 't', '?');
+  const rows = database.prepare(`
+    SELECT t.*
+      FROM tasks t
+     WHERE t.archived_at IS NULL
+       AND (t.external_source = 'local' OR t.external_source = 'caldav-server')
+       AND ${visible}
+     ORDER BY t.due_date IS NULL, t.due_date, t.id
+  `).all(...readerBinds(reader, 'tasks'));
+  return rows.map((row) => ({ ...row, tags: loadTags(database, row.id) }));
+}
+
+function sourceRows(database, userId, key) {
+  const calendarId = calendarIdForKey(key);
+  if (calendarId) {
+    const visibleRows = visibleEventRows(database, userId, calendarId);
+    const projectedRows = resolveProjectedEventRows(database, visibleRows, { lightweight: true });
+    const childrenByParent = new Map();
+    for (const row of projectedRows) {
+      if (!isLinkedOccurrence(row)) continue;
+      const parentId = Number(row.recurrence_parent_id);
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push(row);
+    }
+    return projectedRows
+      .filter((row) => !isLinkedOccurrence(row))
+      .map((row) => {
+        const existing = database.prepare(`
+          SELECT href, uid FROM caldav_server_objects
+           WHERE collection_key = ? AND entity_type = 'event' AND entity_id = ?
+           LIMIT 1
+        `).get(key, row.id);
+        return {
+          entityType: 'event',
+          entityId: Number(row.id),
+          href: existing?.href || `event-${row.id}.ics`,
+          uid: existing?.uid || `event-${row.id}@yuvomi`,
+          row,
+          overrides: childrenByParent.get(Number(row.id)) || [],
+        };
+      });
+  }
+  if (key === 'tasks:local') {
+    return visibleTaskRows(database, userId).map((row) => {
+      const existing = database.prepare(`
+        SELECT href, uid FROM caldav_server_objects
+         WHERE collection_key = ? AND entity_type = 'task' AND entity_id = ?
+         LIMIT 1
+      `).get(key, row.id);
+      return {
+        entityType: 'task',
+        entityId: Number(row.id),
+        href: existing?.href || `task-${row.id}.ics`,
+        uid: existing?.uid || todoUidFor('tasks', row.id),
+        parentUid: taskParentUid(database, row),
+        row,
+      };
+    });
+  }
+  throw new CaldavStoreError(404, 'Calendar collection not found.', 'caldav_collection_not_found');
+}
+
+function canonicalForSource(database, source, info) {
+  const feedZone = resolveFeedZone(householdTimeZone(database));
+  if (source.entityType === 'event') {
+    return calendarObject(source, feedZone, info.displayName);
+  }
+  return buildTodoICS('tasks', source.row, source.uid, { parentUid: source.parentUid });
+}
+
+function recurrenceKeyFromIcsComponent(block) {
+  const match = /^RECURRENCE-ID((?:;[^:\\n]*)*):(.*)$/im.exec(block);
+  if (!match) return null;
+  const params = match[1] || '';
+  const raw = match[2].trim();
+  const isDate = /;VALUE=DATE(?:;|$)/i.test(params) || /^\d{8}$/.test(raw);
+  const tzid = /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null;
+  return formatICSDate(raw, isDate, tzid);
+}
+
+function uidFromIcsComponent(block) {
+  return /^UID(?:;[^:\\n]*)?:(.*)$/im.exec(block)?.[1]?.trim() || null;
+}
+
+function removeMissingEventOverrideBlocks(raw, uid, keepKeys) {
+  const normalized = normalizeIcs(raw);
+  return normalized.replace(/BEGIN:VEVENT[\\s\\S]*?END:VEVENT\\r?\\n?/gi, (block) => {
+    if (uidFromIcsComponent(block) !== uid) return block;
+    const recurrenceId = recurrenceKeyFromIcsComponent(block);
+    if (!recurrenceId || keepKeys.has(String(recurrenceId))) return block;
+    return '';
+  });
+}
+
+function appendEventComponent(raw, lines) {
+  const normalized = normalizeIcs(raw);
+  const marker = '\\r\\nEND:VCALENDAR\\r\\n';
+  const at = normalized.toUpperCase().lastIndexOf(marker);
+  if (at < 0) throw new CaldavStoreError(400, 'Calendar object has no END:VCALENDAR.', 'caldav_invalid_calendar');
+  const component = lines.join('\\r\\n');
+  return `${normalized.slice(0, at)}\\r\\n${component}${marker}${normalized.slice(at + marker.length)}`;
+}
+
+function eventOverrideSnapshot(database, source, info, raw) {
+  const feedZone = resolveFeedZone(householdTimeZone(database));
+  const master = source.row;
+  const overrides = Array.isArray(source.overrides) ? source.overrides : [];
+  const keepKeys = new Set(overrides.map((row) => String(row.recurrence_id)).filter(Boolean));
+  let patched = removeMissingEventOverrideBlocks(raw, source.uid, keepKeys);
+  const masterFields = icsFieldsForEvent(master, householdTimeZone(database));
+  patched = patchICSEvent(patched, source.uid, masterFields.fields, {
+    tzid: masterFields.tzid,
+    touch: false,
+  }) || patched;
+  for (const override of overrides) {
+    const recurrenceId = String(override.recurrence_id || '');
+    if (!recurrenceId) continue;
+    const fields = icsFieldsForEvent(
+      { ...override, recurrence_rule: null },
+      householdTimeZone(database),
+    );
+    const next = patchICSEvent(patched, source.uid, fields.fields, {
+      tzid: masterFields.tzid,
+      recurrenceId,
+      touch: false,
+    });
+    if (next) {
+      patched = next;
+      continue;
+    }
+    const lines = calendarExportTest.buildVEvent(
+      { ...override, recurrence_rule: null },
+      utcStamp(),
+      false,
+      feedZone,
+      master,
+    ).map((line) => (line.startsWith('UID:') ? `UID:${source.uid}` : line));
+    patched = appendEventComponent(patched, lines);
+  }
+  return patched;
+}
+
+function patchSnapshot(database, source, info, existing) {
+  const canonical = canonicalForSource(database, source, info);
+  if (!existing || existing.entity_type !== source.entityType || Number(existing.entity_id) !== source.entityId) {
+    return canonical;
+  }
+  if (source.entityType === 'event') {
+    return eventOverrideSnapshot(database, source, info, existing.raw_ics) || canonical;
+  }
+  const fields = icsFieldsForTask(
+    source.row,
+    source.row.status === 'done',
+    householdTimeZone(database),
+    existing.raw_ics,
+  );
+  return patchICSTodo(existing.raw_ics, existing.uid, {
+    ...fields,
+    'RELATED-TO': source.parentUid || null,
+  }, { touch: false }) || canonical;
+}
+
+function journal(database, collectionKey, href, action, etag = null) {
+  database.prepare(`
+    INSERT INTO caldav_server_journal (collection_key, href, action, etag)
+    VALUES (?, ?, ?, ?)
+  `).run(collectionKey, href, action, etag);
+}
+
+function upsertSnapshot(database, collectionKey, source, info) {
+  const existing = database.prepare(`
+    SELECT * FROM caldav_server_objects
+     WHERE collection_key = ? AND href = ?
+  `).get(collectionKey, source.href);
+  const raw = normalizeIcs(patchSnapshot(database, source, info, existing));
+  const etag = etagFor(raw);
+  const changed = !existing
+    || existing.raw_ics !== raw
+    || existing.uid !== source.uid
+    || Number(existing.entity_id) !== source.entityId
+    || existing.entity_type !== source.entityType;
+  const lastModified = changed ? httpDate() : existing.last_modified;
+  if (!existing) {
+    database.prepare(`
+      INSERT INTO caldav_server_objects
+        (collection_key, href, entity_type, entity_id, uid, raw_ics, etag, last_modified)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(collectionKey, source.href, source.entityType, source.entityId, source.uid, raw, etag, lastModified);
+  } else if (changed) {
+    database.prepare(`
+      UPDATE caldav_server_objects
+         SET entity_type = ?, entity_id = ?, uid = ?, raw_ics = ?, etag = ?, last_modified = ?
+       WHERE collection_key = ? AND href = ?
+    `).run(source.entityType, source.entityId, source.uid, raw, etag, lastModified, collectionKey, source.href);
+  }
+  if (changed) journal(database, collectionKey, source.href, 'upsert', etag);
+  return {
+    href: source.href,
+    uid: source.uid,
+    raw_ics: raw,
+    etag,
+    last_modified: lastModified,
+    entity_type: source.entityType,
+    entity_id: source.entityId,
+  };
+}
+
+function snapshotCollection(database, userId, key) {
+  const info = collectionInfo(database, userId, key);
+  if (!info) throw new CaldavStoreError(404, 'Calendar collection not found.', 'caldav_collection_not_found');
+  if (key === 'tasks:local') reconcileTaskRelations(database);
+  const sources = sourceRows(database, userId, key);
+  const activeHrefs = new Set(sources.map((source) => source.href));
+  const objects = database.transaction(() => {
+    const result = sources.map((source) => upsertSnapshot(database, key, source, info));
+    const stale = database.prepare(
+      'SELECT href, entity_type, entity_id FROM caldav_server_objects WHERE collection_key = ?'
+    ).all(key).filter((row) => !activeHrefs.has(row.href));
+    for (const row of stale) {
+      // Snapshots are shared by all principals, while sourceRows() applies the
+      // caller's row visibility.  A private task/event can therefore be
+      // absent from this principal's active set without having been deleted
+      // or moved.  Keep its identity (especially the client-chosen href) until
+      // the underlying row really disappears; a later principal that can see
+      // it will reactivate the same snapshot.
+      const table = row.entity_type === 'event' ? 'calendar_events' : 'tasks';
+      const stillExists = database.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(row.entity_id);
+      if (stillExists) continue;
+      database.prepare(
+        'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+      ).run(key, row.href);
+      journal(database, key, row.href, 'delete', null);
+    }
+    return result;
+  })();
+  return { info, objects };
+}
+
+function assertWritableOwner(database, userId, entityType, entityId) {
+  const row = database.prepare(
+    `SELECT created_by FROM ${entityType === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`
+  ).get(entityId);
+  if (!row) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
+  const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
+  if (Number(row.created_by) !== Number(userId) && role !== 'admin') {
+    throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
+  }
+}
+
+function parseEventSetForWrite(raw, info) {
+  if (info.component !== 'VEVENT' || componentCount(raw, 'VEVENT') < 1 || componentCount(raw, 'VTODO') !== 0) {
+    throw new CaldavStoreError(400, 'Expected one or more VEVENT components.', 'caldav_invalid_vevent');
+  }
+  const blocks = componentBlocks(raw, 'VEVENT');
+  const events = parseICS(raw);
+  if (events.length !== blocks.length) {
+    throw new CaldavStoreError(400, 'Every VEVENT must have a UID and valid DTSTART.', 'caldav_invalid_vevent');
+  }
+  if (events.some((event) => event.hasRDate)) {
+    throw new CaldavStoreError(
+      400,
+      'This CalDAV server does not accept RDATE in a VEVENT series yet.',
+      'caldav_unsupported_rdate',
+    );
+  }
+  const parsed = events.map((event, index) => ({ ...event, block: blocks[index] }));
+  const masters = parsed.filter((event) => !event.recurrenceId);
+  if (masters.length !== 1 || !masters[0].uid || !masters[0].dtstart) {
+    throw new CaldavStoreError(
+      400,
+      'A calendar object must contain exactly one VEVENT master with UID and DTSTART.',
+      'caldav_invalid_vevent',
+    );
+  }
+  const master = masters[0];
+  const overrides = parsed.filter((event) => event.recurrenceId);
+  if (parsed.some((event) => event.uid !== master.uid)) {
+    throw new CaldavStoreError(
+      400,
+      'All VEVENT components in one object must use the same UID.',
+      'caldav_uid_mismatch',
+    );
+  }
+  if (overrides.length && !master.rrule) {
+    throw new CaldavStoreError(
+      400,
+      'RECURRENCE-ID requires a recurring VEVENT master.',
+      'caldav_invalid_recurrence_id',
+    );
+  }
+  const keys = new Set();
+  for (const override of overrides) {
+    const key = recurrenceKeyOfEvent(override);
+    if (!key || !override.dtstart || keys.has(String(key))) {
+      throw new CaldavStoreError(
+        400,
+        'Every VEVENT override must have a unique RECURRENCE-ID and DTSTART.',
+        'caldav_invalid_recurrence_id',
+      );
+    }
+    override.recurrenceKey = String(key);
+    keys.add(String(key));
+  }
+  return { master, overrides };
+}
+
+function parseTodoForWrite(raw, info) {
+  if (info.component !== 'VTODO' || componentCount(raw, 'VTODO') !== 1 || componentCount(raw, 'VEVENT') !== 0) {
+    throw new CaldavStoreError(400, 'Expected exactly one VTODO.', 'caldav_invalid_vtodo');
+  }
+  const todos = parseVTODO(raw);
+  if (todos.length !== 1 || !todos[0].uid || todos[0].override || todos[0].seriesExceptions) {
+    throw new CaldavStoreError(400, 'This CalDAV server currently accepts one VTODO without recurrence exceptions.', 'caldav_unsupported_vtodo');
+  }
+  return todos[0];
+}
+
+function ensureIfMatch(existing, ifMatch, ifNoneMatch) {
+  if (ifMatch && ifMatch !== '*' && (!existing || !ifMatch.split(',').map((v) => v.trim()).includes(existing.etag))) {
+    throw new CaldavStoreError(412, 'The calendar object changed on the server.', 'caldav_etag_mismatch');
+  }
+  if (ifNoneMatch === '*' && existing) {
+    throw new CaldavStoreError(412, 'The calendar object already exists.', 'caldav_object_exists');
+  }
+}
+
+function updateEvent(database, userId, eventId, event, calendarId) {
+  const current = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
+  assertWritableOwner(database, userId, 'event', eventId);
+  const result = database.prepare(`
+    UPDATE calendar_events
+       SET title = ?, description = ?, start_datetime = ?, end_datetime = ?,
+           all_day = ?, location = ?, recurrence_rule = ?, tzid = ?,
+           color = COALESCE(?, color), local_calendar_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = ?
+  `).run(
+    event.summary || '(untitled)', event.description, event.dtstart, event.dtend,
+    event.allDay ? 1 : 0, event.location, event.rrule, event.tzid,
+    event.color, calendarId, eventId,
+  );
+  if (!result.changes) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
+  database.prepare('DELETE FROM calendar_event_exceptions WHERE event_id = ?').run(eventId);
+  const insertException = database.prepare(
+    'INSERT INTO calendar_event_exceptions (event_id, exception_date) VALUES (?, ?)'
+  );
+  for (const date of event.exdates || []) insertException.run(eventId, date);
+  const updated = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
+  const alarmAts = reminderAtsFromIcalAlarms(updated, event.alarms, database, { fallbackZone: event.tzid });
+  replaceOwnerEventReminders(database, eventId, userId, alarmAts, { suppressed: alarmAts.length === 0 });
+  return updated;
+}
+
+function insertEvent(database, userId, event, calendarId) {
+  const result = database.prepare(`
+    INSERT INTO calendar_events
+      (title, description, start_datetime, end_datetime, all_day, location,
+       color, created_by, external_source, recurrence_rule, local_calendar_id,
+       tzid, series_authored)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?, 1)
+  `).run(
+    event.summary || '(untitled)', event.description, event.dtstart, event.dtend,
+    event.allDay ? 1 : 0, event.location, event.color || '#007AFF', userId,
+    event.rrule, calendarId, event.tzid,
+  );
+  const eventId = Number(result.lastInsertRowid);
+  const insertException = database.prepare(
+    'INSERT INTO calendar_event_exceptions (event_id, exception_date) VALUES (?, ?)'
+  );
+  for (const date of event.exdates || []) insertException.run(eventId, date);
+  const row = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
+  const alarmAts = reminderAtsFromIcalAlarms(row, event.alarms, database, { fallbackZone: event.tzid });
+  replaceOwnerEventReminders(database, eventId, userId, alarmAts, { suppressed: alarmAts.length === 0 });
+  return row;
+}
+
+function applyEventOverrides(database, userId, masterId, overrides) {
+  const keepKeys = new Set();
+  const isAdmin = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role === 'admin';
+  for (const override of overrides) {
+    const recurrenceId = String(override.recurrenceKey || recurrenceKeyOfEvent(override) || '');
+    if (!recurrenceId) continue;
+    upsertOccurrenceOverride(database, {
+      seriesId: masterId,
+      recurrenceId,
+      actorId: userId,
+      isAdmin,
+      changes: eventOverrideChanges(override, override.block),
+    });
+    keepKeys.add(recurrenceId);
+  }
+  removeMissingEventOverrides(database, masterId, keepKeys);
+  return database.prepare(
+    'SELECT * FROM calendar_events WHERE recurrence_parent_id = ? ORDER BY recurrence_id, id'
+  ).all(masterId);
+}
+
+function resolveTaskParentId(database, userId, todo, taskId = null) {
+  const parentUid = String(todo?.parentUid || '').trim();
+  if (!parentUid) return null;
+  const candidate = taskForCaldavUid(database, parentUid);
+  if (!candidate || Number(candidate.id) === Number(taskId)) return null;
+
+  const reader = personReader(userId);
+  const visible = taskVisibleWhere(reader, 't', '?');
+  let current = database.prepare(`
+    SELECT t.*
+      FROM tasks t
+     WHERE t.id = ? AND t.archived_at IS NULL AND ${visible}
+  `).get(candidate.id, ...readerBinds(reader, 'tasks'));
+  if (!current) return null;
+
+  // Yuvomi has one subtask level.  Flatten a deeper RELATED-TO chain to the
+  // top-level task, matching the existing CalDAV inbound behavior.
+  const seen = new Set();
+  while (current.parent_task_id) {
+    if (seen.has(Number(current.id)) || Number(current.parent_task_id) === Number(taskId)) return null;
+    seen.add(Number(current.id));
+    current = database.prepare('SELECT * FROM tasks WHERE id = ? AND archived_at IS NULL')
+      .get(current.parent_task_id);
+    if (!current) return null;
+  }
+  return Number(current.id);
+}
+
+function reconcileTaskRelations(database) {
+  const snapshots = database.prepare(`
+    SELECT o.entity_id, o.raw_ics, t.created_by
+      FROM caldav_server_objects o
+      JOIN tasks t ON t.id = o.entity_id
+     WHERE o.collection_key = 'tasks:local'
+       AND o.entity_type = 'task'
+       AND t.archived_at IS NULL
+  `).all();
+  const update = database.prepare(
+    'UPDATE tasks SET parent_task_id = ? WHERE id = ? AND parent_task_id IS NOT ?',
+  );
+  for (const snapshot of snapshots) {
+    const todo = parseVTODO(snapshot.raw_ics)[0];
+    const parentId = resolveTaskParentId(
+      database,
+      snapshot.created_by,
+      { parentUid: todo?.parentUid || null },
+      snapshot.entity_id,
+    );
+    update.run(parentId, snapshot.entity_id, parentId);
+  }
+}
+
+function updateTask(database, userId, taskId, todo, parentId = null) {
+  const current = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+  assertWritableOwner(database, userId, 'task', taskId);
+  const { date, time } = splitDue(todo.due, householdTimeZone(database));
+  const status = mapVtodoStatus(todo, current?.status);
+  const priority = mapVtodoPriority(todo.priority, current?.priority);
+  database.prepare(`
+    UPDATE tasks
+       SET title = ?, description = ?, priority = ?, status = ?, due_date = ?, due_time = ?,
+           is_recurring = ?, recurrence_rule = ?, parent_task_id = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = ?
+  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
+    todo.rrule ? 1 : 0, todo.rrule, parentId, taskId);
+  setTags(database, taskId, todo.tags || []);
+  if (current && current.status !== status) {
+    syncTaskCompletion(database, taskId, current.status, status, userId, null, {
+      source: 'caldav-server', completedAt: todo.completedAt,
+    });
+  }
+  return database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+}
+
+function insertTask(database, userId, todo, parentId = null) {
+  const { date, time } = splitDue(todo.due, householdTimeZone(database));
+  const status = mapVtodoStatus(todo);
+  const priority = mapVtodoPriority(todo.priority);
+  const result = database.prepare(`
+    INSERT INTO tasks
+      (title, description, priority, status, due_date, due_time, created_by,
+       external_uid, external_source, is_recurring, recurrence_rule, parent_task_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'caldav-server', ?, ?, ?)
+  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
+    userId, todo.uid, todo.rrule ? 1 : 0, todo.rrule, parentId);
+  const taskId = Number(result.lastInsertRowid);
+  setTags(database, taskId, todo.tags || []);
+  if (status !== 'open') {
+    syncTaskCompletion(database, taskId, 'open', status, userId, null, {
+      source: 'caldav-server', completedAt: todo.completedAt,
+    });
+  }
+  return database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+}
+
+export function getCollections(userId) {
+  return allCollections(db.get(), userId);
+}
+
+export function discover(userId, principal, path, depth = '0') {
+  const database = db.get();
+  const object = objectFromPath(userId, principal, path);
+  if (object) {
+    const collectionPath = `/${principal}/${collectionSegmentForKey(object.key)}/`;
+    let result;
+    try {
+      result = getObject(userId, object.key, object.href);
+    } catch (error) {
+      // Radicale asks for a not-yet-created object before a PUT.  That is a
+      // normal empty discovery, not an adapter failure; the parent collection
+      // is still discovered separately and receives the new item.
+      if (error?.status === 404) return { kind: 'empty', path, collectionPath };
+      throw error;
+    }
+    return {
+      kind: 'object',
+      path: `/${principal}/${collectionSegmentForKey(object.key)}/${result.object.href}`,
+      collectionPath,
+      object: result.object,
+    };
+  }
+  const found = collectionFromPath(userId, principal, path);
+  if (!found) throw new CaldavStoreError(404, 'CalDAV path not found.', 'caldav_path_not_found');
+  if (found.kind === 'root') {
+    return {
+      kind: 'root',
+      path: '/',
+      children: depth === '0' ? [] : [{ path: principalPath(principal), kind: 'principal', displayName: principal }],
+    };
+  }
+  if (found.kind === 'principal') {
+    const children = depth === '0' ? [] : allCollections(database, userId).map((info) => ({
+      ...info,
+      path: `${principalPath(principal)}/${info.href}/`,
+      kind: 'collection',
+    }));
+    return { kind: 'principal', path: `${principalPath(principal)}/`, displayName: principal, children };
+  }
+  const info = collectionInfo(database, userId, found.key);
+  if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  return { ...info, kind: 'collection', path: `${principalPath(principal)}/${info.href}/`, children: [] };
+}
+
+export function listObjects(userId, key) {
+  return snapshotCollection(db.get(), userId, key);
+}
+
+export function getObject(userId, key, href) {
+  const { info, objects } = snapshotCollection(db.get(), userId, key);
+  const wanted = objectHref(href, href);
+  // Do not fall back to the shared snapshot table: an object can still exist
+  // there for another principal while being invisible to this one.
+  const object = objects.find((entry) => entry.href === wanted);
+  if (!object) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
+  return { info, object };
+}
+
+export function syncObjects(userId, key, oldToken = '') {
+  const { objects } = snapshotCollection(db.get(), userId, key);
+  const database = db.get();
+  const latest = database.prepare(
+    'SELECT COALESCE(MAX(id), 0) AS id FROM caldav_server_journal WHERE collection_key = ?'
+  ).get(key).id;
+  const tokenMatch = String(oldToken || '').match(/(\d+)$/);
+  const since = tokenMatch ? Number(tokenMatch[1]) : 0;
+  if (since > latest) throw new CaldavStoreError(409, 'The CalDAV sync token is invalid.', 'caldav_sync_token_invalid');
+  if (!oldToken) return { token: String(latest), hrefs: objects.map((object) => object.href) };
+  const hrefs = database.prepare(`
+    SELECT DISTINCT href FROM caldav_server_journal
+     WHERE collection_key = ? AND id > ? ORDER BY id
+  `).all(key, since).map((row) => row.href);
+  return { token: String(latest), hrefs };
+}
+
+export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNoneMatch = null } = {}) {
+  const database = db.get();
+  const info = collectionInfo(database, userId, key);
+  if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  const raw = normalizeIcs(rawInput);
+  const existing = database.prepare(
+    'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+  ).get(key, objectHref(href, 'object'));
+  ensureIfMatch(existing, ifMatch, ifNoneMatch);
+  const eventSet = info.component === 'VEVENT' ? parseEventSetForWrite(raw, info) : null;
+  const event = eventSet?.master || null;
+  const todo = info.component === 'VTODO' ? parseTodoForWrite(raw, info) : null;
+  const uid = event?.uid || todo?.uid;
+  const targetHref = objectHref(href, uid);
+  const byUid = database.prepare(
+    'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND uid = ?'
+  ).get(key, uid);
+  if (byUid && byUid.href !== targetHref) {
+    throw new CaldavStoreError(409, 'A different object already uses this UID.', 'caldav_uid_conflict');
+  }
+  if (existing && existing.uid !== uid) {
+    throw new CaldavStoreError(409, 'The object UID cannot change.', 'caldav_uid_changed');
+  }
+  const taskParentId = todo
+    ? resolveTaskParentId(database, userId, todo, existing?.entity_id)
+    : null;
+  const result = database.transaction(() => {
+    let row;
+    let entityType;
+    let entityId;
+    if (event) {
+      const calendarId = calendarIdForKey(key);
+      if (existing?.entity_type === 'event') {
+        row = updateEvent(database, userId, existing.entity_id, event, calendarId);
+        entityId = Number(existing.entity_id);
+      } else {
+        row = insertEvent(database, userId, event, calendarId);
+        entityId = Number(row.id);
+      }
+      const overrides = applyEventOverrides(database, userId, entityId, eventSet.overrides);
+      entityType = 'event';
+      // Keep the complete series in the same snapshot object.  `overrides` is
+      // deliberately carried outside the DB row so canonical/export paths use
+      // the existing occurrence-resolution model without inventing a second
+      // recurrence representation for CalDAV.
+      row = { ...row, exception_dates: database.prepare(
+        'SELECT exception_date FROM calendar_event_exceptions WHERE event_id = ? ORDER BY exception_date'
+      ).all(entityId).map((entry) => entry.exception_date) };
+      const object = database.prepare(
+        'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+      ).get(key, targetHref);
+      const source = { entityType, entityId, href: targetHref, uid, row, overrides };
+      // Radicale may normalize the incoming object before handing it to the
+      // adapter.  Store the same final representation that a subsequent GET or
+      // REPORT will expose, while still patching only Yuvomi-managed fields and
+      // retaining the client's unknown properties.
+      const storedRaw = normalizeIcs(patchSnapshot(database, source, info, {
+        entity_type: entityType,
+        entity_id: entityId,
+        uid,
+        raw_ics: raw,
+      }));
+      const etag = etagFor(storedRaw);
+      const lastModified = httpDate();
+      if (object) {
+        database.prepare(`
+          UPDATE caldav_server_objects
+             SET entity_type = ?, entity_id = ?, uid = ?, raw_ics = ?, etag = ?, last_modified = ?
+           WHERE collection_key = ? AND href = ?
+        `).run(entityType, entityId, uid, storedRaw, etag, lastModified, key, targetHref);
+      } else {
+        database.prepare(`
+          INSERT INTO caldav_server_objects
+            (collection_key, href, entity_type, entity_id, uid, raw_ics, etag, last_modified)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(key, targetHref, entityType, entityId, uid, storedRaw, etag, lastModified);
+      }
+      journal(database, key, targetHref, 'upsert', etag);
+      return {
+        href: targetHref,
+        uid,
+        raw_ics: storedRaw,
+        etag,
+        last_modified: lastModified,
+        entity_type: entityType,
+        entity_id: entityId,
+      };
+    } else {
+      if (existing?.entity_type === 'task') {
+        row = updateTask(database, userId, existing.entity_id, todo, taskParentId);
+        entityId = Number(existing.entity_id);
+      } else {
+        row = insertTask(database, userId, todo, taskParentId);
+        entityId = Number(row.id);
+      }
+      entityType = 'task';
+    }
+    const object = database.prepare(
+      'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+    ).get(key, targetHref);
+    const source = {
+      entityType,
+      entityId,
+      href: targetHref,
+      uid,
+      parentUid: todo.parentUid || null,
+      row,
+      overrides: [],
+    };
+    // Radicale may normalize the incoming object before handing it to the
+    // adapter.  Store the same final representation that a subsequent GET or
+    // REPORT will expose, while still patching only Yuvomi-managed fields and
+    // retaining the client's unknown properties.
+    const storedRaw = normalizeIcs(patchSnapshot(database, source, info, {
+      entity_type: entityType,
+      entity_id: entityId,
+      uid,
+      raw_ics: raw,
+    }));
+    const etag = etagFor(storedRaw);
+    const lastModified = httpDate();
+    if (object) {
+      database.prepare(`
+        UPDATE caldav_server_objects
+           SET entity_type = ?, entity_id = ?, uid = ?, raw_ics = ?, etag = ?, last_modified = ?
+         WHERE collection_key = ? AND href = ?
+      `).run(entityType, entityId, uid, storedRaw, etag, lastModified, key, targetHref);
+    } else {
+      database.prepare(`
+        INSERT INTO caldav_server_objects
+          (collection_key, href, entity_type, entity_id, uid, raw_ics, etag, last_modified)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(key, targetHref, entityType, entityId, uid, storedRaw, etag, lastModified);
+    }
+    journal(database, key, targetHref, 'upsert', etag);
+    reconcileTaskRelations(database);
+    return {
+      href: targetHref,
+      uid,
+      raw_ics: storedRaw,
+      etag,
+      last_modified: lastModified,
+      entity_type: entityType,
+      entity_id: entityId,
+    };
+  })();
+  return { info, object: result };
+}
+
+export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
+  const database = db.get();
+  const existing = getObject(userId, key, href).object;
+  ensureIfMatch(existing, ifMatch, null);
+  database.transaction(() => {
+    assertWritableOwner(database, userId, existing.entity_type, existing.entity_id);
+    database.prepare(
+      `DELETE FROM ${existing.entity_type === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`
+    ).run(existing.entity_id);
+    database.prepare(
+      'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+    ).run(key, existing.href);
+    journal(database, key, existing.href, 'delete', null);
+  })();
+  return { href: existing.href };
+}
+
+export function setCollectionMeta(userId, key, props = {}) {
+  const database = db.get();
+  const info = collectionInfo(database, userId, key);
+  if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  const calendarId = calendarIdForKey(key);
+  if (!calendarId) return info;
+  const hasDisplayName = Object.hasOwn(props, 'D:displayname') || Object.hasOwn(props, 'displayName');
+  const hasColor = Object.hasOwn(props, 'ICAL:calendar-color')
+    || Object.hasOwn(props, 'I:calendar-color') || Object.hasOwn(props, 'color');
+  let displayName = null;
+  let color = null;
+  if (hasDisplayName) {
+    const candidate = props['D:displayname'] ?? props.displayName;
+    const result = validateCalendarName(candidate);
+    if (result.error) throw new CaldavStoreError(400, result.error, result.reason || 'caldav_display_name_invalid');
+    displayName = result.value;
+  }
+  if (hasColor) {
+    const candidate = props['ICAL:calendar-color'] ?? props['I:calendar-color'] ?? props.color;
+    const result = validateCalendarColor(candidate);
+    if (result.error) throw new CaldavStoreError(400, result.error, 'caldav_calendar_color_invalid');
+    color = result.value;
+  }
+  if (displayName !== null || color !== null) {
+    database.prepare(`
+      UPDATE local_calendars
+         SET name = COALESCE(?, name), color = COALESCE(?, color),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE id = ?
+    `).run(displayName, color, calendarId);
+  }
+  return collectionInfo(database, userId, key);
+}
+
+export { CaldavStoreError, MAX_ICS_BYTES, collectionFromPath, collectionInfo, etagFor, normalizeIcs };

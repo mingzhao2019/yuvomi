@@ -10,6 +10,7 @@
 // --------------------------------------------------------
 
 import { rruleLine } from '../services/recurrence.js';
+import { formatICSDate } from '../services/ics-parser.js';
 import { vtimezoneFor } from './vtimezone.js';
 
 // Properties, die Yuvomi verwaltet und daher ersetzen darf - je Komponente.
@@ -30,7 +31,7 @@ const MANAGED_VEVENT = new Set([
 // Serie laesst icsFieldsForTask sie weg (caldav-todo-outbound.js).
 const MANAGED_VTODO = new Set([
   'SUMMARY', 'DESCRIPTION', 'DUE', 'PRIORITY', 'STATUS', 'COMPLETED', 'PERCENT-COMPLETE',
-  'CATEGORIES', 'RRULE', 'DTSTART', 'X-YUVOMI-RRULE',
+  'CATEGORIES', 'RRULE', 'DTSTART', 'X-YUVOMI-RRULE', 'RELATED-TO',
 ]);
 
 // Properties, deren Wert eine kommaseparierte Liste ist.
@@ -120,7 +121,20 @@ function buildLines(name, value) {
  * @param {Set}    managed    Properties, die ersetzt werden dürfen
  * @returns {string|null}     Neues Objekt, oder null wenn keine passende Komponente existiert.
  */
-function patchICSComponent(icsText, uid, fields, component, managed) {
+function recurrenceIdOfLine(line) {
+  const colon = line.indexOf(':');
+  if (colon < 0) return null;
+  const head = line.slice(0, colon);
+  const raw = line.slice(colon + 1).trim();
+  const isDate = /;VALUE=DATE(?:;|$)/i.test(head) || /^\d{8}$/.test(raw);
+  const tzid = /;TZID=([^;:]+)/i.exec(head)?.[1]?.trim() || null;
+  return formatICSDate(raw, isDate, tzid);
+}
+
+function patchICSComponent(icsText, uid, fields, component, managed, {
+  touch = true,
+  recurrenceId = null,
+} = {}) {
   const lines = unfoldICS(icsText).split('\n');
   const begin = `BEGIN:${component}`;
   const end   = `END:${component}`;
@@ -142,12 +156,18 @@ function patchICSComponent(icsText, uid, fields, component, managed) {
   const target = blocks.find((block) => {
     let uidMatch = false;
     let isOverride = false;
+    let blockRecurrenceId = null;
     for (let i = block.start + 1; i < block.end; i++) {
       const name = propertyName(lines[i]);
       if (name === 'UID' && lines[i].slice(lines[i].indexOf(':') + 1).trim() === uid) uidMatch = true;
-      if (name === 'RECURRENCE-ID') isOverride = true;
+      if (name === 'RECURRENCE-ID') {
+        isOverride = true;
+        blockRecurrenceId = recurrenceIdOfLine(lines[i]);
+      }
     }
-    return uidMatch && !isOverride;
+    if (!uidMatch) return false;
+    if (recurrenceId === null) return !isOverride;
+    return isOverride && blockRecurrenceId === recurrenceId;
   });
   if (!target) return null;
 
@@ -176,7 +196,7 @@ function patchICSComponent(icsText, uid, fields, component, managed) {
           written.add(name);
         }
       }
-      if (!written.has('SEQUENCE')) {
+      if (touch && !written.has('SEQUENCE')) {
         out.push('SEQUENCE:1');
         written.add('SEQUENCE');
       }
@@ -191,14 +211,16 @@ function patchICSComponent(icsText, uid, fields, component, managed) {
     const name = propertyName(lines[i]);
 
     if (name === 'DTSTAMP') {
-      out.push(`DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}`);
+      out.push(touch
+        ? `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}`
+        : lines[i]);
       written.add('DTSTAMP');
       continue;
     }
     // SEQUENCE hochzählen: Clients erkennen daran, dass ihre Kopie veraltet ist.
     if (name === 'SEQUENCE') {
       const n = parseInt(lines[i].slice(lines[i].indexOf(':') + 1), 10);
-      out.push(`SEQUENCE:${Number.isFinite(n) ? n + 1 : 1}`);
+      out.push(touch ? `SEQUENCE:${Number.isFinite(n) ? n + 1 : 1}` : lines[i]);
       written.add('SEQUENCE');
       continue;
     }
@@ -219,7 +241,7 @@ function patchICSComponent(icsText, uid, fields, component, managed) {
 }
 
 /** Replace Yuvomi-owned DISPLAY alarms while preserving other alarm actions. */
-function patchICSAlarms(icsText, uid, alarmLines = []) {
+function patchICSAlarms(icsText, uid, alarmLines = [], recurrenceId = null) {
   const lines = unfoldICS(icsText).split('\n');
   const begin = 'BEGIN:VEVENT';
   const end = 'END:VEVENT';
@@ -237,12 +259,18 @@ function patchICSAlarms(icsText, uid, alarmLines = []) {
   const target = blocks.find((block) => {
     let uidMatch = false;
     let isOverride = false;
+    let blockRecurrenceId = null;
     for (let i = block.start + 1; i < block.end; i++) {
       const name = propertyName(lines[i]);
       if (name === 'UID' && lines[i].slice(lines[i].indexOf(':') + 1).trim() === uid) uidMatch = true;
-      if (name === 'RECURRENCE-ID') isOverride = true;
+      if (name === 'RECURRENCE-ID') {
+        isOverride = true;
+        blockRecurrenceId = recurrenceIdOfLine(lines[i]);
+      }
     }
-    return uidMatch && !isOverride;
+    if (!uidMatch) return false;
+    if (recurrenceId === null) return !isOverride;
+    return isOverride && blockRecurrenceId === recurrenceId;
   });
   if (!target) return null;
 
@@ -392,9 +420,18 @@ export function ensureVTimezone(icsText, tzid, year = null) {
  *        Ihr VTIMEZONE wird mitgeschrieben, falls es fehlt - die beiden gehoeren
  *        zusammen, und getrennt vergisst ein Aufrufer frueher oder spaeter das
  *        zweite (#938).
+ * @param {string|null} [options.recurrenceId] Exact RFC recurrence identity of
+ *        an override to patch.  Null keeps the historical master behavior.
  */
-export function patchICSEvent(icsText, uid, fields = {}, { tzid = null } = {}) {
-  const patched = patchICSComponent(icsText, uid, fields, 'VEVENT', MANAGED_VEVENT);
+export function patchICSEvent(icsText, uid, fields = {}, {
+  tzid = null,
+  touch = true,
+  recurrenceId = null,
+} = {}) {
+  const patched = patchICSComponent(icsText, uid, fields, 'VEVENT', MANAGED_VEVENT, {
+    touch,
+    recurrenceId,
+  });
   if (patched === null) return null;
 
   // Ausnahmen und Ueberschreibungen bezeichnen ihr Vorkommen ueber den Zeitwert.
@@ -405,7 +442,7 @@ export function patchICSEvent(icsText, uid, fields = {}, { tzid = null } = {}) {
       .map(foldICSLine).join('\r\n')
     : patched;
   const withAlarms = Object.hasOwn(fields, 'VALARMS')
-    ? patchICSAlarms(anchored, uid, fields.VALARMS)
+    ? patchICSAlarms(anchored, uid, fields.VALARMS, recurrenceId)
     : anchored;
 
   // Das Jahr aus dem Wert, den wir gerade geschrieben haben - die einzige
@@ -423,8 +460,8 @@ export function patchICSEvent(icsText, uid, fields = {}, { tzid = null } = {}) {
  *
  * @param {object} fields { SUMMARY, DESCRIPTION, DUE, PRIORITY, STATUS, COMPLETED, PERCENT-COMPLETE }
  */
-export function patchICSTodo(icsText, uid, fields = {}) {
-  const patched = patchICSComponent(icsText, uid, fields, 'VTODO', MANAGED_VTODO);
+export function patchICSTodo(icsText, uid, fields = {}, { touch = true } = {}) {
+  const patched = patchICSComponent(icsText, uid, fields, 'VTODO', MANAGED_VTODO, { touch });
   const tzid = /;TZID=([^;:]+)/.exec(fields?.DUE?.params ?? '')?.[1];
   if (patched === null || !tzid) return patched;
   return ensureVTimezone(patched, tzid, Number.parseInt(fields.DUE.value.slice(0, 4), 10));

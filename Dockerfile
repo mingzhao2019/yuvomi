@@ -12,6 +12,7 @@ FROM node:24-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf
 # benötigt.
 RUN apt-get update && apt-get install -y \
     python3 \
+    python3-venv \
     make \
     g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -24,6 +25,13 @@ WORKDIR /app
 COPY package*.json .npmrc ./
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 RUN npm ci
+
+# Radicale is the protocol engine for the opt-in native CalDAV endpoint. Keep
+# it in an isolated venv so its Python dependencies cannot affect the app's
+# system interpreter or the build toolchain.
+COPY server/caldav/requirements.txt ./server/caldav/requirements.txt
+RUN python3 -m venv /opt/yuvomi-radicale \
+    && /opt/yuvomi-radicale/bin/pip install --no-cache-dir -r server/caldav/requirements.txt
 
 # Die App bauen: public/ ist die Quelle, dist/ das, was der Server ausliefert.
 # Die Revision (Git-Commit des Build-Jobs) setzt der Build in dist/sw.js ein.
@@ -52,13 +60,16 @@ FROM node:24-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf
 # node-User. Kein eigenes Paket mehr wie früher gosu - aber falls ein neues
 # Basis-Image setpriv nicht mehr mitbringt, bricht der Build hier ab statt erst
 # der Start des Containers.
-RUN setpriv --version
+RUN apt-get update && apt-get install -y python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && setpriv --version
 
 WORKDIR /app
 
 # Node modules (ohne devDependencies) und die gebaute App aus der Build-Stage.
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /opt/yuvomi-radicale /opt/yuvomi-radicale
 
 # Laufzeitcode. public/ bleibt im Image: der Server importiert Module aus
 # public/utils/ und liest public/locales/ (geteilter Code, Phase 2 zieht ihn
@@ -84,6 +95,7 @@ ENV BACKUP_DIR=/backups
 # sich sofort. Mit diesem Default reicht ein Volume auf /data. Gesetzte Werte
 # (Compose, Quadlet, Kataloge, auch das Legacy-/data/oikos.db) gelten weiter.
 ENV DB_PATH=/data/yuvomi.db
+ENV YUVOMI_CALDAV_PYTHON=/opt/yuvomi-radicale/bin/python
 
 # Entrypoint: korrigiert Volume-Permissions und startet als node-User
 COPY entrypoint.sh /entrypoint.sh

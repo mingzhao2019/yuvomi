@@ -1,0 +1,110 @@
+/** Management API for the opt-in native CalDAV server. */
+
+import express from 'express';
+import { randomBytes } from 'node:crypto';
+import { requireAuth, requireAdmin } from '../auth.js';
+import { csrfMiddleware } from '../middleware/csrf.js';
+import * as db from '../db.js';
+import { hashPassword } from '../utils/password.js';
+import { isRadicaleReady } from '../services/caldav-radicale.js';
+
+const router = express.Router();
+const CREDENTIAL_NAME_MAX = 80;
+
+function actorId(req) {
+  return Number(req.authUserId || req.session?.userId);
+}
+
+function serializeCredential(row) {
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    username: row.username,
+    name: row.name,
+    expires_at: row.expires_at,
+    revoked_at: row.revoked_at,
+    last_used_at: row.last_used_at,
+    created_at: row.created_at,
+  };
+}
+
+router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
+  const row = db.get().prepare('SELECT enabled, updated_at FROM caldav_server_settings WHERE id = 1').get();
+  res.json({
+    data: {
+      enabled: Boolean(row?.enabled),
+      ready: isRadicaleReady(),
+      updated_at: row?.updated_at ?? null,
+    },
+  });
+});
+
+router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') {
+    return res.status(400).json({ error: 'enabled must be a boolean.', code: 400, reason: 'caldav_enabled_invalid' });
+  }
+  db.get().prepare(`
+    UPDATE caldav_server_settings
+       SET enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = 1
+  `).run(req.body.enabled ? 1 : 0);
+  return res.json({
+    data: {
+      enabled: req.body.enabled,
+      ready: isRadicaleReady(),
+      restart_required: req.body.enabled && !isRadicaleReady(),
+    },
+  });
+});
+
+router.get('/credentials', requireAuth, (req, res) => {
+  const userId = actorId(req);
+  const isAdmin = req.authRole === 'admin';
+  const rows = db.get().prepare(`
+    SELECT id, user_id, username, name, expires_at, revoked_at, last_used_at, created_at
+      FROM caldav_server_credentials
+     WHERE ${isAdmin ? '1 = 1' : 'user_id = ?'}
+     ORDER BY created_at DESC, id DESC
+  `).all(...(isAdmin ? [] : [userId]));
+  res.json({ data: rows.map(serializeCredential) });
+});
+
+router.post('/credentials', requireAuth, csrfMiddleware, async (req, res, next) => {
+  try {
+    const name = typeof req.body?.name === 'string' && req.body.name.trim()
+      ? req.body.name.trim().slice(0, CREDENTIAL_NAME_MAX)
+      : 'CalDAV client';
+    const username = `cdav-${actorId(req)}-${randomBytes(8).toString('hex')}`;
+    const password = `yuvomi-${randomBytes(30).toString('base64url')}`;
+    const passwordHash = await hashPassword(password);
+    const result = db.get().prepare(`
+      INSERT INTO caldav_server_credentials (user_id, username, name, password_hash)
+      VALUES (?, ?, ?, ?)
+    `).run(actorId(req), username, name, passwordHash);
+    const row = db.get().prepare(
+      'SELECT id, user_id, username, name, expires_at, revoked_at, last_used_at, created_at FROM caldav_server_credentials WHERE id = ?'
+    ).get(result.lastInsertRowid);
+    // The secret is intentionally returned once and never appears in a later
+    // list response or log line.
+    return res.status(201).json({ data: { ...serializeCredential(row), password } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete('/credentials/:id', requireAuth, csrfMiddleware, (req, res) => {
+  const id = Number(req.params.id);
+  const userId = actorId(req);
+  const row = db.get().prepare('SELECT id, user_id FROM caldav_server_credentials WHERE id = ?').get(id);
+  if (!row || (Number(row.user_id) !== userId && req.authRole !== 'admin')) {
+    return res.status(404).json({ error: 'CalDAV credential not found.', code: 404, reason: 'caldav_credential_not_found' });
+  }
+  db.get().prepare(`
+    UPDATE caldav_server_credentials
+       SET revoked_at = COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+     WHERE id = ?
+  `).run(id);
+  return res.status(204).end();
+});
+
+export default router;

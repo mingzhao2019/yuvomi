@@ -1,0 +1,415 @@
+/**
+ * Focused tests for the opt-in native CalDAV/VTODO server.
+ *
+ * These tests exercise the Node-owned side of the Radicale adapter.  The
+ * protocol-engine round trip is kept in the focused manual/e2e check because
+ * it requires the optional Python Radicale runtime; this suite still locks the
+ * database, ETag and raw-ICS invariants without a network listener.
+ */
+
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret';
+process.env.DB_PATH = ':memory:';
+process.env.TZ = 'Europe/Berlin';
+
+import test, { before } from 'node:test';
+import assert from 'node:assert/strict';
+
+const dbmod = await import('../server/db.js');
+const database = dbmod.get();
+const store = await import('../server/services/caldav-server-store.js');
+const auth = await import('../server/services/caldav-server-auth.js');
+const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
+const { hashPassword } = await import('../server/utils/password.js');
+
+let userId;
+let calendarId;
+
+before(async () => {
+  const user = database.prepare(`
+    INSERT INTO users (username, display_name, password_hash, role)
+    VALUES ('caldav-admin', 'CalDAV Admin', 'unused', 'admin')
+  `).run();
+  userId = Number(user.lastInsertRowid);
+  calendarId = Number(ensureDefaultCalendar(database).id);
+});
+
+function calendarKey() {
+  return `calendar:${calendarId}`;
+}
+
+function eventIcs({ summary = '团队会议', uid = 'event-1@test' } = {}) {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//Native CalDAV Test//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'DTSTART:20261123T090000Z',
+    'DTEND:20261123T100000Z',
+    `SUMMARY:${summary}`,
+    'DESCRIPTION:由客户端维护的说明',
+    'LOCATION:会议室',
+    'RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=23',
+    'X-CLIENT-PRIVATE:keep-me',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:提醒',
+    'TRIGGER:-PT15M',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+function todoIcs({ summary = '买牛奶', uid = 'todo-1@test', relatedTo = null } = {}) {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//Native CalDAV Test//EN',
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    `SUMMARY:${summary}`,
+    'DUE;TZID=Europe/Berlin:20261124T180000',
+    'STATUS:NEEDS-ACTION',
+    'PRIORITY:5',
+    'CATEGORIES:家庭,采购',
+    ...(relatedTo ? [`RELATED-TO:${relatedTo}`] : []),
+    'X-APPLE-SORT-ORDER:42',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:提醒',
+    'TRIGGER:-PT30M',
+    'END:VALARM',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+function seriesEventIcs({ uid = 'series-1@test', includeOverride = true } = {}) {
+  const master = [
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'DTSTART:20261123T090000Z',
+    'DTEND:20261123T100000Z',
+    'SUMMARY:每周例会',
+    'RRULE:FREQ=WEEKLY;COUNT=4',
+    'X-SERIES-CLIENT:keep-me',
+    'END:VEVENT',
+  ];
+  const override = [
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'RECURRENCE-ID:20261130T090000Z',
+    'DTSTART:20261201T110000Z',
+    'DTEND:20261201T120000Z',
+    'SUMMARY:周二改期',
+    'X-OVERRIDE-CLIENT:keep-me',
+    'END:VEVENT',
+  ];
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//Series Test//EN',
+    ...master,
+    ...(includeOverride ? override : []),
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+test('discovers local calendar and VTODO collections with the correct component', () => {
+  const result = store.discover(userId, auth.principalForUser(userId), '/', '1');
+  assert.equal(result.kind, 'root');
+  assert.equal(result.children.length, 1);
+  assert.equal(result.children[0].path, `/user-${userId}`);
+
+  const principal = store.discover(userId, auth.principalForUser(userId), `/user-${userId}`, '1');
+  assert.equal(principal.kind, 'principal');
+  assert.equal(principal.children.find((child) => child.href === 'tasks')?.component, 'VTODO');
+  assert.equal(principal.children.find((child) => child.href === `cal-${calendarId}`)?.component, 'VEVENT');
+});
+
+test('writes events, preserves unknown properties, and enforces ETag compare-and-swap', () => {
+  const key = calendarKey();
+  const first = store.writeObject(userId, key, eventIcs(), {
+    href: 'from-client.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal(first.object.href, 'from-client.ics');
+  assert.match(first.object.raw_ics, /X-CLIENT-PRIVATE:keep-me/);
+  assert.match(first.object.raw_ics, /BEGIN:VALARM/);
+  assert.equal(first.object.etag, store.etagFor(first.object.raw_ics));
+
+  const fetched = store.getObject(userId, key, 'from-client.ics').object;
+  assert.equal(fetched.etag, first.object.etag);
+  assert.match(fetched.raw_ics, /X-CLIENT-PRIVATE:keep-me/);
+
+  assert.throws(
+    () => store.writeObject(userId, key, eventIcs({ summary: '已被覆盖' }), {
+      href: 'from-client.ics',
+      ifMatch: '"stale"',
+    }),
+    (error) => error.status === 412 && error.code === 'caldav_etag_mismatch',
+  );
+
+  const updated = store.writeObject(userId, key, eventIcs({ summary: '已更新' }), {
+    href: 'from-client.ics',
+    ifMatch: first.object.etag,
+  });
+  assert.match(updated.object.raw_ics, /SUMMARY:已更新/);
+  assert.match(updated.object.raw_ics, /X-CLIENT-PRIVATE:keep-me/);
+  assert.notEqual(updated.object.etag, first.object.etag);
+
+  const row = database.prepare(
+    'SELECT title, recurrence_rule, local_calendar_id FROM calendar_events WHERE id = ?',
+  ).get(updated.object.entity_id);
+  assert.deepEqual(
+    { title: row.title, recurrence_rule: row.recurrence_rule, local_calendar_id: row.local_calendar_id },
+    {
+      title: '已更新',
+      recurrence_rule: 'RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=23',
+      local_calendar_id: calendarId,
+    },
+  );
+});
+
+test('writes and reads a VEVENT master with RECURRENCE-ID overrides as one object', () => {
+  const key = calendarKey();
+  const result = store.writeObject(userId, key, seriesEventIcs(), {
+    href: 'series.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal((result.object.raw_ics.match(/^BEGIN:VEVENT$/gm) || []).length, 2);
+  assert.match(result.object.raw_ics, /X-SERIES-CLIENT:keep-me/);
+  assert.match(result.object.raw_ics, /X-OVERRIDE-CLIENT:keep-me/);
+  assert.match(result.object.raw_ics, /RECURRENCE-ID:20261130T090000Z/);
+
+  const rows = database.prepare(`
+    SELECT id, recurrence_parent_id, recurrence_id, title, start_datetime
+      FROM calendar_events
+     WHERE id = ? OR recurrence_parent_id = ?
+     ORDER BY recurrence_parent_id IS NOT NULL, id
+  `).all(result.object.entity_id, result.object.entity_id);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].recurrence_parent_id, rows[0].id);
+  assert.equal(rows[1].recurrence_id, '2026-11-30T09:00:00Z');
+  assert.equal(rows[1].title, '周二改期');
+
+  const fetched = store.getObject(userId, key, 'series.ics').object;
+  assert.equal(fetched.etag, result.object.etag);
+  assert.equal((fetched.raw_ics.match(/^BEGIN:VEVENT$/gm) || []).length, 2);
+  assert.match(fetched.raw_ics, /SUMMARY:周二改期/);
+
+  const collapsed = store.writeObject(userId, key, seriesEventIcs({ includeOverride: false }), {
+    href: 'series.ics',
+    ifMatch: result.object.etag,
+  });
+  assert.equal((collapsed.object.raw_ics.match(/^BEGIN:VEVENT$/gm) || []).length, 1);
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM calendar_events WHERE recurrence_parent_id = ?')
+      .get(result.object.entity_id).count,
+    0,
+  );
+});
+
+test('writes VTODOs as local tasks and keeps client-specific properties', () => {
+  const result = store.writeObject(userId, 'tasks:local', todoIcs(), {
+    href: 'reminder.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal(result.object.href, 'reminder.ics');
+  assert.match(result.object.raw_ics, /X-APPLE-SORT-ORDER:42/);
+  // Non-recurring VTODOs use the same UTC wire representation as Yuvomi's
+  // existing CalDAV client; the local wall-clock value is retained in SQL.
+  assert.match(result.object.raw_ics, /DUE:20261124T170000Z/);
+
+  const row = database.prepare(`
+    SELECT title, due_date, due_time, external_source, external_uid, recurrence_rule
+      FROM tasks WHERE id = ?
+  `).get(result.object.entity_id);
+  assert.deepEqual(
+    {
+      title: row.title,
+      due_date: row.due_date,
+      due_time: row.due_time,
+      external_source: row.external_source,
+      external_uid: row.external_uid,
+      recurrence_rule: row.recurrence_rule,
+    },
+    {
+      title: '买牛奶',
+      due_date: '2026-11-24',
+      due_time: '18:00',
+      external_source: 'caldav-server',
+      external_uid: 'todo-1@test',
+      recurrence_rule: null,
+    },
+  );
+});
+
+test('round-trips VTODO RELATED-TO and exposes subtasks as linked objects', () => {
+  const key = 'tasks:local';
+  const parent = store.writeObject(userId, key, todoIcs({
+    uid: 'native-parent@test',
+    summary: '父任务',
+  }), {
+    href: 'native-parent.ics',
+    ifNoneMatch: '*',
+  });
+  const child = store.writeObject(userId, key, todoIcs({
+    uid: 'native-child@test',
+    summary: '子任务',
+    relatedTo: 'native-parent@test',
+  }), {
+    href: 'native-child.ics',
+    ifNoneMatch: '*',
+  });
+
+  const childRow = database.prepare(
+    'SELECT parent_task_id FROM tasks WHERE id = ?',
+  ).get(child.object.entity_id);
+  assert.equal(childRow.parent_task_id, parent.object.entity_id);
+  assert.match(child.object.raw_ics, /RELATED-TO:native-parent@test/);
+
+  const listed = store.listObjects(userId, key).objects.map((object) => object.href);
+  assert.ok(listed.includes('native-parent.ics'));
+  assert.ok(listed.includes('native-child.ics'));
+  assert.match(store.getObject(userId, key, 'native-child.ics').object.raw_ics, /RELATED-TO:native-parent@test/);
+
+  const detached = store.writeObject(userId, key, todoIcs({
+    uid: 'native-child@test',
+    summary: '子任务已独立',
+  }), {
+    href: 'native-child.ics',
+    ifMatch: child.object.etag,
+  });
+  assert.equal(
+    database.prepare('SELECT parent_task_id FROM tasks WHERE id = ?').get(child.object.entity_id).parent_task_id,
+    null,
+  );
+  assert.doesNotMatch(detached.object.raw_ics, /RELATED-TO:native-parent@test/);
+});
+
+test('resolves a VTODO relation when the parent arrives after the child', () => {
+  const key = 'tasks:local';
+  const child = store.writeObject(userId, key, todoIcs({
+    uid: 'late-child@test',
+    summary: '先到的子任务',
+    relatedTo: 'late-parent@test',
+  }), {
+    href: 'late-child.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal(
+    database.prepare('SELECT parent_task_id FROM tasks WHERE id = ?').get(child.object.entity_id).parent_task_id,
+    null,
+  );
+  assert.match(store.getObject(userId, key, 'late-child.ics').object.raw_ics, /RELATED-TO:late-parent@test/);
+
+  const parent = store.writeObject(userId, key, todoIcs({
+    uid: 'late-parent@test',
+    summary: '后到的父任务',
+  }), {
+    href: 'late-parent.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal(
+    database.prepare('SELECT parent_task_id FROM tasks WHERE id = ?').get(child.object.entity_id).parent_task_id,
+    parent.object.entity_id,
+  );
+});
+
+test('collection metadata updates the local calendar name and color', () => {
+  const result = store.setCollectionMeta(userId, calendarKey(), {
+    'D:displayname': '家庭日历',
+    'ICAL:calendar-color': '#12AB34',
+  });
+  assert.equal(result.displayName, '家庭日历');
+  assert.equal(result.color, '#12AB34');
+  assert.deepEqual(
+    database.prepare('SELECT name, color FROM local_calendars WHERE id = ?').get(calendarId),
+    { name: '家庭日历', color: '#12AB34' },
+  );
+  assert.throws(
+    () => store.setCollectionMeta(userId, calendarKey(), { 'ICAL:calendar-color': 'not-a-color' }),
+    (error) => error.status === 400 && error.code === 'caldav_calendar_color_invalid',
+  );
+  assert.throws(
+    () => store.setCollectionMeta(userId, calendarKey(), { 'D:displayname': '   ' }),
+    (error) => error.status === 400 && error.code === 'calendar_name_invalid',
+  );
+});
+
+test('authentication accepts only enabled, non-revoked app passwords and exposes a client profile', async () => {
+  database.prepare('UPDATE caldav_server_settings SET enabled = 1 WHERE id = 1').run();
+  const password = 'native-client-password';
+  const result = database.prepare(`
+    INSERT INTO caldav_server_credentials (user_id, username, name, password_hash)
+    VALUES (?, ?, 'test client', ?)
+  `).run(userId, 'cdav-test-user', await hashPassword(password));
+
+  const request = (authorization, userAgent = 'Mozilla/5.0 (Android) DAVx5') => ({
+    headers: { authorization, 'user-agent': userAgent },
+  });
+  const encoded = Buffer.from(`cdav-test-user:${password}`).toString('base64');
+  const accepted = await auth.authenticateCaldavRequest(request(`Basic ${encoded}`));
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.userId, userId);
+  assert.equal(accepted.profile, 'davx5');
+
+  const rejected = await auth.authenticateCaldavRequest(request(
+    `Basic ${Buffer.from('cdav-test-user:wrong').toString('base64')}`,
+  ));
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 401);
+
+  database.prepare('UPDATE caldav_server_credentials SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .run(result.lastInsertRowid);
+  const revoked = await auth.authenticateCaldavRequest(request(`Basic ${encoded}`));
+  assert.equal(revoked.ok, false);
+  assert.equal(revoked.status, 401);
+});
+
+test('deleting a server object removes its local task/event and records sync state', () => {
+  const object = store.getObject(userId, calendarKey(), 'from-client.ics').object;
+  const before = store.syncObjects(userId, calendarKey(), '').token;
+  store.deleteObject(userId, calendarKey(), object.href, { ifMatch: object.etag });
+  assert.throws(
+    () => store.getObject(userId, calendarKey(), object.href),
+    (error) => error.status === 404,
+  );
+  const after = store.syncObjects(userId, calendarKey(), before);
+  assert.ok(after.hrefs.includes(object.href));
+});
+
+test('a visibility refresh does not discard another principal\'s snapshot href', () => {
+  const member = database.prepare(`
+    INSERT INTO users (username, display_name, password_hash, role)
+    VALUES ('caldav-member', 'CalDAV Member', 'unused', 'member')
+  `).run();
+  const memberId = Number(member.lastInsertRowid);
+  const created = store.writeObject(userId, calendarKey(), eventIcs({
+    summary: '私密事件',
+    uid: 'private-event@test',
+  }), { href: 'private-event.ics', ifNoneMatch: '*' });
+  database.prepare('UPDATE calendar_events SET visibility = \'private\' WHERE id = ?')
+    .run(created.object.entity_id);
+  const source = store.getObject(userId, calendarKey(), 'private-event.ics').object;
+
+  // The admin-created event remains in the shared snapshot table.  A member
+  // who cannot see it must receive an empty collection, not rewrite its href.
+  const memberObjects = store.listObjects(memberId, calendarKey()).objects;
+  assert.equal(memberObjects.some((item) => item.href === source.href), false);
+  assert.equal(
+    database.prepare('SELECT href FROM caldav_server_objects WHERE collection_key = ? AND entity_id = ?')
+      .get(calendarKey(), source.entity_id)?.href,
+    source.href,
+  );
+  assert.throws(
+    () => store.getObject(memberId, calendarKey(), source.href),
+    (error) => error.status === 404,
+  );
+});

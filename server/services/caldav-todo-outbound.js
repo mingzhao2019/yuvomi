@@ -1186,7 +1186,7 @@ export function adoptOwnUpload(module, uid, accountId, objectUrl, { listUrl, tar
  * Serialisierung neben icsFieldsForTask wäre die Sorte Doppelung, die
  * auseinanderläuft, sobald ein Feld dazukommt.
  */
-export function buildTodoICS(module, row, uid) {
+export function buildTodoICS(module, row, uid, { parentUid = null } = {}) {
   const def = moduleDef(module);
   const skeleton = [
     'BEGIN:VCALENDAR',
@@ -1195,6 +1195,7 @@ export function buildTodoICS(module, row, uid) {
     'BEGIN:VTODO',
     `UID:${uid}`,
     `DTSTAMP:${utcStamp()}`,
+    ...(parentUid ? [`RELATED-TO:${parentUid}`] : []),
     'END:VTODO',
     'END:VCALENDAR',
   ].join('\r\n');
@@ -1205,11 +1206,11 @@ export function buildTodoICS(module, row, uid) {
 /**
  * Einträge, die hier entstanden sind und auf ihren ersten Upload warten.
  *
- * Unteraufgaben bleiben ausgenommen: sie sind Punkte einer Checkliste, und als
- * eigenständige VTODOs stünden sie auf dem Server gleichrangig neben ihrer
- * Elternaufgabe - der Zusammenhang, der sie überhaupt zu Unteraufgaben macht,
- * ginge dabei verloren. VTODO kennt zwar RELATED-TO, aber der Inbound wertet es
- * nicht aus; die Rundreise würde sie also als lose Aufgaben zurückbringen.
+ * Unteraufgaben bleiben im externen Upload ausgenommen: sie sind Punkte einer
+ * Checkliste, und als eigenständige VTODOs stünden sie auf dem Server zunächst
+ * gleichrangig neben ihrer Elternaufgabe. Der Inbound kann RELATED-TO zwar
+ * auflösen, aber nur wenn beide UIDs im selben vollständigen Lauf vorliegen;
+ * der native Yuvomi-Server behandelt die Beziehung deshalb separat und direkt.
  */
 export function pendingCreations(accountId, module = 'tasks', id = null) {
   const def = moduleDef(module);

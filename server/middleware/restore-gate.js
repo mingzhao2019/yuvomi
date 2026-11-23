@@ -27,7 +27,10 @@ import {
 import { isRestoreRunning as restoreStateRunning, trackWriteRequest } from '../utils/restore-state.js';
 
 
-const READING_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+// WebDAV has read methods beyond HTTP's usual trio.  CalDAV clients use
+// PROPFIND/REPORT during discovery and sync; allowing them while the database
+// is still open preserves read-only access without allowing PUT/DELETE/etc.
+const READING_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'REPORT']);
 
 const RESTORE_PATH = '/api/v1/backup/restore';
 
@@ -56,7 +59,10 @@ export function needsDatabase(rawPath) {
     // ICS-Abos lesen Termine, das OpenAPI-Dokument prueft die Sitzung (Review #1431).
     || pathOnly.startsWith('/feed/') || bare === '/openapi.json'
     // Ausserhalb von production prueft /docs Token und Sitzung (#1531).
-    || bare === '/docs';
+    || bare === '/docs'
+    // Native CalDAV authenticates against the database even for discovery.
+    || bare === '/.well-known/caldav' || bare === '/dav'
+    || pathOnly.startsWith('/dav/') || pathOnly.startsWith('/__internal/caldav');
 }
 
 function refuse(res, status, error) {

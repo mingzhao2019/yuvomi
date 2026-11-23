@@ -1,0 +1,226 @@
+/**
+ * Native CalDAV endpoint and the loopback-only Node adapter used by Radicale.
+ * The public path is intentionally mounted before Express JSON parsing so
+ * text/calendar and text/vcard-like payloads reach Radicale byte-for-byte.
+ */
+
+import express from 'express';
+import http from 'node:http';
+import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
+import { authenticateCaldavRequest } from '../services/caldav-server-auth.js';
+import * as store from '../services/caldav-server-store.js';
+import { activeAccountSql } from '../services/account-state.js';
+import * as db from '../db.js';
+import { getInternalSecret, getRadicaleTarget, isRadicaleReady } from '../services/caldav-radicale.js';
+
+const HOP_BY_HOP = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
+
+function errorResponse(res, error) {
+  const status = Number.isInteger(error?.status) ? error.status : 500;
+  const body = {
+    error: status >= 500 ? 'CalDAV server error.' : (error?.message || 'CalDAV request rejected.'),
+    code: status,
+    reason: error?.code || 'caldav_server_error',
+  };
+  return res.status(status).json(body);
+}
+
+function sendAuthFailure(res, result) {
+  if (result.status === 401) res.setHeader('WWW-Authenticate', `Basic realm="${result.realm}"`);
+  return res.status(result.status).json({
+    error: result.status === 401 ? 'CalDAV authentication required.' : 'CalDAV server is disabled.',
+    code: result.status,
+    reason: result.reason,
+  });
+}
+
+function copyResponseHeaders(upstream, res) {
+  for (const [name, value] of Object.entries(upstream.headers)) {
+    if (HOP_BY_HOP.has(name.toLowerCase()) || value == null) continue;
+    res.setHeader(name, value);
+  }
+}
+
+async function publicDavProxy(req, res) {
+  const auth = await authenticateCaldavRequest(req);
+  if (!auth.ok) return sendAuthFailure(res, auth);
+  if (!isRadicaleReady()) {
+    return res.status(503).json({
+      error: 'The CalDAV server is not ready.',
+      code: 503,
+      reason: 'caldav_server_not_ready',
+    });
+  }
+  const target = getRadicaleTarget();
+  if (!target) return res.status(503).end();
+
+  const headers = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    const lower = name.toLowerCase();
+    if (lower === 'host' || lower === 'authorization' || HOP_BY_HOP.has(lower)) continue;
+    if (value !== undefined) headers[name] = value;
+  }
+  headers.host = `127.0.0.1:${target.port}`;
+  headers['x-remote-user'] = auth.principal;
+  headers['x-yuvomi-client-profile'] = auth.profile;
+  // Node's proxy receives the original content length.  Keep it when present;
+  // otherwise http.request will use chunked encoding, which Radicale accepts.
+
+  const upstream = http.request({
+    host: '127.0.0.1',
+    port: target.port,
+    method: req.method,
+    path: req.url,
+    headers,
+  }, (response) => {
+    res.status(response.statusCode || 502);
+    copyResponseHeaders(response, res);
+    response.pipe(res);
+  });
+  upstream.once('error', (error) => {
+    if (!res.headersSent) return res.status(502).json({ error: 'CalDAV backend unavailable.', code: 502, reason: error.code || 'caldav_proxy_error' });
+    res.destroy(error);
+  });
+  req.once('aborted', () => upstream.destroy());
+  req.pipe(upstream);
+}
+
+// Safari/Apple's well-known discovery request is normally unauthenticated.
+const caldavWellKnownRouter = express.Router();
+caldavWellKnownRouter.get('/', (_req, res) => res.redirect(301, '/dav/'));
+
+// Keep the public proxy on an explicit mount path.  Apart from making the
+// Express stack easier to audit, this prevents a root-mounted router from
+// looking like a database-free global middleware during restore gating.
+const caldavDavRouter = express.Router();
+caldavDavRouter.use(publicDavProxy);
+
+function internalRequest(req, res, next) {
+  if (!isLoopbackAddress(req.socket.remoteAddress)) return res.status(404).end();
+  const secret = req.headers['x-yuvomi-caldav-internal'];
+  const expected = getInternalSecret();
+  if (!secret || !expected || secret !== expected) return res.status(404).end();
+  // Radicale calls the health probe before it has a user-bound collection
+  // context.  The random loopback secret and socket check are sufficient for
+  // this non-data endpoint; all other adapter methods still require a
+  // validated principal below.
+  if (req.path === '/health') return next();
+  const principal = String(req.headers['x-yuvomi-principal'] || '');
+  const userId = userIdFromPrincipal(principal);
+  if (!userId) return res.status(401).json({ error: 'Invalid CalDAV principal.', code: 401 });
+  const active = db.get().prepare(
+    `SELECT 1 FROM users u WHERE u.id = ? AND ${activeAccountSql('u')}`
+  ).get(userId);
+  if (!active) return res.status(401).json({ error: 'Invalid CalDAV principal.', code: 401 });
+  req.caldavInternalUserId = userId;
+  req.caldavInternalPrincipal = principal;
+  req.caldavInternalProfile = String(req.headers['x-yuvomi-client-profile'] || 'generic').slice(0, 40);
+  return next();
+}
+
+const internal = express.Router();
+internal.use(internalRequest);
+
+internal.get('/health', (_req, res) => res.json({ ok: true }));
+
+internal.get('/discover', (req, res) => {
+  try {
+    return res.json(store.discover(
+      req.caldavInternalUserId,
+      req.caldavInternalPrincipal,
+      req.query.path || '/',
+      req.query.depth || '0',
+    ));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.get('/collection', (req, res) => {
+  try {
+    const info = store.collectionInfo(db.get(), req.caldavInternalUserId, req.query.collection);
+    if (!info) return res.status(404).json({ error: 'CalDAV collection not found.', code: 404 });
+    return res.json(info);
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.get('/objects', (req, res) => {
+  try {
+    const result = store.listObjects(req.caldavInternalUserId, req.query.collection);
+    return res.json({ info: result.info, objects: result.objects });
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.get('/object', (req, res) => {
+  try {
+    return res.json(store.getObject(req.caldavInternalUserId, req.query.collection, req.query.href));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.get('/sync', (req, res) => {
+  try {
+    return res.json(store.syncObjects(req.caldavInternalUserId, req.query.collection, req.query.token || ''));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES }), (req, res) => {
+  try {
+    const result = store.writeObject(
+      req.caldavInternalUserId,
+      req.query.collection,
+      req.body,
+      {
+        href: req.query.href,
+        ifMatch: req.headers['x-yuvomi-if-match'] || null,
+        ifNoneMatch: req.headers['x-yuvomi-if-none-match'] || null,
+      },
+    );
+    return res.status(201).json(result);
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.delete('/object', (req, res) => {
+  try {
+    return res.json(store.deleteObject(
+      req.caldavInternalUserId,
+      req.query.collection,
+      req.query.href,
+      { ifMatch: req.headers['x-yuvomi-if-match'] || null },
+    ));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+internal.post('/meta', express.json({ limit: '32kb' }), (req, res) => {
+  try {
+    return res.json(store.setCollectionMeta(
+      req.caldavInternalUserId,
+      req.query.collection,
+      req.body || {},
+    ));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
+// The public proxy is gated by the database setting; the internal adapter is
+// additionally reachable only from loopback with the process secret.
+export {
+  caldavWellKnownRouter,
+  caldavDavRouter,
+  internal as caldavServerInternalRouter,
+};

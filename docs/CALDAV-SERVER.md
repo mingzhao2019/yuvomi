@@ -1,0 +1,63 @@
+# Yuvomi 原生 CalDAV/VTODO 服务端计划与实现边界
+
+## 当前实现
+
+`custom` 定制分支的实现位于 `feat/caldav-server`，分为四层：
+
+1. `server/routes/caldav-server.js` 在 JSON body parser 前接收 DAV 请求，并把公网
+   `/dav/` 代理到回环 Radicale；`/.well-known/caldav` 提供发现重定向。
+2. `server/services/caldav-server-auth.js` 使用独立 app password 做 Basic 认证，按
+   User-Agent 识别兼容性 profile，但 profile 不改变标准语义。
+3. `server/services/caldav-server-store.js` 负责 Yuvomi 日历/任务权限、ICS 翻译、ETag、
+   sync journal 和原始 ICS 快照。未知属性通过 patch 方式保留；快照跨用户共享但按
+   每个 principal 重新应用行可见性，避免私有对象刷新时丢失客户端 href。
+4. `server/caldav/yuvomi_storage.py` 是 Radicale 3.9.2 的存储插件；它不打开数据库，
+   只调用 loopback Node adapter。Radicale 的 GPLv3 许可见
+   [`THIRD-PARTY-SERVER-NOTICES.md`](THIRD-PARTY-SERVER-NOTICES.md)。
+
+数据库迁移 293 追加了开关、凭据、对象快照和同步日志。管理接口暂为：
+
+- `GET/PATCH /api/v1/caldav-server/settings`（管理员）
+- `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
+- `DELETE /api/v1/caldav-server/credentials/:id`
+
+生产镜像需要构建 `/opt/yuvomi-radicale` Python venv。服务端默认关闭；开启后需要重启
+服务让进程管理器启动 Radicale。第一阶段只暴露已有本地日历和本地任务集合，不会把
+Google、Outlook 或只读外部 CalDAV 订阅误标成可写集合。
+
+当前已落地的对象语义包括：一个 VEVENT 对象内的系列主项与
+`RECURRENCE-ID` 例外会映射到 Yuvomi 的 occurrence override 模型，读取时仍作为一个
+多组件对象返回；VTODO 的 `RELATED-TO` 会映射到本地父子任务关系，未知父 UID 会保留在
+原始 ICS 中，已知的多层关系按 Yuvomi 的单层子任务模型归并到顶层父任务。VTODO 的
+`RECURRENCE-ID`/`EXDATE`/`RDATE` 和 VEVENT 的 `RDATE` 仍明确拒绝，避免把客户端的系列
+语义静默改成错误的本地数据。
+
+## 兼容性策略
+
+- Radicale 负责 RFC 4791 WebDAV、REPORT、PROPFIND、RFC 6578 sync-token、vObject 结构
+  校验和常见客户端的协议容错。
+- Yuvomi 负责权限、数据模型、提醒和重复规则的语义。任何客户端分叉只能修复表示层
+  或已确认的客户端错误，不能让同一条 RFC RRULE 在不同客户端得到不同业务含义。
+- 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
+  Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
+  观察结果、兼容字段、回归用例和是否只读。
+- 重点测试：VEVENT/VTODO、VALARM、TZID/VTIMEZONE、EXDATE/RECURRENCE-ID、COUNT/UNTIL、
+  `FREQ=YEARLY;INTERVAL=2` 等隔年规则、完成后重复任务、ETag 冲突和删除重同步。
+
+## 后续阶段
+
+1. 为本地集合补 UI 管理、客户端新建日历和集合属性写入；增加共享日历/任务列表的权限
+   矩阵和管理员审计。
+2. 完善 VEVENT 的 `RDATE`、VTODO 重复例外和更复杂的父子关系，逐项对照 Apple、
+   Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端的 wire format。
+3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
+   不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
+4. 将客户端 profile 从检测函数升级为版本化兼容性注册表；每个分支必须有 focused test，
+   默认路径不得依赖 User-Agent 猜测。
+
+## 验证原则
+
+当前实现至少运行 `npm run test:caldav-server`（Node 存储/认证/ETag/VTODO 回归）、受影响
+的 CalDAV outbound/reminder suites、迁移 append-only/schema checks、语法检查和 Radicale
+适配器自检；不在没有明确要求时运行完整 `npm test`。任何失败都先修复或明确记录，不以
+“服务能启动”代替客户端兼容性验证。

@@ -1,0 +1,229 @@
+"""Radicale storage bridge backed by the Yuvomi Node process.
+
+Radicale remains responsible for WebDAV, CalDAV reports, recurrence filters,
+sync-token protocol, and client-facing status codes.  This module deliberately
+does not open SQLite: the Node process is the sole database owner and applies
+Yuvomi's visibility and write rules.
+"""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+import json
+import os
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from radicale import item as radicale_item
+from radicale import pathutils
+from radicale.storage import BaseCollection, BaseStorage
+
+
+class AdapterError(ValueError):
+    pass
+
+
+_ACTIVE_PRINCIPAL = ContextVar("yuvomi_caldav_principal", default="")
+
+
+def _endpoint():
+    return os.environ.get("YUVOMI_CALDAV_INTERNAL_URL", "http://127.0.0.1:39001/__internal/caldav")
+
+
+def _principal():
+    return os.environ.get("YUVOMI_CALDAV_PRINCIPAL", "") or _ACTIVE_PRINCIPAL.get()
+
+
+def _profile():
+    return os.environ.get("YUVOMI_CALDAV_CLIENT_PROFILE", "generic")
+
+
+def _principal_from_path(path):
+    # `Collection.path` is already Radicale's stripped form, while
+    # `Storage.discover` receives the sanitized slash-delimited form.  This
+    # helper deliberately accepts both; calling pathutils.strip_path() on the
+    # former triggers its assertion by design.
+    stripped = str(path or '').strip('/')
+    return stripped.split("/", 1)[0] if stripped else _principal()
+
+
+def _request(method, path, params=None, body=None, content_type=None,
+             extra_headers=None, principal=None):
+    query = urlencode(params or {})
+    url = _endpoint().rstrip("/") + "/" + path.lstrip("/")
+    if query:
+        url += "?" + query
+    headers = {
+        "X-Yuvomi-Caldav-Internal": os.environ.get("YUVOMI_CALDAV_INTERNAL_SECRET", ""),
+        "X-Yuvomi-Principal": principal or _principal(),
+        "X-Yuvomi-Client-Profile": _profile(),
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    data = body
+    if isinstance(body, dict):
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    elif content_type:
+        headers["Content-Type"] = content_type
+    request = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=30) as response:
+            payload = response.read()
+            return json.loads(payload.decode("utf-8")) if payload else {}
+    except HTTPError as error:
+        try:
+            payload = json.loads(error.read().decode("utf-8"))
+            message = payload.get("error") or payload.get("message") or error.reason
+        except Exception:
+            message = error.reason
+        raise AdapterError(str(message)) from error
+    except URLError as error:
+        raise AdapterError("Yuvomi CalDAV storage is unavailable") from error
+
+
+def _item(collection_path, data):
+    return radicale_item.Item(
+        # BaseCollection.path is already Radicale's stripped form.  The
+        # object response also carries a slash-delimited path; both forms are
+        # safe because the Node store emits only validated principal/collection
+        # segments, so normalize without re-running strip_path's assertion.
+        collection_path=str(collection_path or "").strip("/"),
+        href=data.get("href"),
+        text=data.get("raw_ics") or "",
+        etag=data.get("etag"),
+        last_modified=data.get("last_modified"),
+        uid=data.get("uid"),
+    )
+
+
+class Collection(BaseCollection):
+    def __init__(self, storage, path, data):
+        self.storage = storage
+        self._path = pathutils.strip_path(path)
+        self.data = data
+        self._principal_name = _principal_from_path(self._path)
+
+    @property
+    def path(self):
+        return self._path
+
+    @property
+    def last_modified(self):
+        return self.data.get("last_modified") or "Thu, 01 Jan 1970 00:00:00 GMT"
+
+    def _key(self):
+        return self.data.get("key")
+
+    def get_meta(self, key=None):
+        props = {
+            "tag": self.data.get("tag"),
+            "D:displayname": self.data.get("displayName"),
+            "C:calendar-description": self.data.get("description"),
+            "C:supported-calendar-component-set": self.data.get("component"),
+            "ICAL:calendar-color": self.data.get("color"),
+        }
+        props = {name: value for name, value in props.items() if value is not None}
+        return props.get(key) if key is not None else props
+
+    def set_meta(self, props):
+        _request("POST", "meta", {"collection": self._key()}, dict(props), principal=self._principal_name)
+        self.data = _request("GET", "collection", {"collection": self._key()}, principal=self._principal_name)
+
+    def get_all(self):
+        payload = _request("GET", "objects", {"collection": self._key()}, principal=self._principal_name)
+        for entry in payload.get("objects", []):
+            yield _item(self.path, entry)
+
+    def get_multi(self, hrefs):
+        by_href = {item.href: item for item in self.get_all()}
+        for href in hrefs:
+            yield href, by_href.get(href)
+
+    def upload(self, href, item):
+        old = next((current for current in self.get_all() if current.href == href), None)
+        payload = _request(
+            "PUT",
+            "object",
+            {"collection": self._key(), "href": href},
+            item.serialize().encode("utf-8"),
+            "text/calendar; charset=utf-8",
+            {"X-Yuvomi-If-Match": old.etag} if old else {"X-Yuvomi-If-None-Match": "*"},
+            principal=self._principal_name,
+        )
+        return _item(self.path, payload["object"]), old
+
+    def delete(self, href=None):
+        if href is None:
+            raise AdapterError("Deleting a whole Yuvomi collection is not supported")
+        _request("DELETE", "object", {"collection": self._key(), "href": href}, principal=self._principal_name)
+
+    def sync(self, old_token=""):
+        payload = _request(
+            "GET", "sync", {"collection": self._key(), "token": old_token or ""}, principal=self._principal_name
+        )
+        return (
+            "http://radicale.org/ns/sync/" + str(payload.get("token", "0")),
+            iter(payload.get("hrefs", [])),
+        )
+
+
+class Storage(BaseStorage):
+    _is_collision_free = False
+    _supports_unicode = True
+    _supports_trailing_whitespace = True
+    _supports_problematic_chars = False
+
+    def __init__(self, configuration):
+        super().__init__(configuration)
+        self.principal = _principal()
+
+    def _collection(self, path):
+        principal = _principal_from_path(path)
+        payload = _request("GET", "discover", {"path": "/" + pathutils.strip_path(path), "depth": "0"}, principal=principal)
+        if payload.get("kind") not in ("root", "principal", "collection"):
+            raise AdapterError("Unknown CalDAV path")
+        return Collection(self, payload.get("path", path), payload)
+
+    def discover(self, path, depth="0", child_context_manager=None, user_groups=set()):
+        principal = _principal_from_path(path)
+        payload = _request(
+            "GET",
+            "discover",
+            {"path": "/" + pathutils.strip_path(path), "depth": depth},
+            principal=principal,
+        )
+        if payload.get("kind") == "object":
+            yield _item(payload.get("collection_path", path), payload["object"])
+            return
+        if payload.get("kind") == "empty":
+            return
+        current = Collection(self, payload.get("path", path), payload)
+        yield current
+        if depth != "0":
+            for child in payload.get("children", []):
+                yield Collection(self, child.get("path", ""), child)
+
+    def move(self, item, to_collection, to_href):
+        raise AdapterError("Moving CalDAV objects is not supported yet")
+
+    def create_collection(self, href, items=None, props=None):
+        # Existing Yuvomi calendars are provisioned in the application.  A
+        # client may still PROPPATCH their display name/color through set_meta;
+        # MKCALENDAR is intentionally rejected until local-calendar creation
+        # gets a complete UI and permission contract.
+        raise AdapterError("Creating a CalDAV collection in this client is not supported yet")
+
+    @contextmanager
+    def acquire_lock(self, mode, user="", *args, **kwargs):
+        # SQLite transactions in the Node adapter provide the actual write
+        # boundary.  Radicale's process-local lock is unnecessary here.
+        token = _ACTIVE_PRINCIPAL.set(str(user or ""))
+        try:
+            yield
+        finally:
+            _ACTIVE_PRINCIPAL.reset(token)
+
+    def verify(self):
+        _request("GET", "health")
+        return True

@@ -1,6 +1,6 @@
 # custom 分支定制边界
 
-最后核对：2026-11-08（本次上游同步完成聚焦测试和静态核对；两组既有基线失败已记录在 UPSTREAM-SYNC.md）。本文根据定制分支的开发记录、提交历史
+最后核对：2026-11-23（本次原生 CalDAV/VTODO 服务端里程碑完成聚焦测试和静态核对；两组既有基线失败已记录在 UPSTREAM-SYNC.md）。本文根据定制分支的开发记录、提交历史
 和当前代码整理，目的是上游同步时防止把定制功能当成普通文件差异而覆盖掉。
 
 ## 分支和版本约定
@@ -163,6 +163,32 @@
 - 首页布局中第一个模块是概览、第二个模块是搜索；概览的可选模块中包含资产摘要。
 - 所有定制新增字段都必须通过现有 `/api/v1` 合约、权限和可见性规则处理；不能为了
   前端方便绕过权限或直接访问数据库。
+
+### 原生 CalDAV 服务端（实施中）
+
+- 定制分支提供可选的 Yuvomi 原生 CalDAV/VTODO 服务端。协议层复用 Radicale 3.9.2，Node
+  进程仍是 SQLite 的唯一所有者；Radicale 只能通过回环地址和每次进程启动生成的内部密钥
+  访问 Node 存储适配器。默认关闭，必须启用 `caldav_server_settings` 后才接受客户端连接。
+- 日历集合来自本地日历，提醒事项集合提供 Yuvomi 本地任务；可见性继续使用现有
+  `personReader`/`readerVisibleWhere`/`taskVisibleWhere`，不能用“登录即全家可见”替代行权限。
+  外部 Google/Outlook/其他 CalDAV 订阅不被偷偷改成可写本地集合。
+- 客户端使用独立的 CalDAV app password，不接受浏览器密码、主 API token 或把 DAV 请求放进
+  `/api/v1`。凭据可撤销，明文只在创建响应返回一次；服务端只记录经过规范化的客户端 profile，
+  不记录 Authorization 或密码。
+- VEVENT/VTODO 的 PUT 先经过 Radicale 的 RFC 校验，再由 Node 解析并更新本地模型。服务端
+  保存完整原始 ICS，只用 `patchICSEvent`/`patchICSTodo` 替换 Yuvomi 管理的字段，保留参加者、
+  扩展属性、未知提醒和供应商字段。VEVENT 的系列主项与 `RECURRENCE-ID` 例外作为一个
+  多组件对象保存，并映射到 Yuvomi 的 occurrence override；VTODO 的 `RELATED-TO` 映射为
+  子任务关系，未知父 UID 仍保留。VEVENT 的 `RDATE`、VTODO 的 `RECURRENCE-ID`/`EXDATE`/
+  `RDATE` 组合必须返回明确错误，不能静默丢弃。
+- 客户端差异只进入 `detectCaldavClientProfile()` 和后续兼容性注册表；Apple Calendar/Reminders、
+  Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、Dida/TickTick、飞书和其他 Android
+  客户端不能改变 RFC 规则本身。按年/隔年重复、时区、例外、VALARM、VTODO 完成状态必须先
+  有兼容性测试再增加分叉。
+- 这一阶段暂不支持通过 MKCALENDAR 新建集合、VEVENT 的 RDATE 和 VTODO 的复杂系列例外；
+  本地日历由 Yuvomi 管理，客户端可以读取、订阅、写入其中的事件和任务。后续实现集合
+  创建、共享权限、Feishu 双向镜像及多客户端分叉时，必须追加迁移和 focused compatibility
+  tests，并更新 `docs/CALDAV-SERVER.md`。
 
 ## 高风险文件和区域
 
