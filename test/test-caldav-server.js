@@ -204,6 +204,58 @@ test('discovers local calendar and VTODO collections with the correct component'
   assert.equal(principal.children.find((child) => child.href === `cal-${calendarId}`)?.component, 'VEVENT');
 });
 
+test('creates client-requested VEVENT and VTODO collections without exposing database ids', () => {
+  const principal = auth.principalForUser(userId);
+  const calendar = store.createCollection(userId, principal, `/${principal}/phone-calendar/`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '手机日历',
+    'C:supported-calendar-component-set': 'VEVENT',
+    'ICAL:calendar-color': '#102030FF',
+  });
+  assert.equal(calendar.info.href, 'phone-calendar');
+  assert.equal(calendar.info.component, 'VEVENT');
+  assert.equal(calendar.info.displayName, '手机日历');
+  assert.equal(calendar.info.color, '#102030');
+  assert.equal(store.discover(userId, principal, `/${principal}/phone-calendar`, '0').kind, 'collection');
+
+  const taskCollection = store.createCollection(userId, principal, `/${principal}/phone-reminders`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '手机提醒',
+    'C:supported-calendar-component-set': 'VTODO',
+  });
+  assert.equal(taskCollection.info.href, 'phone-reminders');
+  assert.equal(taskCollection.info.component, 'VTODO');
+  const task = store.writeObject(userId, taskCollection.info.key, todoIcs({
+    uid: 'phone-reminder@test',
+    summary: '手机创建的提醒',
+  }), { href: 'phone-reminder.ics', ifNoneMatch: '*' });
+  assert.equal(
+    database.prepare('SELECT task_list_id FROM tasks WHERE id = ?').get(task.object.entity_id).task_list_id,
+    taskCollection.info.taskListId,
+  );
+  assert.equal(store.listObjects(userId, taskCollection.info.key).objects.length, 1);
+  assert.equal(
+    store.listObjects(userId, 'tasks:local').objects.some((object) => object.uid === 'phone-reminder@test'),
+    false,
+  );
+  assert.equal(
+    store.setCollectionMeta(userId, taskCollection.info.key, { 'D:displayname': '手机提醒（改名）' }).displayName,
+    '手机提醒（改名）',
+  );
+  assert.throws(
+    () => store.createCollection(userId, principal, `/${principal}/phone-reminders`, {
+      'C:supported-calendar-component-set': 'VTODO',
+    }),
+    (error) => error.status === 409 && error.code === 'caldav_collection_exists',
+  );
+  assert.throws(
+    () => store.createCollection(userId, principal, `/${principal}/mixed`, {
+      'C:supported-calendar-component-set': 'VEVENT,VTODO',
+    }),
+    (error) => error.status === 400 && error.code === 'caldav_invalid_component_set',
+  );
+});
+
 test('writes events, preserves unknown properties, and enforces ETag compare-and-swap', () => {
   const key = calendarKey();
   const first = store.writeObject(userId, key, eventIcs(), {

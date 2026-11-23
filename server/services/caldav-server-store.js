@@ -71,10 +71,29 @@ function collectionKeyForCalendar(id) {
   return `calendar:${Number(id)}`;
 }
 
-function collectionSegmentForKey(key) {
+function collectionKeyForTaskList(id) {
+  return `task-list:${Number(id)}`;
+}
+
+function taskListIdForKey(key) {
+  const match = /^task-list:(\d+)$/.exec(String(key));
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function collectionSegmentForKey(database, key) {
   if (key === 'tasks:local') return 'tasks';
+  const taskListId = taskListIdForKey(key);
+  if (taskListId) {
+    return database.prepare(
+      'SELECT href FROM caldav_server_collection_paths WHERE task_list_id = ?'
+    ).get(taskListId)?.href || null;
+  }
   const match = /^calendar:(\d+)$/.exec(String(key));
-  return match ? `cal-${match[1]}` : null;
+  if (!match) return null;
+  return database.prepare(
+    'SELECT href FROM caldav_server_collection_paths WHERE calendar_id = ?'
+  ).get(Number(match[1]))?.href || `cal-${match[1]}`;
 }
 
 function calendarIdForKey(key) {
@@ -89,6 +108,23 @@ function principalPath(principal) {
 
 function pathSegments(path) {
   return String(path || '').split('/').filter(Boolean);
+}
+
+function collectionHref(value) {
+  const href = String(value || '').trim();
+  if (!href || href === '.' || href === '..' || href.length > 255
+    || /[\x00-\x1f\x7f/\\]/.test(href)) {
+    throw new CaldavStoreError(400, 'Invalid CalDAV collection name.', 'caldav_invalid_collection_href');
+  }
+  return href;
+}
+
+function validateCaldavCalendarColor(value) {
+  const candidate = String(value ?? '').trim();
+  // Radicale and several Apple clients use an optional alpha byte
+  // (#RRGGBBAA), while Yuvomi's local-calendar model stores #RRGGBB.
+  const rgb = /^#[0-9a-fA-F]{8}$/.test(candidate) ? candidate.slice(0, 7) : candidate;
+  return validateCalendarColor(rgb);
 }
 
 function objectHref(rawHref, uid) {
@@ -190,16 +226,29 @@ function calendarObject(source, feedZone, calendarName) {
 }
 
 function collectionFromPath(userId, principal, path) {
+  const database = db.get();
   const segments = pathSegments(path);
   if (!segments.length) return { kind: 'root' };
   if (segments[0] !== principal) return null;
   if (segments.length === 1) return { kind: 'principal' };
   if (segments.length !== 2) return null;
   if (segments[1] === 'tasks') return { kind: 'collection', key: 'tasks:local' };
+  const mapped = database.prepare(`
+    SELECT calendar_id, task_list_id
+      FROM caldav_server_collection_paths
+     WHERE href = ?
+  `).get(segments[1]);
+  if (mapped?.calendar_id) {
+    return { kind: 'collection', key: collectionKeyForCalendar(mapped.calendar_id) };
+  }
+  if (mapped?.task_list_id) {
+    return { kind: 'collection', key: collectionKeyForTaskList(mapped.task_list_id) };
+  }
   const match = /^cal-(\d+)$/.exec(segments[1]);
   if (!match) return null;
   const id = Number(match[1]);
   if (!Number.isInteger(id) || id < 1) return null;
+  if (!database.prepare('SELECT 1 FROM local_calendars WHERE id = ?').get(id)) return null;
   return { kind: 'collection', key: collectionKeyForCalendar(id) };
 }
 
@@ -223,13 +272,34 @@ function collectionInfo(database, userId, key) {
       readOnly: false,
     };
   }
+  const taskListId = taskListIdForKey(key);
+  if (taskListId) {
+    const row = database.prepare(`
+      SELECT tl.*, cp.href
+        FROM task_lists tl
+        JOIN caldav_server_collection_paths cp ON cp.task_list_id = tl.id
+       WHERE tl.id = ? AND tl.provider = 'local'
+    `).get(taskListId);
+    if (!row) return null;
+    return {
+      key,
+      href: row.href,
+      displayName: row.name,
+      description: 'Yuvomi reminders',
+      tag: 'VCALENDAR',
+      component: 'VTODO',
+      readOnly: false,
+      taskListId,
+      createdBy: row.created_by,
+    };
+  }
   const calendarId = calendarIdForKey(key);
   if (!calendarId) return null;
   const row = database.prepare('SELECT * FROM local_calendars WHERE id = ?').get(calendarId);
   if (!row) return null;
   return {
     key,
-    href: collectionSegmentForKey(key),
+    href: collectionSegmentForKey(database, key),
     displayName: row.name,
     color: row.color,
     description: 'Yuvomi calendar',
@@ -246,9 +316,17 @@ function allCollections(database, userId) {
   const calendars = database.prepare(
     'SELECT id FROM local_calendars ORDER BY sort_order, id'
   ).all();
+  const taskLists = database.prepare(`
+    SELECT tl.id
+      FROM task_lists tl
+      JOIN caldav_server_collection_paths cp ON cp.task_list_id = tl.id
+     WHERE tl.provider = 'local'
+     ORDER BY tl.name COLLATE NOCASE, tl.id
+  `).all();
   return [
     ...calendars.map(({ id }) => collectionInfo(database, userId, collectionKeyForCalendar(id))),
     collectionInfo(database, userId, 'tasks:local'),
+    ...taskLists.map(({ id }) => collectionInfo(database, userId, collectionKeyForTaskList(id))),
   ];
 }
 
@@ -310,7 +388,7 @@ function taskForCaldavUid(database, uid) {
   return candidate;
 }
 
-function taskParentUid(database, row) {
+function taskParentUid(database, row, collectionKey = 'tasks:local') {
   if (row.parent_task_id) {
     const parent = database.prepare(
       'SELECT id, external_uid FROM tasks WHERE id = ?'
@@ -322,9 +400,11 @@ function taskParentUid(database, row) {
   // appears locally, the normal parent_task_id projection takes precedence.
   const snapshot = database.prepare(`
     SELECT raw_ics FROM caldav_server_objects
-     WHERE collection_key = 'tasks:local' AND entity_type = 'task' AND entity_id = ?
+     WHERE collection_key LIKE 'task%'
+       AND entity_type = 'task' AND entity_id = ?
+     ORDER BY CASE WHEN collection_key = ? THEN 0 ELSE 1 END, id DESC
      LIMIT 1
-  `).get(row.id);
+  `).get(row.id, collectionKey);
   const parentUid = snapshot ? masterTodoFromSnapshot(snapshot.raw_ics)?.parentUid : null;
   return parentUid && !taskForCaldavUid(database, parentUid) ? parentUid : null;
 }
@@ -333,7 +413,7 @@ function masterTodoFromSnapshot(raw) {
   return parseVTODO(raw).find((todo) => !todo.override) || null;
 }
 
-function visibleTaskRows(database, userId) {
+function visibleTaskRows(database, userId, taskListId = null, collectionKey = 'tasks:local') {
   const reader = personReader(userId);
   const visible = taskVisibleWhere(reader, 't', '?');
   const rows = database.prepare(`
@@ -341,9 +421,10 @@ function visibleTaskRows(database, userId) {
       FROM tasks t
      WHERE t.archived_at IS NULL
        AND (t.external_source = 'local' OR t.external_source = 'caldav-server')
+       AND ((? IS NULL AND t.task_list_id IS NULL) OR t.task_list_id = ?)
        AND ${visible}
      ORDER BY t.due_date IS NULL, t.due_date, t.id
-  `).all(...readerBinds(reader, 'tasks'));
+  `).all(taskListId, taskListId, ...readerBinds(reader, 'tasks'));
   return rows.map((row) => ({ ...row, tags: loadTags(database, row.id) }));
 }
 
@@ -378,7 +459,7 @@ function sourceRows(database, userId, key) {
       });
   }
   if (key === 'tasks:local') {
-    return visibleTaskRows(database, userId).map((row) => {
+    return visibleTaskRows(database, userId, null, key).map((row) => {
       const existing = database.prepare(`
         SELECT href, uid FROM caldav_server_objects
          WHERE collection_key = ? AND entity_type = 'task' AND entity_id = ?
@@ -389,7 +470,25 @@ function sourceRows(database, userId, key) {
         entityId: Number(row.id),
         href: existing?.href || `task-${row.id}.ics`,
         uid: existing?.uid || todoUidFor('tasks', row.id),
-        parentUid: taskParentUid(database, row),
+        parentUid: taskParentUid(database, row, key),
+        row,
+      };
+    });
+  }
+  const taskListId = taskListIdForKey(key);
+  if (taskListId) {
+    return visibleTaskRows(database, userId, taskListId, key).map((row) => {
+      const existing = database.prepare(`
+        SELECT href, uid FROM caldav_server_objects
+         WHERE collection_key = ? AND entity_type = 'task' AND entity_id = ?
+         LIMIT 1
+      `).get(key, row.id);
+      return {
+        entityType: 'task',
+        entityId: Number(row.id),
+        href: existing?.href || `task-${row.id}.ics`,
+        uid: existing?.uid || todoUidFor('tasks', row.id),
+        parentUid: taskParentUid(database, row, key),
         row,
       };
     });
@@ -882,7 +981,7 @@ function reconcileTaskRelations(database) {
     SELECT o.entity_id, o.raw_ics, t.created_by
       FROM caldav_server_objects o
       JOIN tasks t ON t.id = o.entity_id
-     WHERE o.collection_key = 'tasks:local'
+     WHERE o.collection_key LIKE 'task%'
        AND o.entity_type = 'task'
        AND t.archived_at IS NULL
   `).all();
@@ -901,7 +1000,7 @@ function reconcileTaskRelations(database) {
   }
 }
 
-function updateTask(database, userId, taskId, todo, parentId = null) {
+function updateTask(database, userId, taskId, todo, parentId = null, taskListId = undefined) {
   const current = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
   assertWritableOwner(database, userId, 'task', taskId);
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
@@ -910,11 +1009,13 @@ function updateTask(database, userId, taskId, todo, parentId = null) {
   database.prepare(`
     UPDATE tasks
        SET title = ?, description = ?, priority = ?, status = ?, due_date = ?, due_time = ?,
-           is_recurring = ?, recurrence_rule = ?, parent_task_id = ?,
+           is_recurring = ?, recurrence_rule = ?, parent_task_id = ?, task_list_id = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
      WHERE id = ?
   `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
-    todo.rrule ? 1 : 0, todo.rrule, parentId, taskId);
+    todo.rrule ? 1 : 0, todo.rrule, parentId,
+    taskListId === undefined ? current?.task_list_id ?? null : taskListId,
+    taskId);
   setTags(database, taskId, todo.tags || []);
   if (current && current.status !== status) {
     syncTaskCompletion(database, taskId, current.status, status, userId, null, {
@@ -924,17 +1025,17 @@ function updateTask(database, userId, taskId, todo, parentId = null) {
   return database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
 }
 
-function insertTask(database, userId, todo, parentId = null) {
+function insertTask(database, userId, todo, parentId = null, taskListId = null) {
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
   const status = mapVtodoStatus(todo);
   const priority = mapVtodoPriority(todo.priority);
   const result = database.prepare(`
     INSERT INTO tasks
       (title, description, priority, status, due_date, due_time, created_by,
-       external_uid, external_source, is_recurring, recurrence_rule, parent_task_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'caldav-server', ?, ?, ?)
+       external_uid, external_source, is_recurring, recurrence_rule, parent_task_id, task_list_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'caldav-server', ?, ?, ?, ?)
   `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
-    userId, todo.uid, todo.rrule ? 1 : 0, todo.rrule, parentId);
+    userId, todo.uid, todo.rrule ? 1 : 0, todo.rrule, parentId, taskListId);
   const taskId = Number(result.lastInsertRowid);
   setTags(database, taskId, todo.tags || []);
   if (status !== 'open') {
@@ -949,11 +1050,84 @@ export function getCollections(userId) {
   return allCollections(db.get(), userId);
 }
 
+/**
+ * Create a client-requested local collection while keeping its DAV path
+ * separate from Yuvomi's numeric ids.  Radicale has already validated the
+ * WebDAV parent and collection tag; this layer still validates the component
+ * set and applies the application-level local collection contract.
+ */
+export function createCollection(userId, principal, path, props = {}) {
+  const database = db.get();
+  const segments = pathSegments(path);
+  if (segments.length !== 2 || segments[0] !== principal) {
+    throw new CaldavStoreError(400, 'A native collection must be directly below its principal.', 'caldav_invalid_collection_path');
+  }
+  const href = collectionHref(segments[1]);
+  if (href === 'tasks' || /^cal-\d+$/.test(href) || database.prepare(
+    'SELECT 1 FROM caldav_server_collection_paths WHERE href = ?'
+  ).get(href)) {
+    throw new CaldavStoreError(409, 'The CalDAV collection already exists.', 'caldav_collection_exists');
+  }
+  const tag = String(props.tag || 'VCALENDAR').toUpperCase();
+  if (tag !== 'VCALENDAR') {
+    throw new CaldavStoreError(400, 'Only VCALENDAR collections are supported.', 'caldav_invalid_collection_type');
+  }
+  const components = String(props['C:supported-calendar-component-set'] || 'VEVENT')
+    .split(',').map((value) => value.trim().toUpperCase()).filter(Boolean);
+  const uniqueComponents = [...new Set(components)];
+  if (uniqueComponents.length !== 1 || !['VEVENT', 'VTODO'].includes(uniqueComponents[0])) {
+    throw new CaldavStoreError(
+      400,
+      'A native collection must support exactly one of VEVENT or VTODO.',
+      'caldav_invalid_component_set',
+    );
+  }
+  const displayCandidate = props['D:displayname'] || href;
+  const displayName = validateCalendarName(String(displayCandidate));
+  if (displayName.error) {
+    throw new CaldavStoreError(400, displayName.error, 'caldav_display_name_invalid');
+  }
+
+  const result = database.transaction(() => {
+    if (uniqueComponents[0] === 'VEVENT') {
+      const colorCandidate = props['ICAL:calendar-color'] || '#007AFF';
+      const color = validateCaldavCalendarColor(colorCandidate);
+      if (color.error) throw new CaldavStoreError(400, color.error, 'caldav_calendar_color_invalid');
+      const sortOrder = database.prepare(
+        'SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM local_calendars'
+      ).get().next;
+      const inserted = database.prepare(`
+        INSERT INTO local_calendars (name, color, is_default, sort_order, created_by)
+        VALUES (?, ?, 0, ?, ?)
+      `).run(displayName.value, color.value, sortOrder, userId);
+      const calendarId = Number(inserted.lastInsertRowid);
+      database.prepare(`
+        INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by)
+        VALUES (?, ?, ?)
+      `).run(href, calendarId, userId);
+      return collectionInfo(database, userId, collectionKeyForCalendar(calendarId));
+    }
+
+    const inserted = database.prepare(`
+      INSERT INTO task_lists (name, provider, created_by)
+      VALUES (?, 'local', ?)
+    `).run(displayName.value, userId);
+    const taskListId = Number(inserted.lastInsertRowid);
+    database.prepare(`
+      INSERT INTO caldav_server_collection_paths (href, task_list_id, created_by)
+      VALUES (?, ?, ?)
+    `).run(href, taskListId, userId);
+    return collectionInfo(database, userId, collectionKeyForTaskList(taskListId));
+  })();
+  return { info: result };
+}
+
 export function discover(userId, principal, path, depth = '0') {
   const database = db.get();
   const object = objectFromPath(userId, principal, path);
   if (object) {
-    const collectionPath = `/${principal}/${collectionSegmentForKey(object.key)}/`;
+    const collectionSegment = collectionSegmentForKey(database, object.key);
+    const collectionPath = `/${principal}/${collectionSegment}/`;
     let result;
     try {
       result = getObject(userId, object.key, object.href);
@@ -966,7 +1140,7 @@ export function discover(userId, principal, path, depth = '0') {
     }
     return {
       kind: 'object',
-      path: `/${principal}/${collectionSegmentForKey(object.key)}/${result.object.href}`,
+      path: `/${principal}/${collectionSegment}/${result.object.href}`,
       collectionPath,
       object: result.object,
     };
@@ -1049,6 +1223,7 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
   if (existing && existing.uid !== uid) {
     throw new CaldavStoreError(409, 'The object UID cannot change.', 'caldav_uid_changed');
   }
+  const taskListId = taskListIdForKey(key);
   const taskParentId = todo
     ? resolveTaskParentId(database, userId, todo, existing?.entity_id)
     : null;
@@ -1115,10 +1290,17 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
       };
     } else {
       if (existing?.entity_type === 'task') {
-        row = updateTask(database, userId, existing.entity_id, todo, taskParentId);
+        row = updateTask(
+          database,
+          userId,
+          existing.entity_id,
+          todo,
+          taskParentId,
+          taskListId === null ? undefined : taskListId,
+        );
         entityId = Number(existing.entity_id);
       } else {
-        row = insertTask(database, userId, todo, taskParentId);
+        row = insertTask(database, userId, todo, taskParentId, taskListId);
         entityId = Number(row.id);
       }
       entityType = 'task';
@@ -1197,7 +1379,8 @@ export function setCollectionMeta(userId, key, props = {}) {
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
   const calendarId = calendarIdForKey(key);
-  if (!calendarId) return info;
+  const taskListId = taskListIdForKey(key);
+  if (!calendarId && !taskListId) return info;
   const hasDisplayName = Object.hasOwn(props, 'D:displayname') || Object.hasOwn(props, 'displayName');
   const hasColor = Object.hasOwn(props, 'ICAL:calendar-color')
     || Object.hasOwn(props, 'I:calendar-color') || Object.hasOwn(props, 'color');
@@ -1209,11 +1392,26 @@ export function setCollectionMeta(userId, key, props = {}) {
     if (result.error) throw new CaldavStoreError(400, result.error, result.reason || 'caldav_display_name_invalid');
     displayName = result.value;
   }
-  if (hasColor) {
+  if (calendarId && hasColor) {
     const candidate = props['ICAL:calendar-color'] ?? props['I:calendar-color'] ?? props.color;
-    const result = validateCalendarColor(candidate);
+    const result = validateCaldavCalendarColor(candidate);
     if (result.error) throw new CaldavStoreError(400, result.error, 'caldav_calendar_color_invalid');
     color = result.value;
+  }
+  if (taskListId) {
+    const ownerId = info.createdBy == null ? null : Number(info.createdBy);
+    const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
+    if (ownerId !== null && ownerId !== Number(userId) && role !== 'admin') {
+      throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
+    }
+    if (displayName !== null) {
+      database.prepare(`
+        UPDATE task_lists
+           SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ? AND provider = 'local'
+      `).run(displayName, taskListId);
+    }
+    return collectionInfo(database, userId, key);
   }
   if (displayName !== null || color !== null) {
     database.prepare(`

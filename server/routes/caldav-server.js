@@ -176,6 +176,19 @@ internal.get('/sync', (req, res) => {
   }
 });
 
+internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
+  try {
+    return res.status(201).json(store.createCollection(
+      req.caldavInternalUserId,
+      req.caldavInternalPrincipal,
+      req.body?.path,
+      req.body?.props || {},
+    ));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
 internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES }), (req, res) => {
   try {
     const result = store.writeObject(

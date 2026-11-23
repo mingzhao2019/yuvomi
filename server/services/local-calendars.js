@@ -26,13 +26,28 @@ function ensureDefaultCalendar(conn) {
     ORDER BY id
     LIMIT 1
   `).get();
-  if (row) return row;
+  if (row) {
+    ensureCaldavCollectionPath(conn, row);
+    return row;
+  }
 
   const id = conn.prepare(`
     INSERT INTO local_calendars (name, color, is_default, sort_order, created_by)
     VALUES (?, ?, 1, 0, ?)
   `).run(DEFAULT_CALENDAR_NAME, DEFAULT_CALENDAR_COLOR, null).lastInsertRowid;
-  return conn.prepare('SELECT * FROM local_calendars WHERE id = ?').get(id);
+  const created = conn.prepare('SELECT * FROM local_calendars WHERE id = ?').get(id);
+  ensureCaldavCollectionPath(conn, created);
+  return created;
+}
+
+function ensureCaldavCollectionPath(conn, row) {
+  if (!row || !conn.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'caldav_server_collection_paths'"
+  ).get()) return;
+  conn.prepare(`
+    INSERT OR IGNORE INTO caldav_server_collection_paths (href, calendar_id, created_by)
+    VALUES (?, ?, ?)
+  `).run(`cal-${row.id}`, row.id, row.created_by ?? null);
 }
 
 function defaultCalendarId(conn) {

@@ -192,11 +192,12 @@
   Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、Dida/TickTick、飞书和其他 Android
   客户端不能改变 RFC 规则本身。按年/隔年重复、时区、例外、VALARM、VTODO 完成状态必须先
   有真实请求样本和兼容性测试再增加分叉。注册 profile 本身不会启用语义分叉。
-- 这一阶段暂不支持通过 MKCALENDAR 新建集合和 VTODO 复杂系列例外的本地逐 occurrence 编辑；
-  VTODO 例外的协议 round-trip 已支持。本地日历由 Yuvomi
-  管理，客户端可以读取、订阅、写入其中的事件和任务。VEVENT RDATE 的客户端差异、集合
-  创建、共享权限、Feishu 双向镜像及多客户端分叉，必须追加迁移和 focused compatibility
-  tests，并更新 `docs/CALDAV-SERVER.md`。
+- 当前已支持通过 MKCALENDAR 创建本地 VEVENT/VTODO 集合；客户端路径与数据库 ID 由迁移
+  295 的映射表隔离，PROPPATCH 可更新集合显示名和 VEVENT 颜色。集合删除、共享集合的
+  细粒度权限和 VTODO 复杂系列例外的本地逐 occurrence 编辑仍未完成；VTODO 例外的协议
+  round-trip 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入。VEVENT RDATE 的
+  客户端差异、集合删除/共享权限、Feishu 双向镜像及多客户端分叉，必须追加迁移和 focused
+  compatibility tests，并更新 `docs/CALDAV-SERVER.md`。
 
 ## 高风险文件和区域
 

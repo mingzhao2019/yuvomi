@@ -149,10 +149,19 @@ router.post('/calendars', requireCalendarWrite, validateRequest(), (req, res) =>
 
   const database = db.get();
   const sortOrder = database.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM local_calendars').get().next;
-  const id = database.prepare(`
+  const id = withTx(database, () => {
+    const inserted = database.prepare(`
     INSERT INTO local_calendars (name, color, is_default, sort_order, created_by)
     VALUES (?, ?, 0, ?, ?)
-  `).run(vName.value, vColor.value, sortOrder, getUserId(req)).lastInsertRowid;
+    `).run(vName.value, vColor.value, sortOrder, getUserId(req));
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'caldav_server_collection_paths'").get()) {
+      database.prepare(`
+        INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by)
+        VALUES (?, ?, ?)
+      `).run(`cal-${inserted.lastInsertRowid}`, inserted.lastInsertRowid, getUserId(req));
+    }
+    return inserted.lastInsertRowid;
+  });
   const row = localCalendarById(database, id);
   res.status(201).json({ data: serializeCalendar(req, row, feedUrl) });
 });

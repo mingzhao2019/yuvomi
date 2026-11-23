@@ -221,11 +221,19 @@ class Storage(BaseStorage):
         raise AdapterError("Moving CalDAV objects is not supported yet")
 
     def create_collection(self, href, items=None, props=None):
-        # Existing Yuvomi calendars are provisioned in the application.  A
-        # client may still PROPPATCH their display name/color through set_meta;
-        # MKCALENDAR is intentionally rejected until local-calendar creation
-        # gets a complete UI and permission contract.
-        raise AdapterError("Creating a CalDAV collection in this client is not supported yet")
+        # Radicale has already checked the empty parent and collection tag.
+        # The Node adapter owns the actual local-calendar/task-list row and
+        # stores the client-facing path separately from its numeric id.
+        principal = _principal_from_path(href)
+        _request(
+            "POST",
+            "collection",
+            body={
+                "path": "/" + pathutils.strip_path(href),
+                "props": dict(props or {}),
+            },
+            principal=principal,
+        )
 
     @contextmanager
     def acquire_lock(self, mode, user="", *args, **kwargs):

@@ -16,15 +16,18 @@
    只调用 loopback Node adapter。Radicale 的 GPLv3 许可见
    [`THIRD-PARTY-SERVER-NOTICES.md`](THIRD-PARTY-SERVER-NOTICES.md)。
 
-数据库迁移 293 追加了开关、凭据、对象快照和同步日志。管理接口暂为：
+数据库迁移 295 追加了开关、凭据、对象快照和同步日志；迁移 296 追加了 VEVENT
+显式 RDATE occurrence 的持久化；迁移 297 追加了客户端集合路径映射。管理接口暂为：
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
 - `DELETE /api/v1/caldav-server/credentials/:id`
 
 生产镜像需要构建 `/opt/yuvomi-radicale` Python venv。服务端默认关闭；开启后需要重启
-服务让进程管理器启动 Radicale。第一阶段只暴露已有本地日历和本地任务集合，不会把
-Google、Outlook 或只读外部 CalDAV 订阅误标成可写集合。
+服务让进程管理器启动 Radicale。服务端暴露已有本地日历、默认本地任务集合，并允许
+客户端通过 `MKCALENDAR` 创建新的本地 VEVENT/VTODO 集合；客户端路径由独立映射表保存，
+不会把数据库 ID 暴露成可写协议契约，也不会把 Google、Outlook 或只读外部 CalDAV 订阅
+误标成可写集合。集合删除仍暂不支持。
 
 当前已落地的对象语义包括：一个 VEVENT 对象内的系列主项与
 `RECURRENCE-ID` 例外会映射到 Yuvomi 的 occurrence override 模型，读取时仍作为一个
@@ -42,6 +45,9 @@ CalDAV 错误。
 RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日历 UI 的“本次及以后”
 截断/分割暂时返回明确的 `rdate_series_mutation_unsupported`，不会把有限的 RDATE 集合误写成
 一个 RRULE。
+`MKCALENDAR` 只接受直接位于 principal 下、且明确支持单一 `VEVENT` 或 `VTODO` 的集合。
+VEVENT 集合会创建本地日历，VTODO 集合会创建本地提醒列表；集合显示名和日历颜色可通过
+PROPPATCH 写回，集合路径和数据库 ID 分离保存。
 
 ## 兼容性策略
 
@@ -61,8 +67,8 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
 
 ## 后续阶段
 
-1. 为本地集合补 UI 管理、客户端新建日历和集合属性写入；增加共享日历/任务列表的权限
-   矩阵和管理员审计。
+1. 为客户端新建的本地集合补 UI 管理入口；增加共享日历/任务列表的权限矩阵、集合删除
+   策略和管理员审计。
 2. 将已 round-trip 的 VTODO 重复例外投影到本地提醒事项的逐 occurrence 编辑/完成模型，
    并逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、Thunderbird、eM Client、
    DAVx⁵/Tasks.org 等客户端。
