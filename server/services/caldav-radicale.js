@@ -77,7 +77,7 @@ function configText(port) {
     'max_content_length = 2097152',
     '',
     '[auth]',
-    'type = http_x_remote_user',
+    'type = yuvomi_auth',
     '',
     '[rights]',
     'type = owner_only',

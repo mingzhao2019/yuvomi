@@ -18,6 +18,13 @@ const dbmod = await import('../server/db.js');
 const database = dbmod.get();
 const store = await import('../server/services/caldav-server-store.js');
 const auth = await import('../server/services/caldav-server-auth.js');
+const profiles = await import('../server/services/caldav-client-profiles.js');
+const {
+  attachEventRDates,
+  expandRecurringEvents,
+  loadEventExceptions,
+  occurrenceSlotOf,
+} = await import('../server/services/calendar-events.js');
 const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
 const { hashPassword } = await import('../server/utils/password.js');
 
@@ -31,6 +38,16 @@ before(async () => {
   `).run();
   userId = Number(user.lastInsertRowid);
   calendarId = Number(ensureDefaultCalendar(database).id);
+});
+
+test('keeps client profiles versioned and observation-only', () => {
+  assert.equal(profiles.detectCaldavClientProfile('CalendarAgent/1.0'), 'apple');
+  assert.equal(profiles.detectCaldavClientProfile('', { 'x-client-name': 'Tasks.org' }), 'tasks-org');
+  assert.equal(profiles.detectCaldavClientProfile('DAVx5 Android'), 'davx5');
+  assert.equal(profiles.detectCaldavClientProfile('unknown-client'), 'generic');
+  assert.equal(profiles.caldavClientProfileInfo('apple').registryVersion, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
+  assert.deepEqual(profiles.caldavClientProfileInfo('apple').representationForks, []);
+  assert.equal(auth.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
 });
 
 function calendarKey() {

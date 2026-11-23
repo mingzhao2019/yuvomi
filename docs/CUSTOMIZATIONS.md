@@ -187,11 +187,11 @@
   丢弃。当前本地任务模型尚未提供逐 occurrence 的编辑/完成投影，非法 UID、多个 master、
   没有 RRULE/RDATE 的例外组合返回明确错误。
   RDATE-only 事件允许单 occurrence 例外/删除；日历 UI 的“本次及以后”截断或分割在有限集合
- successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
-- 客户端差异只进入 `detectCaldavClientProfile()` 和后续兼容性注册表；Apple Calendar/Reminders、
+  successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
+- 客户端差异只进入版本化的 `caldav-client-profiles.js` 注册表；Apple Calendar/Reminders、
   Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、Dida/TickTick、飞书和其他 Android
   客户端不能改变 RFC 规则本身。按年/隔年重复、时区、例外、VALARM、VTODO 完成状态必须先
-  有兼容性测试再增加分叉。
+  有真实请求样本和兼容性测试再增加分叉。注册 profile 本身不会启用语义分叉。
 - 这一阶段暂不支持通过 MKCALENDAR 新建集合和 VTODO 复杂系列例外的本地逐 occurrence 编辑；
   VTODO 例外的协议 round-trip 已支持。本地日历由 Yuvomi
   管理，客户端可以读取、订阅、写入其中的事件和任务。VEVENT RDATE 的客户端差异、集合

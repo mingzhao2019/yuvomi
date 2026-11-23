@@ -24,6 +24,8 @@ class AdapterError(ValueError):
 
 
 _ACTIVE_PRINCIPAL = ContextVar("yuvomi_caldav_principal", default="")
+_ACTIVE_PROFILE = ContextVar("yuvomi_caldav_client_profile", default="")
+_ACTIVE_PROFILE_VERSION = ContextVar("yuvomi_caldav_client_profile_version", default="")
 
 
 def _endpoint():
@@ -35,7 +37,17 @@ def _principal():
 
 
 def _profile():
-    return os.environ.get("YUVOMI_CALDAV_CLIENT_PROFILE", "generic")
+    return _ACTIVE_PROFILE.get() or os.environ.get("YUVOMI_CALDAV_CLIENT_PROFILE", "generic")
+
+
+def _profile_version():
+    return _ACTIVE_PROFILE_VERSION.get() or os.environ.get("YUVOMI_CALDAV_CLIENT_PROFILE_VERSION", "1")
+
+
+def set_client_profile(profile, version="1"):
+    """Set the untrusted per-request profile captured by the auth plugin."""
+    _ACTIVE_PROFILE.set(str(profile or "generic")[:40])
+    _ACTIVE_PROFILE_VERSION.set(str(version or "1")[:20])
 
 
 def _principal_from_path(path):
@@ -57,6 +69,7 @@ def _request(method, path, params=None, body=None, content_type=None,
         "X-Yuvomi-Caldav-Internal": os.environ.get("YUVOMI_CALDAV_INTERNAL_SECRET", ""),
         "X-Yuvomi-Principal": principal or _principal(),
         "X-Yuvomi-Client-Profile": _profile(),
+        "X-Yuvomi-Client-Profile-Version": _profile_version(),
     }
     if extra_headers:
         headers.update(extra_headers)

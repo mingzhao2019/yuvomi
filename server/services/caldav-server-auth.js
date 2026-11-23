@@ -11,6 +11,10 @@
 import * as db from '../db.js';
 import { verifyPassword } from '../utils/password.js';
 import { activeAccountSql } from './account-state.js';
+import {
+  CALDAV_CLIENT_PROFILE_REGISTRY_VERSION,
+  detectCaldavClientProfile,
+} from './caldav-client-profiles.js';
 
 const REALM = 'Yuvomi CalDAV';
 const PRINCIPAL_PREFIX = 'user-';
@@ -43,36 +47,6 @@ function parseBasicAuthorization(value) {
   const password = decoded.slice(separator + 1);
   if (!username || !password || username.length > 160 || password.length > 4096) return null;
   return { username, password };
-}
-
-/**
- * Detects only a compatibility profile. It is an input to future, narrowly
- * scoped representation quirks; RFC semantics must never depend on this value.
- *
- * Some Apple/Android clients do not use a browser-like User-Agent. Keep the
- * optional header map deliberately small and untrusted: it is only a routing
- * hint, never an authorization or data-model decision.
- */
-function detectCaldavClientProfile(userAgent = '', requestHeaders = {}) {
-  const headerSignals = [
-    requestHeaders['x-client'],
-    requestHeaders['x-client-name'],
-    requestHeaders['x-app-name'],
-    requestHeaders['x-ical-client'],
-  ].filter(Boolean).join(' ');
-  const ua = `${String(userAgent)} ${headerSignals}`.toLowerCase();
-  if (ua.includes('feishu') || ua.includes('lark')) return 'feishu';
-  if (ua.includes('davx5')) return 'davx5';
-  if (ua.includes('tasks.org')) return 'tasks-org';
-  if (ua.includes('jtx board')) return 'jtx-board';
-  if (ua.includes('ticktick') || ua.includes('dida')) return 'dida';
-  if (ua.includes('thunderbird') || ua.includes('lightning')) return 'thunderbird';
-  if (ua.includes('em client')) return 'em-client';
-  if (ua.includes('outlook')) return 'outlook';
-  if (ua.includes('calendaragent') || ua.includes('dataaccessd') || ua.includes('icloud')
-    || ua.includes('mac os') || ua.includes('iphone') || ua.includes('ipad') || ua.includes('ios')) return 'apple';
-  if (ua.includes('android')) return 'android';
-  return 'generic';
 }
 
 function principalForUser(userId) {
@@ -137,6 +111,7 @@ export async function authenticateCaldavRequest(req, { touch = true } = {}) {
     displayName: row.display_name,
     role: row.role,
     profile: detectCaldavClientProfile(req.headers['user-agent'], req.headers),
+    profileVersion: CALDAV_CLIENT_PROFILE_REGISTRY_VERSION,
   };
 }
 
@@ -148,6 +123,7 @@ export function isLoopbackAddress(address) {
 export {
   REALM,
   PRINCIPAL_PREFIX,
+  CALDAV_CLIENT_PROFILE_REGISTRY_VERSION,
   detectCaldavClientProfile,
   principalForUser,
   userIdFromPrincipal,

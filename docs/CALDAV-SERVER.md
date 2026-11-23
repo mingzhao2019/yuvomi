@@ -6,8 +6,9 @@
 
 1. `server/routes/caldav-server.js` 在 JSON body parser 前接收 DAV 请求，并把公网
    `/dav/` 代理到回环 Radicale；`/.well-known/caldav` 提供发现重定向。
-2. `server/services/caldav-server-auth.js` 使用独立 app password 做 Basic 认证，按
-   User-Agent 识别兼容性 profile，但 profile 不改变标准语义。
+2. `server/services/caldav-server-auth.js` 使用独立 app password 做 Basic 认证，交给
+   `server/services/caldav-client-profiles.js` 的版本化注册表识别兼容性 profile，但
+   profile 不改变标准语义。
 3. `server/services/caldav-server-store.js` 负责 Yuvomi 日历/任务权限、ICS 翻译、ETag、
    sync journal 和原始 ICS 快照。未知属性通过 patch 方式保留；快照跨用户共享但按
    每个 principal 重新应用行可见性，避免私有对象刷新时丢失客户端 href。
@@ -48,8 +49,9 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
   校验和常见客户端的协议容错。
 - Yuvomi 负责权限、数据模型、提醒和重复规则的语义。任何客户端分叉只能修复表示层
   或已确认的客户端错误，不能让同一条 RFC RRULE 在不同客户端得到不同业务含义。
-- 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile，并通过
-  内部适配器传递；当前 profile 只做观测和路由提示，不改变权限、重复规则或完成语义。
+- 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile；profile
+  及注册表版本会经 Radicale 认证插件传入 Node 适配器。当前 profile 只做观测和路由提示，
+  不改变权限、重复规则或完成语义。
   新的客户端分叉必须先记录真实请求样本和 focused regression test。
 - 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
   Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
@@ -66,8 +68,8 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
    DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
-4. 将客户端 profile 从检测函数升级为版本化兼容性注册表；每个分支必须有 focused test，
-   默认路径不得依赖 User-Agent 猜测。
+4. 在已落地的版本化客户端 profile 注册表上，逐个加入有真实请求样本支撑的兼容性分支；
+   每个分支必须有 focused test，默认路径不得依赖 User-Agent 猜测。
 
 ## 验证原则
 

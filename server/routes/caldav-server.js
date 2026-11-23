@@ -66,6 +66,7 @@ async function publicDavProxy(req, res) {
   headers.host = `127.0.0.1:${target.port}`;
   headers['x-remote-user'] = auth.principal;
   headers['x-yuvomi-client-profile'] = auth.profile;
+  headers['x-yuvomi-client-profile-version'] = String(auth.profileVersion);
   // Node's proxy receives the original content length.  Keep it when present;
   // otherwise http.request will use chunked encoding, which Radicale accepts.
 
@@ -118,6 +119,7 @@ function internalRequest(req, res, next) {
   req.caldavInternalUserId = userId;
   req.caldavInternalPrincipal = principal;
   req.caldavInternalProfile = String(req.headers['x-yuvomi-client-profile'] || 'generic').slice(0, 40);
+  req.caldavInternalProfileVersion = String(req.headers['x-yuvomi-client-profile-version'] || '1').slice(0, 20);
   return next();
 }
 
