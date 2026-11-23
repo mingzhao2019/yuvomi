@@ -25,6 +25,7 @@ const { pushService } = await import('../server/services/push.js');
 const { pendingCreations, processPendingCreations, todoUidFor } =
   await import('../server/services/caldav-todo-outbound.js');
 const caldavServerStore = await import('../server/services/caldav-server-store.js');
+const { parseVTODO } = await import('../server/services/ics-parser.js');
 
 const moduleDatabase = get();
 const db = buildMigratedDatabase(MIGRATIONS);
@@ -2371,4 +2372,73 @@ test('native CalDAV VTODO occurrence routes expose and ETag-protect exception ed
   });
   assert.equal(stale.status, 412, JSON.stringify(stale.body));
   assert.equal(stale.body.reason, 'caldav_etag_mismatch');
+});
+
+test('completing a native recurring VTODO keeps its UID on the open follow-up', async (t) => {
+  pinClock(t, '2031-05-05T09:00:00Z');
+  const uid = `native-series-${randomUUID()}@test`;
+  const href = `native-series-${randomUUID()}.ics`;
+  const raw = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//Native Series Test//EN',
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20310504T080000Z',
+    'SUMMARY:原生重复任务',
+    'DUE:20310504T080000Z',
+    'RRULE:FREQ=DAILY;INTERVAL=2',
+    'X-CLIENT-KEEP:yes',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  const created = caldavServerStore.writeObject(ALICE, 'tasks:local', raw, {
+    href,
+    ifNoneMatch: '*',
+  });
+  const taskId = Number(created.object.entity_id);
+
+  const completed = await call('PATCH', `/${taskId}/status`, {
+    as: { id: ALICE, role: 'admin' },
+    body: { status: 'done' },
+  });
+  assert.equal(completed.status, 200, JSON.stringify(completed.body));
+  assert.equal(completed.body.data.status, 'done');
+  assert.equal(completed.body.data.next_due_date, '2031-05-06');
+
+  const origin = db.prepare(
+    'SELECT status, external_source, external_uid FROM tasks WHERE id = ?',
+  ).get(taskId);
+  assert.deepEqual(origin, { status: 'done', external_source: 'local', external_uid: null });
+  const followup = db.prepare(`
+    SELECT id, status, due_date, external_source, external_uid, task_list_id
+      FROM tasks
+     WHERE recurrence_origin_id = ? AND parent_task_id IS NULL
+  `).get(taskId);
+  assert.deepEqual(
+    { ...followup, external_uid: followup.external_uid },
+    {
+      id: followup.id,
+      status: 'open',
+      due_date: '2031-05-06',
+      external_source: 'caldav-server',
+      external_uid: uid,
+      task_list_id: null,
+    },
+  );
+
+  const native = caldavServerStore.getObject(ALICE, 'tasks:local', href).object;
+  assert.equal(native.entity_id, followup.id);
+  const master = parseVTODO(native.raw_ics).find((todo) => !todo.override);
+  assert.equal(master.uid, uid);
+  assert.equal(master.due.slice(0, 10), '2031-05-06');
+  assert.equal(master.status, 'needs-action');
+  assert.equal(master.rrule, 'FREQ=DAILY;INTERVAL=2');
+  assert.match(native.raw_ics, /X-CLIENT-KEEP:yes/);
+  assert.doesNotMatch(native.raw_ics, /STATUS:COMPLETED/);
+
+  const taskObjects = caldavServerStore.listObjects(ALICE, 'tasks:local').objects
+    .filter((object) => object.entity_type === 'task');
+  assert.ok(taskObjects.some((object) => object.uid === uid && object.entity_id === followup.id));
+  assert.equal(new Set(taskObjects.map((object) => object.uid)).size, taskObjects.length);
 });

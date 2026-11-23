@@ -1591,6 +1591,108 @@ export function updateTodoOccurrence(userId, taskId, recurrenceId, changes, { if
   };
 }
 
+/**
+ * Keep a native recurring VTODO on its original wire identity after the
+ * local task UI completes one occurrence.
+ *
+ * The ordinary Yuvomi task recurrence chain creates a fresh local row for the
+ * next occurrence.  That is correct for local tasks and provider mirrors, but
+ * a native CalDAV collection has a client-visible UID and href that must stay
+ * attached to the open master.  The completed row therefore becomes a local
+ * history object, while the fresh follow-up inherits the existing snapshot,
+ * UID, href and explicit exception projections.
+ *
+ * The caller already holds the task/status transaction.  No remote request is
+ * made here; the next PROPFIND/REPORT sees the migrated snapshot atomically.
+ */
+export function handoffNativeTodoSeries(userId, originId, followupId) {
+  const database = db.get();
+  const origin = database.prepare('SELECT * FROM tasks WHERE id = ?').get(originId);
+  const followup = database.prepare('SELECT * FROM tasks WHERE id = ?').get(followupId);
+  if (!origin || !followup || origin.external_source !== 'caldav-server'
+    || followup.recurrence_origin_id !== Number(originId)) return false;
+
+  const snapshots = database.prepare(`
+    SELECT *
+      FROM caldav_server_objects
+     WHERE entity_type = 'task' AND entity_id = ?
+     ORDER BY id
+  `).all(originId);
+  if (!snapshots.length) return false;
+  const infos = snapshots.map((snapshot) => ({
+    snapshot,
+    info: collectionInfo(database, userId, snapshot.collection_key),
+  }));
+  if (infos.some(({ info }) => !info || info.component !== 'VTODO')) return false;
+
+  const oldUid = snapshots[0].uid;
+  const taskListId = origin.task_list_id ?? null;
+  database.prepare(`
+    UPDATE tasks
+       SET external_source = 'local',
+           external_uid = NULL,
+           external_account_id = NULL,
+           external_object_url = NULL,
+           external_rrule = NULL,
+           seen_on_server = 0,
+           outbound_dirty = 0,
+           outbound_attempts = 0
+     WHERE id = ?
+  `).run(originId);
+  database.prepare(`
+    UPDATE tasks
+       SET task_list_id = ?,
+           external_source = 'caldav-server',
+           external_uid = ?,
+           external_account_id = NULL,
+           external_object_url = NULL,
+           external_rrule = NULL,
+           seen_on_server = 0,
+           outbound_dirty = 0,
+           outbound_attempts = 0
+     WHERE id = ?
+  `).run(taskListId, oldUid, followupId);
+
+  // Exception rows belong to the open master, not to the completed history
+  // row.  The unique key makes this safe when an older database already has a
+  // projection for the follow-up.
+  database.prepare(`
+    UPDATE OR REPLACE caldav_server_todo_occurrences
+       SET task_id = ?
+     WHERE task_id = ?
+  `).run(followupId, originId);
+
+  const freshFollowup = database.prepare('SELECT * FROM tasks WHERE id = ?').get(followupId);
+  for (const { snapshot, info } of infos) {
+    const source = {
+      entityType: 'task',
+      entityId: Number(followupId),
+      href: snapshot.href,
+      uid: snapshot.uid,
+      parentUid: taskParentUid(database, freshFollowup, snapshot.collection_key),
+      row: freshFollowup,
+      overrides: [],
+    };
+    // Patch against the existing wire object while presenting the new entity
+    // identity; otherwise patchSnapshot deliberately falls back to a canonical
+    // rebuild and drops client-owned properties before the snapshot UPDATE.
+    const raw = normalizeIcs(patchSnapshot(database, source, info, {
+      ...snapshot,
+      entity_id: followupId,
+    }));
+    const etag = etagFor(raw);
+    database.prepare(`
+      UPDATE caldav_server_objects
+         SET entity_id = ?, uid = ?, raw_ics = ?, etag = ?, last_modified = ?
+       WHERE collection_key = ? AND href = ?
+    `).run(
+      followupId, snapshot.uid, raw, etag, httpDate(), snapshot.collection_key, snapshot.href,
+    );
+    journal(database, snapshot.collection_key, snapshot.href, 'upsert', etag);
+  }
+  return true;
+}
+
 export function setCollectionMeta(userId, key, props = {}) {
   const database = db.get();
   const info = collectionInfo(database, userId, key);

@@ -186,7 +186,9 @@
   合并回原对象。主项 RRULE 仍映射到本地任务，例外组件保留在原始 ICS 快照中，不能静默
   丢弃；native VTODO 例外还会写入独立的 occurrence 投影表，并通过
   `/api/v1/tasks/:id/occurrences` 读取、通过带 `If-Match` 的 PATCH 编辑，保留未知属性和
-  VALARM。该 API 只编辑已有显式例外，尚未接入任务 UI、生成 occurrence 展开和完成历史。非法 UID、
+  VALARM。该 API 只编辑已有显式例外，尚未接入任务 UI、生成 occurrence 展开和逐 occurrence 完成历史。
+  Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，已完成的旧行保留为本地历史，开放的后续行接管原来的
+  UID、href、客户端扩展属性和显式例外投影，因此不会在 CalDAV 集合里凭空生成第二个系列 UID。非法 UID、
   多个 master、没有 RRULE/RDATE 的例外组合返回明确错误。
   RDATE-only 事件允许单 occurrence 例外/删除；日历 UI 的“本次及以后”截断或分割在有限集合
   successor 模型完成前返回 `rdate_series_mutation_unsupported`，避免生成错误的 RRULE。
@@ -198,7 +200,7 @@
   295 的映射表隔离，PROPPATCH 可更新集合显示名和 VEVENT 颜色。原生 `DELETE` 支持删除
   客户端创建的本地集合：默认日历和默认提醒集合受保护；日历删除会把事件回到默认日历并
   迁移快照，提醒列表删除会清理任务、提醒和快照。共享集合的细粒度权限和 VTODO 复杂系列
-  例外的任务 UI、生成 occurrence 展开和完成历史仍未完成；VTODO 例外的协议 round-trip、服务端
+  例外的任务 UI、生成 occurrence 展开和逐 occurrence 完成历史仍未完成；native 重复任务的本地完成接管、VTODO 例外的协议 round-trip、服务端
   occurrence 投影及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。

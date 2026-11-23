@@ -59,7 +59,9 @@ import {
   TASK_MAX_POINTS as MAX_POINTS, MAX_ROTATION_POOL,
 } from '../services/task-fields.js';
 import { personAvatarUrlSql } from '../services/person-avatar.js';
-import { listTodoOccurrences, updateTodoOccurrence } from '../services/caldav-server-store.js';
+import {
+  handoffNativeTodoSeries, listTodoOccurrences, updateTodoOccurrence,
+} from '../services/caldav-server-store.js';
 
 const log = createLogger('Tasks');
 
@@ -2304,7 +2306,17 @@ router.put('/:id', validateRequest(), (req, res) => {
       // Das Status-Dropdown im Bearbeiten-Formular hakt genauso ab wie die Checkbox -
       // also muss es die Serie genauso weiterschreiben. Grundlage ist die frisch
       // gelesene Zeile, damit im selben Zug geänderte Regel/Fälligkeit schon zählen.
-      if (status === 'done' && task.status !== 'done') spawned = spawnRecurrenceFollowup(updated);
+      if (status === 'done' && task.status !== 'done') {
+        spawned = spawnRecurrenceFollowup(updated);
+        if (task.external_source === 'caldav-server') {
+          const followup = recurrenceFollowupOf(task.id);
+          if (followup) handoffNativeTodoSeries(
+            req.authUserId || req.session.userId,
+            task.id,
+            followup.id,
+          );
+        }
+      }
       // Und es sagt genauso, wann es weitergeht (#1620): dieselbe Regel wie in
       // PATCH /:id/status, ueber denselben Helfer.
       nextDueDate = nextDueDateAfter(req, task.id, task.status, status);
@@ -2912,6 +2924,14 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
       // Wiederkehrende Aufgabe: nächste Instanz erstellen wenn erledigt
       if (status === 'done' && prev.status !== 'done') {
         spawned = spawnRecurrenceFollowup(db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req)));
+        if (prev.external_source === 'caldav-server') {
+          const followup = recurrenceFollowupOf(prev.id);
+          if (followup) handoffNativeTodoSeries(
+            req.authUserId || req.session.userId,
+            prev.id,
+            followup.id,
+          );
+        }
       }
       // Nach dem Spawn, in derselben Transaktion; die Regel steht im Helfer.
       nextDueDate = nextDueDateAfter(req, prev.id, prev.status, status);

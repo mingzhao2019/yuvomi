@@ -47,8 +47,10 @@ master，任务列表/完成逻辑不会把例外伪造成普通任务。现在�
 `GET/PATCH /api/v1/tasks/:id/occurrences/:recurrenceId`（GET 路径省略最后一段）用于读取和
 编辑已有的显式例外：PATCH 通过完整对象和 `If-Match` ETag 写回，保留 VALARM/未知属性，且
 只允许 native VTODO 的创建者或管理员修改。该 API 只处理已有 `RECURRENCE-ID` 例外，不把
-RRULE 生成的普通 occurrence 物化为任务；任务 UI 的入口和逐 occurrence 完成历史仍未接入，
-CalDAV 原始对象仍是 wire truth。RFC PRIORITY 只有三个优先级区间，Yuvomi 的 `urgent`/`high`
+RRULE 生成的普通 occurrence 物化为任务；任务 UI 的显式例外入口和逐 occurrence 完成历史仍未接入，
+CalDAV 原始对象仍是 wire truth。Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，会把已完成的
+旧任务行留作本地历史，并把开放的后续任务行接管原来的 UID、href、原始客户端属性和显式例外投影；
+因此后续 PROPFIND/REPORT 仍看到同一个开放系列，而不会把它拆成一个新的本地 UID。RFC PRIORITY 只有三个优先级区间，Yuvomi 的 `urgent`/`high`
 在 wire 上按既有映射归入高优先级区间。例外必须属于同一 UID、只能有一个
 master，且要有 RRULE 或 RDATE 集合，非法组合返回明确的 CalDAV 错误。
 RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日历 UI 的“本次及以后”
