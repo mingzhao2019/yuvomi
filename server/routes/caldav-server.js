@@ -189,6 +189,17 @@ internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
   }
 });
 
+internal.delete('/collection', (req, res) => {
+  try {
+    return res.json(store.deleteCollection(
+      req.caldavInternalUserId,
+      req.query.collection,
+    ));
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
 internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES }), (req, res) => {
   try {
     const result = store.writeObject(

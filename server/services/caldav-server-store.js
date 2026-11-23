@@ -12,6 +12,7 @@ import * as db from '../db.js';
 import {
   localCalendarIdSql,
   ensureDefaultCalendar,
+  restoreInheritedImportColors,
   validateCalendarName,
   validateCalendarColor,
 } from './local-calendars.js';
@@ -1422,6 +1423,168 @@ export function setCollectionMeta(userId, key, props = {}) {
     `).run(displayName, color, calendarId);
   }
   return collectionInfo(database, userId, key);
+}
+
+function replaceSnapshotUids(raw, uid) {
+  return normalizeIcs(raw).split('\r\n').map((line) => (
+    /^UID(?:;[^:]*)?:/i.test(line)
+      ? `${line.slice(0, line.indexOf(':') + 1)}${uid}`
+      : line
+  )).join('\r\n');
+}
+
+function nextSnapshotHref(database, collectionKey, snapshot) {
+  const existing = database.prepare(
+    'SELECT id FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+  ).get(collectionKey, snapshot.href);
+  if (!existing) return snapshot.href;
+
+  const base = `${snapshot.entity_type === 'event' ? 'event' : 'task'}-${snapshot.entity_id}.ics`;
+  let href = base;
+  let suffix = 2;
+  while (database.prepare(
+    'SELECT 1 FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
+  ).get(collectionKey, href)) {
+    href = `${base.replace(/\.ics$/, '')}-${suffix}.ics`;
+    suffix += 1;
+  }
+  return href;
+}
+
+function nextSnapshotUid(database, collectionKey, snapshot) {
+  const existing = database.prepare(
+    'SELECT id FROM caldav_server_objects WHERE collection_key = ? AND uid = ?'
+  ).get(collectionKey, snapshot.uid);
+  if (!existing) return snapshot.uid;
+
+  let uid = `${snapshot.uid}-moved-${snapshot.entity_id}`;
+  let suffix = 2;
+  while (database.prepare(
+    'SELECT 1 FROM caldav_server_objects WHERE collection_key = ? AND uid = ?'
+  ).get(collectionKey, uid)) {
+    uid = `${snapshot.uid}-moved-${snapshot.entity_id}-${suffix}`;
+    suffix += 1;
+  }
+  return uid;
+}
+
+function rehomeCalendarSnapshots(database, sourceKey, targetKey) {
+  if (sourceKey === targetKey) return;
+  const snapshots = database.prepare(
+    'SELECT * FROM caldav_server_objects WHERE collection_key = ? ORDER BY id'
+  ).all(sourceKey);
+  for (const snapshot of snapshots) {
+    const sameEntity = database.prepare(`
+      SELECT id, href
+        FROM caldav_server_objects
+       WHERE collection_key = ? AND entity_type = ? AND entity_id = ?
+    `).get(targetKey, snapshot.entity_type, snapshot.entity_id);
+    if (sameEntity) {
+      database.prepare('DELETE FROM caldav_server_objects WHERE id = ?').run(sameEntity.id);
+      journal(database, targetKey, sameEntity.href, 'delete', null);
+    }
+
+    const href = nextSnapshotHref(database, targetKey, snapshot);
+    const uid = nextSnapshotUid(database, targetKey, snapshot);
+    const raw = uid === snapshot.uid ? snapshot.raw_ics : replaceSnapshotUids(snapshot.raw_ics, uid);
+    const etag = etagFor(raw);
+    database.prepare(`
+      INSERT INTO caldav_server_objects
+        (collection_key, href, entity_type, entity_id, uid, raw_ics, etag, last_modified)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      targetKey,
+      href,
+      snapshot.entity_type,
+      snapshot.entity_id,
+      uid,
+      raw,
+      etag,
+      uid === snapshot.uid && href === snapshot.href ? snapshot.last_modified : httpDate(),
+    );
+    journal(database, targetKey, href, 'upsert', etag);
+    database.prepare('DELETE FROM caldav_server_objects WHERE id = ?').run(snapshot.id);
+  }
+  database.prepare('DELETE FROM caldav_server_journal WHERE collection_key = ?').run(sourceKey);
+}
+
+function deleteCollectionSnapshots(database, key) {
+  database.prepare('DELETE FROM caldav_server_objects WHERE collection_key = ?').run(key);
+  database.prepare('DELETE FROM caldav_server_journal WHERE collection_key = ?').run(key);
+}
+
+function assertTaskListOwner(database, userId, info) {
+  const ownerId = info.createdBy == null ? null : Number(info.createdBy);
+  const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
+  if (ownerId !== null && ownerId !== Number(userId) && role !== 'admin') {
+    throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
+  }
+}
+
+/**
+ * Delete a native collection using the same application semantics as the
+ * existing calendar/task-list management routes. Radicale only delegates the
+ * DAV request; it never deletes a collection in its own storage.
+ */
+export function deleteCollection(userId, key) {
+  const database = db.get();
+  const info = collectionInfo(database, userId, key);
+  if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  if (key === 'tasks:local') {
+    throw new CaldavStoreError(403, 'The default task collection cannot be deleted.', 'caldav_collection_protected');
+  }
+
+  const calendarId = calendarIdForKey(key);
+  const taskListId = taskListIdForKey(key);
+  return database.transaction(() => {
+    if (calendarId) {
+      const calendar = database.prepare(
+        'SELECT id, is_default FROM local_calendars WHERE id = ?'
+      ).get(calendarId);
+      if (!calendar) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+      if (calendar.is_default) {
+        throw new CaldavStoreError(403, 'The default calendar cannot be deleted.', 'caldav_collection_protected');
+      }
+      const defaultCalendar = ensureDefaultCalendar(database);
+      rehomeCalendarSnapshots(database, key, collectionKeyForCalendar(defaultCalendar.id));
+      database.prepare('DELETE FROM local_calendars WHERE id = ?').run(calendarId);
+      restoreInheritedImportColors(database);
+      return { href: info.href };
+    }
+
+    if (taskListId) {
+      const list = database.prepare(
+        "SELECT id FROM task_lists WHERE id = ? AND provider = 'local'"
+      ).get(taskListId);
+      if (!list) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+      assertTaskListOwner(database, userId, info);
+      const tasks = database.prepare(`
+        WITH RECURSIVE task_tree(id) AS (
+          SELECT id FROM tasks WHERE task_list_id = ?
+          UNION
+          SELECT child.id
+            FROM tasks child
+            JOIN task_tree parent ON parent.id = child.parent_task_id
+        )
+        SELECT id FROM tasks WHERE id IN (SELECT id FROM task_tree)
+      `).all(taskListId);
+      if (tasks.length) {
+        const ids = tasks.map((task) => Number(task.id));
+        const placeholders = ids.map(() => '?').join(', ');
+        for (const id of ids) assertWritableOwner(database, userId, 'task', id);
+        database.prepare(`
+          DELETE FROM reminders
+           WHERE entity_type = 'task' AND entity_id IN (${placeholders})
+        `).run(...ids);
+        database.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids);
+      }
+      database.prepare('DELETE FROM task_lists WHERE id = ?').run(taskListId);
+      deleteCollectionSnapshots(database, key);
+      return { href: info.href };
+    }
+
+    throw new CaldavStoreError(400, 'This CalDAV collection cannot be deleted.', 'caldav_collection_protected');
+  })();
 }
 
 export { CaldavStoreError, MAX_ICS_BYTES, collectionFromPath, collectionInfo, etagFor, normalizeIcs };

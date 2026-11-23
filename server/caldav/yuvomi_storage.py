@@ -168,7 +168,8 @@ class Collection(BaseCollection):
 
     def delete(self, href=None):
         if href is None:
-            raise AdapterError("Deleting a whole Yuvomi collection is not supported")
+            _request("DELETE", "collection", {"collection": self._key()}, principal=self._principal_name)
+            return
         _request("DELETE", "object", {"collection": self._key(), "href": href}, principal=self._principal_name)
 
     def sync(self, old_token=""):

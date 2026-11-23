@@ -256,6 +256,76 @@ test('creates client-requested VEVENT and VTODO collections without exposing dat
   );
 });
 
+test('deletes native collections while protecting defaults and preserving calendar deletion semantics', () => {
+  const principal = auth.principalForUser(userId);
+  const calendar = store.createCollection(userId, principal, `/${principal}/deletable-calendar`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '待删除日历',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  const event = store.writeObject(userId, calendar.info.key, eventIcs({
+    uid: 'deletable-event@test',
+    summary: '删除日历后仍保留的本地事件',
+  }), { href: 'deletable-event.ics', ifNoneMatch: '*' });
+
+  assert.equal(store.deleteCollection(userId, calendar.info.key).href, 'deletable-calendar');
+  assert.equal(
+    database.prepare('SELECT 1 FROM local_calendars WHERE id = ?').get(calendar.info.calendarId),
+    undefined,
+  );
+  assert.equal(
+    database.prepare('SELECT 1 FROM caldav_server_collection_paths WHERE calendar_id = ?')
+      .get(calendar.info.calendarId),
+    undefined,
+  );
+  assert.equal(
+    database.prepare('SELECT 1 FROM caldav_server_objects WHERE collection_key = ?')
+      .get(calendar.info.key),
+    undefined,
+  );
+  assert.equal(
+    database.prepare('SELECT local_calendar_id FROM calendar_events WHERE id = ?').get(event.object.entity_id)
+      .local_calendar_id,
+    null,
+  );
+  assert.equal(store.listObjects(userId, calendarKey()).objects.some((object) => object.uid === 'deletable-event@test'), true);
+
+  const taskCollection = store.createCollection(userId, principal, `/${principal}/deletable-reminders`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '待删除提醒',
+    'C:supported-calendar-component-set': 'VTODO',
+  });
+  const task = store.writeObject(userId, taskCollection.info.key, todoIcs({
+    uid: 'deletable-reminder@test',
+    summary: '删除提醒列表后清理的任务',
+  }), { href: 'deletable-reminder.ics', ifNoneMatch: '*' });
+  const taskListId = taskCollection.info.taskListId;
+  assert.equal(
+    store.deleteCollection(userId, taskCollection.info.key).href,
+    'deletable-reminders',
+  );
+  assert.equal(database.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(taskListId), undefined);
+  assert.equal(database.prepare('SELECT 1 FROM tasks WHERE id = ?').get(task.object.entity_id), undefined);
+  assert.equal(
+    database.prepare('SELECT 1 FROM caldav_server_collection_paths WHERE task_list_id = ?').get(taskListId),
+    undefined,
+  );
+  assert.equal(
+    database.prepare('SELECT 1 FROM caldav_server_objects WHERE collection_key = ?')
+      .get(taskCollection.info.key),
+    undefined,
+  );
+
+  assert.throws(
+    () => store.deleteCollection(userId, calendarKey()),
+    (error) => error.status === 403 && error.code === 'caldav_collection_protected',
+  );
+  assert.throws(
+    () => store.deleteCollection(userId, 'tasks:local'),
+    (error) => error.status === 403 && error.code === 'caldav_collection_protected',
+  );
+});
+
 test('writes events, preserves unknown properties, and enforces ETag compare-and-swap', () => {
   const key = calendarKey();
   const first = store.writeObject(userId, key, eventIcs(), {
