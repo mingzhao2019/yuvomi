@@ -48,6 +48,8 @@ import { authoredAfterInbound, outboundEvent, outboundRecurrenceRule } from './o
 import { icsReading, icsSnapshot, isEcho } from './outbound-echo.js';
 import { followInboundStartChange } from './calendar-occurrence-overrides.js';
 import { storeImportedExceptions } from './imported-occurrence-key.js';
+import { attachEventRDates, replaceEventRDates } from './calendar-events.js';
+import { rdateEntriesOf, rdateLinesForEvent } from './ics-rdates.js';
 
 // Reused functions from apple-calendar.js
 import {
@@ -64,14 +66,15 @@ import {
 export { toICSDatetime };
 
 function buildCalDAVICS(event, householdZone = null) {
-  const uid  = outbound.eventUidFor(event.id);
+  const hydratedEvent = event?.id ? attachEventRDates(db.get(), [event])[0] : event;
+  const uid  = outbound.eventUidFor(hydratedEvent.id);
   const now  = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   // Die Zeiten und ihre Zone bestimmt eventDateTimeFields; bis #938 stand hier
   // ein blankes `DTSTART:20260830T100000`, das keinen Zeitpunkt bezeichnet,
   // sondern eine Uhrzeit ohne Uhr.
   // Start/Ende mit der eigenen Wiederholungsregel in Einklang (#986); ein
   // importiertes DTSTART bleibt unberuehrt (#756).
-  const outboundRow = outboundEvent(event, { householdZone });
+  const outboundRow = outboundEvent(hydratedEvent, { householdZone });
   const when = eventDateTimeFields(outboundRow, householdZone);
   const lines = [
     'BEGIN:VCALENDAR',
@@ -80,28 +83,31 @@ function buildCalDAVICS(event, householdZone = null) {
   ];
   // RFC 5545: ein TZID-Parameter braucht sein VTIMEZONE im selben VCALENDAR,
   // und zwar bevor es benutzt wird.
-  if (when.tzid) lines.push(...vtimezoneFor(when.tzid, Number(String(event.start_datetime).slice(0, 4))));
+  if (when.tzid) lines.push(...vtimezoneFor(when.tzid, Number(String(hydratedEvent.start_datetime).slice(0, 4))));
   lines.push(
     'BEGIN:VEVENT',
     `UID:${uid}`,
     `DTSTAMP:${now}`,
-    `SUMMARY:${escapeICSText(event.title)}`,
+    `SUMMARY:${escapeICSText(hydratedEvent.title)}`,
     `DTSTART${when.dtstart.params}:${when.dtstart.value}`,
     `DTEND${when.dtend.params}:${when.dtend.value}`,
   );
 
-  if (event.description)     lines.push(`DESCRIPTION:${escapeICSText(event.description)}`);
-  if (event.location)        lines.push(`LOCATION:${escapeICSText(event.location)}`);
-  const colorName = nearestIcalColorName(event.color);
+  if (hydratedEvent.description)     lines.push(`DESCRIPTION:${escapeICSText(hydratedEvent.description)}`);
+  if (hydratedEvent.location)        lines.push(`LOCATION:${escapeICSText(hydratedEvent.location)}`);
+  const colorName = nearestIcalColorName(hydratedEvent.color);
   if (colorName) lines.push(`COLOR:${colorName}`);
 
   // Ein reines Datum als UNTIL wird neben einem getimten DTSTART zum Ende des
   // Ortstags in UTC (#1974, utils/rrule-until.js); ein UNTIL aus dem alten
   // Formular an einer eigenen Serie ohne Zone zuvor zum Datum (#1992).
-  if (event.recurrence_rule) {
-    lines.push(rruleLine(rruleForDtstart(outboundRecurrenceRule(event), when)));
+  if (hydratedEvent.recurrence_rule) {
+    lines.push(rruleLine(rruleForDtstart(outboundRecurrenceRule(hydratedEvent), when)));
   }
-  lines.push(...icalAlarmLinesForEvent(event, db.get(), { outbound: outboundRow }));
+  if (rdateEntriesOf(hydratedEvent).length > 0) {
+    lines.push(...rdateLinesForEvent(hydratedEvent, when.tzid || householdZone));
+  }
+  lines.push(...icalAlarmLinesForEvent(hydratedEvent, db.get(), { outbound: outboundRow }));
 
   lines.push('END:VEVENT', 'END:VCALENDAR');
   return lines.join('\r\n');
@@ -1669,6 +1675,9 @@ async function runSync({ createClient } = {}) {
                 }
                 changed = updEvent.run(...values, existing.id, ...values).changes > 0;
                 eventId = existing.id;
+                const storedEvent = attachEventRDates(conn, [existing])[0];
+                const inboundRdates = echo ? rdateEntriesOf(storedEvent) : (ev.rdates || []);
+                if (!ev.seriesUid && replaceEventRDates(conn, eventId, inboundRdates)) changed = true;
                 // Auf dem Server verschoben (#1377): die Erinnerungen ziehen mit.
                 if (changed) followInboundStartChange(conn, eventId, existing.start_datetime, when.dtstart);
                 const providerStatus = providerStatusOf(ev);
@@ -1689,6 +1698,7 @@ async function runSync({ createClient } = {}) {
                 );
                 eventId = Number(inserted.lastInsertRowid);
                 changed = true;
+                if (!ev.seriesUid) replaceEventRDates(conn, eventId, ev.rdates || []);
                 // Standard-Zuweisung dieses Kalenders (#459) auf den neuen
                 // Termin; eine Ausnahme einer Serie erbt deren Zuweisung (#2202).
                 const seriesId = ev.seriesUid ? selSeriesRow.get(ev.seriesUid, account.id)?.id ?? null : null;

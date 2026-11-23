@@ -13,9 +13,11 @@ import { legacyOccurrenceKeyFor } from './legacy-occurrence-key.js';
 import { personAvatarUrlSql } from './person-avatar.js';
 import { calendarDisplaySql } from './calendar-display.js';
 import { sqlInList } from '../utils/sql-in-list.ts';
+import { attachRdateEntries, rdateEntriesOf } from './ics-rdates.js';
 
 const DEFAULT_EXPANSION_ITERATIONS = 1000;
 export const MAX_EXPANSION_ITERATIONS = 100000;
+const schemaTableCache = new WeakMap();
 
 // Zugewiesene Personen eines Events als JSON-Array (Multi-Assignment).
 export const ASSIGNED_USERS_SQL = `(
@@ -161,6 +163,117 @@ export function loadEventExceptions(d, eventIds) {
     map.get(row.event_id).add(row.exception_date);
   }
   return map;
+}
+
+function hasRdateTable(database) {
+  if (!database || typeof database.prepare !== 'function') return false;
+  if (!schemaTableCache.has(database)) {
+    schemaTableCache.set(database, new Map());
+  }
+  const cache = schemaTableCache.get(database);
+  if (!cache.has('calendar_event_rdates')) {
+    cache.set('calendar_event_rdates', !!database.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'calendar_event_rdates' LIMIT 1",
+    ).get());
+  }
+  return cache.get('calendar_event_rdates');
+}
+
+/** SQL fragment used by partial test schemas and by production calendar reads. */
+export function calendarEventRdateExistsSql(database, alias = 'e') {
+  return hasRdateTable(database)
+    ? `EXISTS (SELECT 1 FROM calendar_event_rdates rd WHERE rd.event_id = ${alias}.id)`
+    : '0';
+}
+
+/** Loads explicit recurrence additions for a bounded set of event rows. */
+export function loadEventRDates(d, eventIds) {
+  const map = new Map();
+  if (!hasRdateTable(d) || !eventIds || eventIds.length === 0) return map;
+  const ids = [...new Set(eventIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (ids.length === 0) return map;
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = d.prepare(`
+    SELECT event_id, recurrence_id, end_datetime, raw_value, tzid, is_date, is_period
+      FROM calendar_event_rdates
+     WHERE event_id IN (${placeholders})
+     ORDER BY event_id, recurrence_id
+  `).all(...ids);
+  for (const row of rows) {
+    if (!map.has(Number(row.event_id))) map.set(Number(row.event_id), []);
+    map.get(Number(row.event_id)).push({
+      recurrence_id: row.recurrence_id,
+      start_datetime: row.recurrence_id,
+      end_datetime: row.end_datetime,
+      raw_value: row.raw_value,
+      tzid: row.tzid,
+      is_date: Number(row.is_date) === 1,
+      is_period: Number(row.is_period) === 1,
+    });
+  }
+  return map;
+}
+
+/**
+ * Replaces the persisted explicit recurrence members for one event.
+ *
+ * The optional table is absent in older/trimmed test schemas, so callers that
+ * share the inbound sync path can use this helper without making the legacy
+ * schema conditional themselves.  The return value tells sync code whether
+ * the stored set actually changed.
+ */
+export function replaceEventRDates(d, eventId, entries = []) {
+  if (!hasRdateTable(d)) return false;
+  const id = Number(eventId);
+  if (!Number.isInteger(id) || id < 1) return false;
+  const validEntries = (Array.isArray(entries) ? entries : [])
+    .filter((entry) => entry && !entry.invalid && entry.start_datetime)
+    .map((entry) => ({
+      recurrence_id: String(entry.start_datetime),
+      end_datetime: entry.end_datetime || null,
+      raw_value: entry.rawValue || entry.startValue || entry.start_datetime,
+      tzid: entry.tzid || null,
+      is_date: entry.isDate || entry.is_date ? 1 : 0,
+      is_period: entry.isPeriod || entry.is_period ? 1 : 0,
+    }))
+    .sort((a, b) => a.recurrence_id.localeCompare(b.recurrence_id));
+  const current = loadEventRDates(d, [id]).get(id) || [];
+  const currentRows = current.map((entry) => ({
+    recurrence_id: String(entry.recurrence_id),
+    end_datetime: entry.end_datetime || null,
+    raw_value: entry.raw_value || entry.recurrence_id,
+    tzid: entry.tzid || null,
+    is_date: entry.is_date ? 1 : 0,
+    is_period: entry.is_period ? 1 : 0,
+  }));
+  if (JSON.stringify(currentRows) === JSON.stringify(validEntries)) return false;
+
+  d.prepare('DELETE FROM calendar_event_rdates WHERE event_id = ?').run(id);
+  if (validEntries.length > 0) {
+    const insert = d.prepare(`
+      INSERT INTO calendar_event_rdates
+        (event_id, recurrence_id, end_datetime, raw_value, tzid, is_date, is_period)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const entry of validEntries) {
+      insert.run(
+        id, entry.recurrence_id, entry.end_datetime, entry.raw_value, entry.tzid,
+        entry.is_date, entry.is_period,
+      );
+    }
+  }
+  return true;
+}
+
+/** Adds RDATE metadata without exposing it through ordinary object spreading. */
+export function attachEventRDates(d, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  const byId = loadEventRDates(d, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const id = Number(row.id);
+    const entries = byId.has(id) ? byId.get(id) : rdateEntriesOf(row);
+    return attachRdateEntries(row, entries);
+  });
 }
 
 /**
@@ -369,6 +482,111 @@ export function seriesReadingZone(database, event) {
   return householdTimeZone(database);
 }
 
+function dateDifference(from, to) {
+  const start = Date.parse(`${String(from).slice(0, 10)}T00:00:00Z`);
+  const end = Date.parse(`${String(to).slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / 86400000) : 0;
+}
+
+function dateAfter(dateKey, days) {
+  return shiftDateKey(dateKey, days);
+}
+
+function storedInstantMs(value) {
+  const text = String(value ?? '');
+  if (!text) return NaN;
+  const parsed = Date.parse(hasExplicitZone(text) ? text : `${text}Z`);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function explicitOccurrenceEnd(event, entry, start, allDay, masterDurationMs, masterDurationDays) {
+  if (entry?.end_datetime) return entry.end_datetime;
+  if (allDay) return masterDurationDays > 0 ? dateAfter(start.slice(0, 10), masterDurationDays) : start.slice(0, 10);
+  if (!Number.isFinite(masterDurationMs)) return event.end_datetime ? start : null;
+  const startMs = storedInstantMs(start);
+  if (!Number.isFinite(startMs)) return event.end_datetime ? start : null;
+  const end = new Date(startMs + masterDurationMs);
+  return hasExplicitZone(start)
+    ? end.toISOString().replace('.000Z', 'Z')
+    : end.toISOString().slice(0, 19);
+}
+
+function explicitOccurrenceFor(event, entry, {
+  from, to, exceptions, includeRecurrenceIdentity, windowZone,
+  masterKey, masterDurationMs, masterDurationDays,
+}) {
+  if (!entry || entry.invalid) return null;
+  const start = String(entry.start_datetime ?? entry.recurrence_id ?? '');
+  if (!start) return null;
+  const allDay = Boolean(event.all_day || entry.is_date || entry.isDate);
+  const key = String(entry.recurrence_id || (allDay ? start.slice(0, 10) : start));
+  const ruleDay = event.tzid && !allDay && hasExplicitZone(start)
+    ? (utcToWall(start, event.tzid)?.date ?? start.slice(0, 10))
+    : start.slice(0, 10);
+  const visibleDay = windowZone && !allDay && hasExplicitZone(start)
+    ? (utcToWall(start, windowZone)?.date ?? start.slice(0, 10))
+    : start.slice(0, 10);
+  const end = explicitOccurrenceEnd(
+    event, entry, start, allDay, masterDurationMs, masterDurationDays,
+  );
+  let visibleEnd = visibleDay;
+  if (allDay && end) visibleEnd = end.slice(0, 10);
+  else if (!allDay && end && windowZone && hasExplicitZone(end)) {
+    visibleEnd = utcToWall(end, windowZone)?.date ?? visibleDay;
+  }
+  if (visibleDay > to || visibleEnd < from) return null;
+
+  const legacyKey = entry.legacy_key || (allDay ? key : start.slice(0, 10));
+  if (exceptionsInclude(exceptions, key, legacyKey)) return null;
+
+  return {
+    ...event,
+    start_datetime: allDay ? start.slice(0, 10) : start,
+    end_datetime: end,
+    completion_key: ruleDay,
+    reminder_anchor_start: event.start_datetime,
+    ...(includeRecurrenceIdentity ? { recurrence_identity: key } : {}),
+    [OCCURRENCE_SLOT]: { day: ruleDay, key, legacyKey },
+    is_recurring_instance: key === masterKey ? 0 : 1,
+    is_series_start: key === masterKey ? 1 : 0,
+  };
+}
+
+/**
+ * Expands explicit RDATE members and, when there is no RRULE, the implicit
+ * DTSTART member of the recurrence set. RRULE expansion remains in the main
+ * engine; this helper supplies only the union members RRULE cannot create.
+ */
+function expandExplicitRdates(event, rdates, from, to, exceptions, options) {
+  const windowZone = options.windowZone ?? null;
+  const clock = occurrenceClock(event, options.householdZone ?? null);
+  const masterKey = clock.keyFor(clock.seriesStart);
+  const masterStart = clock.startText;
+  const masterEnd = clock.endText;
+  const masterStartMs = storedInstantMs(masterStart);
+  const masterEndMs = masterEnd ? storedInstantMs(masterEnd) : NaN;
+  const masterDurationMs = Number.isFinite(masterStartMs) && Number.isFinite(masterEndMs)
+    ? masterEndMs - masterStartMs : NaN;
+  const masterDurationDays = event.all_day && event.end_datetime
+    ? Math.max(0, dateDifference(event.start_datetime, event.end_datetime)) : 0;
+  const entries = event.recurrence_rule
+    ? rdates
+    : [{
+      recurrence_id: masterKey,
+      start_datetime: masterStart,
+      end_datetime: masterEnd,
+      is_date: Boolean(event.all_day),
+      tzid: event.tzid || null,
+    }, ...rdates];
+  return entries
+    .map((entry) => explicitOccurrenceFor(event, entry, {
+      from, to, exceptions,
+      includeRecurrenceIdentity: options.includeRecurrenceIdentity,
+      windowZone, masterKey, masterDurationMs, masterDurationDays,
+    }))
+    .filter(Boolean);
+}
+
 // --------------------------------------------------------
 // RRULE-Expansion: alle Vorkommen eines wiederkehrenden Events
 // innerhalb [from, to] generieren (inklusive beider Grenzen).
@@ -420,6 +638,46 @@ export function expandRecurringEvents(
     : Infinity;
 
   for (const event of events) {
+    const rdates = rdateEntriesOf(event);
+    if (rdates.length > 0) {
+      const exceptions = exceptionsByEvent?.get(event.id) ?? null;
+      // Expand the rule without the explicit set first, then union RDATE and
+      // DTSTART. Filtering/capping is deliberately postponed until after
+      // de-duplication so an RDATE cannot disappear behind a rule cap.
+      const baseEvent = { ...event };
+      delete baseEvent.rdates;
+      const base = event.recurrence_rule
+        ? expandRecurringEvents([baseEvent], from, to, exceptionsByEvent, {
+          includeRecurrenceIdentity,
+          maxIterations,
+          maxOccurrencesPerSeries: null,
+          occurrenceFilter: null,
+          householdZone,
+          windowZone,
+          resumeNear,
+          resumeAtWindow,
+        })
+        : [];
+      const explicit = expandExplicitRdates(event, rdates, from, to, exceptions, {
+        includeRecurrenceIdentity, householdZone, windowZone,
+      });
+      const byKey = new Map();
+      for (const instance of [...base, ...explicit]) {
+        const key = occurrenceSlotOf(instance)?.key || `${instance.start_datetime}\n${instance.end_datetime ?? ''}`;
+        if (!byKey.has(key)) byKey.set(key, instance);
+      }
+      const merged = [...byKey.values()].sort((a, b) =>
+        String(a.start_datetime).localeCompare(String(b.start_datetime))
+        || Number(a.id) - Number(b.id));
+      let accepted = 0;
+      for (const instance of merged) {
+        if (occurrenceFilter && !occurrenceFilter(instance)) continue;
+        result.push(instance);
+        accepted++;
+        if (accepted >= occurrenceLimit) break;
+      }
+      continue;
+    }
     if (!event.recurrence_rule) {
       result.push(event);
       continue;

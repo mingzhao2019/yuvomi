@@ -23,6 +23,7 @@ import {
 } from '../../services/calendar-occurrence-overrides.js';
 import { personAvatarUrlSql } from '../../services/person-avatar.js';
 import { seriesReadingZone } from '../../services/calendar-events.js';
+import { rdateEntriesOf } from '../../services/ics-rdates.js';
 
 // The event assignment write path lives in a service so the calendar syncs reach
 // it without importing a route; re-exported here for the calendar routes.
@@ -424,7 +425,7 @@ function outlookSource(database, event) {
 
 function recurrenceMetadata(event, context) {
   const linked = event.is_occurrence_override === true || isLinkedOccurrence(event);
-  const recurring = linked || Boolean(event.recurrence_rule);
+  const recurring = linked || Boolean(event.recurrence_rule) || rdateEntriesOf(event).length > 0;
   const hasResolvedMetadata = event.series_id != null || event.assignment_owner_id != null;
   if (!recurring || (!context && !hasResolvedMetadata)) return null;
 

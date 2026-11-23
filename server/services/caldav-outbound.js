@@ -33,6 +33,8 @@ import { icsSnapshot } from './outbound-echo.js';
 import { findObjectWithUid } from '../utils/own-uid.js';
 import { upsertExternalCalendar } from './external-calendars.js';
 import { isOriginRefusal, isAccountWideRefusal, sameObjectAddress, collectionUrlOf } from '../utils/caldav-client.js';
+import { attachEventRDates } from './calendar-events.js';
+import { hasRdateMetadata, rdateFieldsForEvent } from './ics-rdates.js';
 
 const log = createLogger('CalDAVOutbound');
 
@@ -200,27 +202,31 @@ function deletedByUser(source, uid, sourceObjectUrl, sourceCalendarUrl, accountI
  * @returns {{ fields: object, tzid: string|null }}
  */
 export function icsFieldsForEvent(event, householdZone = null) {
+  const hydratedEvent = event?.id ? attachEventRDates(db.get(), [event])[0] : event;
   // Start/Ende mit der eigenen Wiederholungsregel in Einklang (#986); ein
   // importiertes DTSTART bleibt unberuehrt (#756).
-  const outboundRow = outboundEvent(event, { householdZone });
+  const outboundRow = outboundEvent(hydratedEvent, { householdZone });
   const when = eventDateTimeFields(outboundRow, householdZone);
 
   const fields = {
-    SUMMARY:     event.title,
-    DESCRIPTION: event.description || null,
-    LOCATION:    event.location || null,
+    SUMMARY:     hydratedEvent.title,
+    DESCRIPTION: hydratedEvent.description || null,
+    LOCATION:    hydratedEvent.location || null,
     // Reines Datum als UNTIL neben getimtem DTSTART -> Ende des Ortstags (#1974);
     // ein UNTIL aus dem alten Formular an einer eigenen Serie ohne Zone zuvor
     // zum Datum (#1992).
-    RRULE:       event.recurrence_rule ? rruleForDtstart(outboundRecurrenceRule(event), when) : null,
+    RRULE:       hydratedEvent.recurrence_rule ? rruleForDtstart(outboundRecurrenceRule(hydratedEvent), when) : null,
     DTSTART:     when.dtstart,
     DTEND:       when.dtend,
-    VALARMS:     icalAlarmLinesForEvent(event, db.get(), { outbound: outboundRow }),
+    VALARMS:     icalAlarmLinesForEvent(hydratedEvent, db.get(), { outbound: outboundRow }),
   };
+  if (hasRdateMetadata(hydratedEvent)) {
+    fields.RDATE = rdateFieldsForEvent(hydratedEvent, when.tzid || householdZone);
+  }
 
-  const colorName = nearestIcalColorName(event.color);
+  const colorName = nearestIcalColorName(hydratedEvent.color);
   if (colorName) fields.COLOR = colorName;
-  else if (!event.color && event.color_modified) fields.COLOR = null;
+  else if (!hydratedEvent.color && hydratedEvent.color_modified) fields.COLOR = null;
 
   return { fields, tzid: when.tzid };
 }

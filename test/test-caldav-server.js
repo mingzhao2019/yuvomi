@@ -272,6 +272,35 @@ function seriesEventIcs({ uid = 'series-1@test', includeOverride = true } = {}) 
   ].join('\r\n');
 }
 
+function rdateEventIcs({
+  uid = 'rdate-only@test',
+  includeRdates = true,
+  includeExdate = true,
+  period = false,
+  rrule = null,
+} = {}) {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//RDATE Test//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'DTSTART:20261123T090000Z',
+    'DTEND:20261123T100000Z',
+    'SUMMARY:显式日期集合',
+    ...(rrule ? [`RRULE:${rrule}`] : []),
+    ...(includeRdates
+      ? [period
+        ? 'RDATE;VALUE=PERIOD:20261129T090000Z/20261129T103000Z'
+        : 'RDATE:20261125T090000Z,20261127T090000Z']
+      : []),
+    ...(includeExdate && !period ? ['EXDATE:20261127T090000Z'] : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
 test('discovers local calendar and VTODO collections with the correct component', () => {
   const result = store.discover(userId, auth.principalForUser(userId), '/', '1');
   assert.equal(result.kind, 'root');
@@ -994,6 +1023,110 @@ test('writes and reads a VEVENT master with RECURRENCE-ID overrides as one objec
     database.prepare('SELECT COUNT(*) AS count FROM calendar_events WHERE recurrence_parent_id = ?')
       .get(result.object.entity_id).count,
     0,
+  );
+});
+
+test('persists, expands, and removes native VEVENT RDATE members', () => {
+  const key = calendarKey();
+  const created = store.writeObject(userId, key, rdateEventIcs(), {
+    href: 'rdate-only.ics',
+    ifNoneMatch: '*',
+  });
+  const row = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(created.object.entity_id);
+  const rdates = database.prepare(`
+    SELECT recurrence_id, end_datetime, raw_value, is_period
+      FROM calendar_event_rdates WHERE event_id = ? ORDER BY recurrence_id
+  `).all(row.id);
+  assert.deepEqual(rdates, [
+    {
+      recurrence_id: '2026-11-25T09:00:00Z',
+      end_datetime: null,
+      raw_value: '20261125T090000Z',
+      is_period: 0,
+    },
+    {
+      recurrence_id: '2026-11-27T09:00:00Z',
+      end_datetime: null,
+      raw_value: '20261127T090000Z',
+      is_period: 0,
+    },
+  ]);
+  assert.match(created.object.raw_ics, /RDATE:20261125T090000Z/);
+  assert.match(created.object.raw_ics, /RDATE:20261127T090000Z/);
+
+  const hydrated = attachEventRDates(database, [row])[0];
+  const exceptions = loadEventExceptions(database, [row.id]);
+  const occurrences = expandRecurringEvents(
+    [hydrated],
+    '2026-11-23',
+    '2026-11-30',
+    exceptions,
+    { includeRecurrenceIdentity: true, householdZone: 'Europe/Berlin', windowZone: 'Europe/Berlin' },
+  );
+  assert.deepEqual(
+    occurrences.map((event) => occurrenceSlotOf(event)?.key),
+    ['2026-11-23T09:00:00Z', '2026-11-25T09:00:00Z'],
+  );
+
+  const period = store.writeObject(userId, key, rdateEventIcs({
+    uid: 'rdate-period@test',
+    includeExdate: false,
+    period: true,
+  }), {
+    href: 'rdate-period.ics',
+    ifNoneMatch: '*',
+  });
+  assert.deepEqual(
+    database.prepare(`
+      SELECT recurrence_id, end_datetime, is_period
+        FROM calendar_event_rdates WHERE event_id = ?
+    `).get(period.object.entity_id),
+    {
+      recurrence_id: '2026-11-29T09:00:00Z',
+      end_datetime: '2026-11-29T10:30:00Z',
+      is_period: 1,
+    },
+  );
+  assert.match(period.object.raw_ics, /RDATE;VALUE=PERIOD:20261129T090000Z\/20261129T103000Z/);
+
+  const updated = store.writeObject(userId, key, rdateEventIcs({
+    includeRdates: false,
+    includeExdate: false,
+  }), {
+    href: 'rdate-only.ics',
+    ifMatch: created.object.etag,
+  });
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM calendar_event_rdates WHERE event_id = ?')
+      .get(created.object.entity_id).count,
+    0,
+  );
+  assert.doesNotMatch(updated.object.raw_ics, /^RDATE.*$/m);
+});
+
+test('unites RRULE and RDATE members before applying EXDATE', () => {
+  const key = calendarKey();
+  const result = store.writeObject(userId, key, rdateEventIcs({
+    uid: 'rdate-union@test',
+    rrule: 'FREQ=DAILY;COUNT=2',
+  }), {
+    href: 'rdate-union.ics',
+    ifNoneMatch: '*',
+  });
+  const master = attachEventRDates(database, [database.prepare(
+    'SELECT * FROM calendar_events WHERE id = ?',
+  ).get(result.object.entity_id)])[0];
+  const exceptions = loadEventExceptions(database, [master.id]);
+  const occurrences = expandRecurringEvents(
+    [master],
+    '2026-11-23',
+    '2026-11-30',
+    exceptions,
+    { includeRecurrenceIdentity: true, householdZone: 'Europe/Berlin', windowZone: 'Europe/Berlin' },
+  );
+  assert.deepEqual(
+    occurrences.map((event) => occurrenceSlotOf(event)?.key),
+    ['2026-11-23T09:00:00Z', '2026-11-24T09:00:00Z', '2026-11-25T09:00:00Z'],
   );
 });
 

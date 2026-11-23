@@ -15,7 +15,7 @@ import { vtimezoneFor } from './vtimezone.js';
 
 // Properties, die Yuvomi verwaltet und daher ersetzen darf - je Komponente.
 const MANAGED_VEVENT = new Set([
-  'SUMMARY', 'DESCRIPTION', 'LOCATION', 'DTSTART', 'DTEND', 'RRULE', 'COLOR',
+  'SUMMARY', 'DESCRIPTION', 'LOCATION', 'DTSTART', 'DTEND', 'RRULE', 'RDATE', 'COLOR',
 ]);
 // VTODO (#617): STATUS, COMPLETED und PERCENT-COMPLETE gehören zusammen - Clients
 // lesen den Erledigt-Zustand mal am einen, mal am anderen ab.
@@ -101,6 +101,16 @@ function buildLines(name, value) {
   }
   if (name === 'RRULE') {
     return [rruleLine(value)];
+  }
+  if (name === 'RDATE') {
+    const entries = Array.isArray(value) ? value : [value];
+    return entries.flatMap((entry) => {
+      if (entry === null || entry === undefined || entry === '') return [];
+      if (typeof entry === 'object' && entry.value !== undefined) {
+        return [`RDATE${entry.params || ''}:${entry.value}`];
+      }
+      return [`RDATE:${escapeText(entry)}`];
+    });
   }
   return [`${name}:${escapeText(value)}`];
 }
@@ -345,7 +355,7 @@ function anchorFloatingOccurrenceIds(lines, uid, tzid) {
     }
     if (trimmed === 'END:VEVENT') { start = -1; return; }
     const name = propertyName(line);
-    if (!uidMatch || (name !== 'EXDATE' && name !== 'RECURRENCE-ID')) return;
+    if (!uidMatch || (name !== 'EXDATE' && name !== 'RDATE' && name !== 'RECURRENCE-ID')) return;
     if (!isFloating(line)) return;
     const colon = line.indexOf(':');
     out[i] = `${line.slice(0, colon)};TZID=${tzid}${line.slice(colon)}`;

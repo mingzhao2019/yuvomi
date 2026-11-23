@@ -22,8 +22,11 @@ import {
   BODY_FREE_EVENT_COLUMNS, eventProjectionSql, resolveProjectedEventRows,
 } from './calendar-event-reader.js';
 import { baseOccurrenceFor, isLinkedOccurrence } from './calendar-occurrence-overrides.js';
-import { occurrenceSlotOf } from './calendar-events.js';
+import {
+  attachEventRDates, calendarEventRdateExistsSql, occurrenceSlotOf,
+} from './calendar-events.js';
 import { sqlInList } from '../utils/sql-in-list.ts';
+import { rdateEntriesOf, rdateLinesForEvent } from './ics-rdates.js';
 
 function escapeICSText(s) {
   if (s == null) return '';
@@ -306,6 +309,9 @@ function buildVEvent(
     const rule = outboundRecurrenceRule(ev);
     lines.push(rruleLine(ev.all_day ? rule : timedSeriesUntil(rule, untilZone)));
   }
+  if (!recurrenceMaster) {
+    lines.push(...rdateLinesForEvent(ev, feedZone));
+  }
   // Einzeln ausgenommene Vorkommen (EXDATE, #489). Zeit-Teil = Master-Startzeit,
   // damit die EXDATE-Instanz exakt auf ein RRULE-Vorkommen trifft.
   if (!recurrenceMaster && ev.recurrence_rule
@@ -365,20 +371,24 @@ function buildFeed(conn, userId, now = new Date(), tz = householdTimeZone(conn),
     WHERE ${visibleWhere('ics_subscriptions', 'e', '?')}
     AND (
       e.recurrence_rule IS NOT NULL
+      OR ${calendarEventRdateExistsSql(conn, 'e')}
       OR DATE(e.start_datetime) >= ?
     )${withoutBirthdays}
     ${calendarFilterSql}
     ORDER BY e.start_datetime ASC
   `).all(userId, windowStart, ...calendarFilterParams);
-  const referencedMasterIds = new Set(queriedRows
+  const hydratedRows = attachEventRDates(conn, queriedRows);
+  const referencedMasterIds = new Set(hydratedRows
     .filter(isLinkedOccurrence)
     .map((event) => Number(event.recurrence_parent_id)));
-  const rows = queriedRows
+  const rows = hydratedRows
     .filter((event) => !isRecurrenceExpired(event.recurrence_rule, windowStart)
       || referencedMasterIds.has(Number(event.id)));
 
   // Instanz-Ausnahmen (EXDATE, #489) für die wiederkehrenden Events des Feeds laden.
-  const recurringIds = rows.filter(ev => ev.recurrence_rule).map(ev => ev.id);
+  const recurringIds = rows
+    .filter((ev) => ev.recurrence_rule || rdateEntriesOf(ev).length > 0)
+    .map((ev) => ev.id);
   const exceptionsByEvent = new Map();
   if (recurringIds.length) {
     const recurringIdList = sqlInList(recurringIds);
@@ -418,8 +428,8 @@ function buildFeed(conn, userId, now = new Date(), tz = householdTimeZone(conn),
   }
   // Keep recurrence context even when an old master itself falls outside the
   // rolling feed window but one of its moved replacements is displayed now.
-  const mastersById = new Map(queriedRows
-    .filter((event) => event.recurrence_rule)
+  const mastersById = new Map(hydratedRows
+    .filter((event) => event.recurrence_rule || rdateEntriesOf(event).length > 0)
     .map((event) => [Number(event.id), event]));
 
   // Resolution owns assignment inheritance; the title suffix is an export-only

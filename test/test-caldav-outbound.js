@@ -492,6 +492,26 @@ test('CalDAV 和 Apple 的新建 ICS 都带上事件自己的颜色', () => {
   assert.match(appleSyncTest.buildICS(event), /^COLOR:.*$/m);
 });
 
+test('CalDAV 新建和修改都会保留事件的 RDATE 集合', () => {
+  const event = {
+    id: 7, title: 'RDATE', start_datetime: '2035-03-10T09:00:00Z',
+    end_datetime: '2035-03-10T10:00:00Z', color: null, all_day: 0,
+    rdates: [
+      { start_datetime: '2035-03-12T09:00:00Z', end_datetime: null, isDate: false, isPeriod: false },
+      { start_datetime: '2035-03-14T09:00:00Z', end_datetime: '2035-03-14T10:30:00Z', isDate: false, isPeriod: true },
+    ],
+  };
+  const created = veventOf(caldavSyncTest.buildCalDAVICS(event));
+  assert.match(created, /RDATE:20350312T090000Z/);
+  assert.match(created, /RDATE;VALUE=PERIOD:20350314T090000Z\/20350314T103000Z/);
+
+  const { fields } = icsFieldsForEvent(event);
+  assert.deepEqual(fields.RDATE, [
+    { value: '20350312T090000Z', params: '' },
+    { value: '20350314T090000Z/20350314T103000Z', params: ';VALUE=PERIOD' },
+  ]);
+});
+
 // ── Das ganze Objekt: was wirklich auf dem Server ankommt (#938) ─────────────
 //
 // Die Feldabbildung oben prueft Werte und Parameter. Diese Tests pruefen das

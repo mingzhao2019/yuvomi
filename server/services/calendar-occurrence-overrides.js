@@ -7,9 +7,10 @@
 
 import { endsBeforeStart, hasAnyOccurrence, parseRRule } from './recurrence.js';
 import {
-  ASSIGNED_USERS_SQL, expandRecurringEvents, isOccurrenceKey, MAX_EXPANSION_ITERATIONS,
+  ASSIGNED_USERS_SQL, attachEventRDates, expandRecurringEvents, isOccurrenceKey, MAX_EXPANSION_ITERATIONS,
   occurrenceClock, occurrenceSlotOf, seriesReadingZone,
 } from './calendar-events.js';
+import { hasRdateMetadata, rdateEntriesOf } from './ics-rdates.js';
 import {
   dropInheritedEventReminders, eventAuthorId, fanOutEventReminders,
 } from './event-reminder-fanout.js';
@@ -81,6 +82,16 @@ function invalidRecurrenceIdentity(message, { status = 400 } = {}) {
     status,
     code: 'invalid_recurrence_id',
   });
+}
+
+function unsupportedRdateSeriesMutation(operation) {
+  return new CalendarOccurrenceError(
+    `RDATE-only series do not support ${operation} yet; edit or delete one occurrence instead.`,
+    {
+      status: 400,
+      code: 'rdate_series_mutation_unsupported',
+    },
+  );
 }
 
 /**
@@ -212,7 +223,7 @@ function occurrencesForKey(master, recurrenceId, householdZone) {
  * Vorkommen erst AUSWAEHLT): dann 409 `ambiguous_recurrence_id`.
  */
 export function baseOccurrenceFor(master, recurrenceId, householdZone = null, { ambiguous = 'first' } = {}) {
-  if (!master?.recurrence_rule || !isOccurrenceKey(recurrenceId)) {
+  if ((!master?.recurrence_rule && !rdateEntriesOf(master).length) || !isOccurrenceKey(recurrenceId)) {
     throw invalidRecurrenceIdentity('recurrence_id must identify a recurring series date.');
   }
   const matches = occurrencesForKey(master, recurrenceId, householdZone);
@@ -327,7 +338,7 @@ function copyMarkedProperties(target, child, fields) {
 function loadOccurrenceMasters(database, parentIds) {
   if (parentIds.length === 0) return [];
   const parentList = sqlInList(parentIds);
-  return database.prepare(`
+  return attachEventRDates(database, database.prepare(`
     SELECT e.*,
            u_assigned.display_name AS assigned_name,
            u_assigned.avatar_color AS assigned_color,
@@ -335,7 +346,7 @@ function loadOccurrenceMasters(database, parentIds) {
     FROM calendar_events e
     LEFT JOIN users u_assigned ON u_assigned.id = e.assigned_to
     WHERE e.id IN (${parentList.sql})
-  `).all(parentList.param);
+  `).all(parentList.param));
 }
 
 /**
@@ -525,8 +536,14 @@ function hasConfiguredOutlookAutoSyncTarget(database, row, assignments,
   });
 }
 
+function hydrateRdateRows(database, rows) {
+  return (Array.isArray(rows) ? rows : []).map((row) => (
+    hasRdateMetadata(row) ? row : attachEventRDates(database, [row])[0]
+  ));
+}
+
 function hasLocalSeriesOrigin(row) {
-  return !!row?.recurrence_rule
+  return (!!row?.recurrence_rule || rdateEntriesOf(row).length > 0)
     && row.external_source === 'local'
     && row.external_calendar_id == null
     && row.calendar_ref_id == null
@@ -536,7 +553,7 @@ function hasLocalSeriesOrigin(row) {
 }
 
 function structurallyIneligible(row) {
-  return !row?.recurrence_rule
+  return !row?.recurrence_rule && rdateEntriesOf(row).length === 0
     || row.external_source !== 'local'
     || row.external_calendar_id != null
     || row.calendar_ref_id != null
@@ -552,7 +569,7 @@ function structurallyIneligible(row) {
 
 /** Classifies distinct persisted masters with shared schema and ownership queries. */
 export function classifyLocalSeriesBatch(database, rows) {
-  const masters = [...new Map((rows ?? [])
+  const masters = [...new Map(hydrateRdateRows(database, rows)
     .filter((row) => row && Number.isInteger(Number(row.id)))
     .map((row) => [Number(row.id), row])).values()];
   const result = new Map(masters.map((row) => [
@@ -634,9 +651,9 @@ export function buildRecurrenceCapabilityMap(database, events, {
   actorId = null,
 } = {}) {
   const mastersById = new Map();
-  for (const event of events ?? []) {
+  for (const event of hydrateRdateRows(database, events)) {
     const linked = event?.is_occurrence_override === true || isLinkedOccurrence(event);
-    if (!linked && !event?.recurrence_rule) continue;
+    if (!linked && !event?.recurrence_rule && rdateEntriesOf(event).length === 0) continue;
     const seriesId = Number(event.series_id ?? seriesIdFor(event));
     if (!Number.isInteger(seriesId) || seriesId < 1) continue;
     if (!linked && Number(event.id) === seriesId) mastersById.set(seriesId, event);
@@ -645,9 +662,9 @@ export function buildRecurrenceCapabilityMap(database, events, {
   const missing = [...mastersById].filter(([, master]) => !master).map(([id]) => id);
   if (missing.length > 0) {
     const missingList = sqlInList(missing);
-    const loaded = database.prepare(`
+    const loaded = attachEventRDates(database, database.prepare(`
       SELECT * FROM calendar_events WHERE id IN (${missingList.sql})
-    `).all(missingList.param);
+    `).all(missingList.param));
     for (const master of loaded) mastersById.set(Number(master.id), master);
   }
 
@@ -718,7 +735,7 @@ function runTransaction(database, work) {
 
 function loadSeriesForMutation(database, seriesId, actorId, isAdmin, authorizeActor = true) {
   const id = Number(seriesId);
-  const master = Number.isInteger(id) && id > 0
+  let master = Number.isInteger(id) && id > 0
     ? database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(id)
     : null;
   if (!master) {
@@ -727,6 +744,7 @@ function loadSeriesForMutation(database, seriesId, actorId, isAdmin, authorizeAc
       code: 'calendar_series_not_found',
     });
   }
+  master = attachEventRDates(database, [master])[0];
   const eligibility = authorizeActor
     ? isEligibleLocalSeries(database, master, actorId)
     : classifyLocalSeries(database, master);
@@ -1568,6 +1586,12 @@ export function truncateSeries(database, {
     const zone = householdTimeZone(database);
     const selected = baseOccurrenceFor(master, recurrenceId, zone, { ambiguous: 'reject' });
     const seriesDay = occurrenceSlotOf(selected).day;
+    if (!master.recurrence_rule && rdateEntriesOf(master).length > 0 && !selected.is_series_start) {
+      // `truncateRuleBefore(null, ...)` would manufacture an UNTIL-only rule
+      // while leaving the future RDATE rows in place.  Reject before deleting
+      // children so a RDATE-only series cannot be silently corrupted.
+      throw unsupportedRdateSeriesMutation('truncating from this occurrence onward');
+    }
     const futureChildren = linkedChildren(
       database, master.id, seriesDay, occurrenceClock(master, zone).keyOrder,
     );
@@ -1754,6 +1778,12 @@ export function splitSeries(database, {
     const master = loadSeriesForMutation(database, seriesId, actorId, isAdmin);
     const seriesZone = householdTimeZone(database);
     const selectedBase = baseOccurrenceFor(master, recurrenceId, seriesZone, { ambiguous: 'reject' });
+    if (!master.recurrence_rule && rdateEntriesOf(master).length > 0 && !selectedBase.is_series_start) {
+      // The successor path below derives a COUNT/UNTIL RRULE and reparents
+      // linked exceptions.  A finite RDATE set needs a different successor
+      // representation; do not turn it into a misleading RRULE.
+      throw unsupportedRdateSeriesMutation('splitting this occurrence and following');
+    }
     const forms = slotKeyForms(master, selectedBase, seriesZone);
     assertOccurrenceSlotCanBeMutated(database, master.id, forms);
     if (selectedBase.is_series_start) {

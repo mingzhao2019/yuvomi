@@ -47,7 +47,10 @@
 
 import { localCalendarColorSql, localCalendarIdSql } from './local-calendars.js';
 
-import { expandRecurringEvents, loadEventExceptions, MAX_EXPANSION_ITERATIONS } from './calendar-events.js';
+import {
+  attachEventRDates, expandRecurringEvents, loadEventExceptions, MAX_EXPANSION_ITERATIONS,
+} from './calendar-events.js';
+import { rdateEntriesOf } from './ics-rdates.js';
 import { completionKeyForEvent, decorateEventCompletions } from './calendar-event-completions.js';
 import { modulesLeftOut, notBirthdayEventSql } from './household-modules.js';
 import { eventProjectionSql, resolveProjectedEventRows } from './calendar-event-reader.js';
@@ -151,7 +154,7 @@ function eventStartDateKey(event, tz) {
 export function nextEventDate(event, todayKey, exceptions = null, { graceDays = 0, tz = householdTimeZone(null) } = {}) {
   const startKey = eventStartDateKey(event, tz);
   if (!startKey) return null;
-  if (!event.recurrence_rule) {
+  if (!event.recurrence_rule && rdateEntriesOf(event).length === 0) {
     const floor = graceDays > 0 ? shiftKey(todayKey, -graceDays) : todayKey;
     return floor && startKey >= floor ? startKey : null;
   }
@@ -369,11 +372,12 @@ function eventCountdowns(d, { userId, todayKey, graceDays, hidden, reader }) {
         withBirthdays ? '' : ` AND ${notBirthdayEventSql('e')}`}
   `).all(...readerBinds(reader, 'ics_subscriptions'), ...readerBinds(reader, 'events'));
 
+  const hydratedRows = attachEventRDates(d, rows);
   const exceptionsByEvent = loadEventExceptions(
     d,
-    rows.filter((e) => e.recurrence_rule).map((e) => e.id),
+    hydratedRows.filter((e) => e.recurrence_rule || rdateEntriesOf(e).length).map((e) => e.id),
   );
-  const resolvedRows = resolveProjectedEventRows(d, rows, { lightweight: true });
+  const resolvedRows = resolveProjectedEventRows(d, hydratedRows, { lightweight: true });
 
   const out = [];
   for (const row of resolvedRows) {
@@ -392,7 +396,8 @@ function eventCountdowns(d, { userId, todayKey, graceDays, hidden, reader }) {
     // durchgesetzt, und ein zweiter Riegel hier hätte sie stillschweigend
     // wieder aufgehoben.
     if (days === null || days < -graceDays) continue;
-    const completionKey = row.recurrence_rule && !row.is_occurrence_override
+    const hasRecurringMembers = Boolean(row.recurrence_rule || rdateEntriesOf(row).length);
+    const completionKey = hasRecurringMembers && !row.is_occurrence_override
       ? date
       : completionKeyForEvent(row);
     out.push({
@@ -414,7 +419,7 @@ function eventCountdowns(d, { userId, todayKey, graceDays, hidden, reader }) {
         cal_color: row.cal_color,
         local_calendar_color: row.local_calendar_color,
       }),
-      recurring: Boolean(row.recurrence_rule),
+      recurring: hasRecurringMembers,
       recurrence_rule: row.recurrence_rule,
       completion_key: completionKey,
       ...(row.is_occurrence_override ? {

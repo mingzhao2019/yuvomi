@@ -193,6 +193,111 @@ function parseValarms(block) {
   return alarms;
 }
 
+/**
+ * Parses RFC 5545 RDATE values without expanding them.  The calendar read model
+ * stores the canonical start/end values; the original parameter shape is kept
+ * on the parsed object so a CalDAV PUT can round-trip TZID/DATE/PERIOD.
+ *
+ * PERIOD duration form is deliberately marked as unsupported instead of being
+ * approximated: adding a wall-clock duration across DST is not equivalent to
+ * adding milliseconds, and the event table currently has one shared duration.
+ */
+function validIcsDate(value) {
+  const match = /^(\d{4})(\d{2})(\d{2})$/.exec(String(value ?? ''));
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+
+function validIcsDateTime(value) {
+  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/i.exec(String(value ?? ''));
+  return !!match
+    && validIcsDate(`${match[1]}${match[2]}${match[3]}`)
+    && Number(match[4]) < 24
+    && Number(match[5]) < 60
+    && Number(match[6]) < 60;
+}
+
+function safeFormatRdate(value, isDate, tzid) {
+  if (!(isDate ? validIcsDate(value) : validIcsDateTime(value))) return null;
+  try {
+    return formatICSDate(value, isDate, tzid);
+  } catch {
+    return null;
+  }
+}
+
+function parseRDates(block, allDay) {
+  const entries = [];
+  const rdateRe = /^RDATE((?:;[^:;]*)*):(.*)$/gim;
+  let match;
+  while ((match = rdateRe.exec(block)) !== null) {
+    const params = match[1] || '';
+    const valueType = /;VALUE=([^;:]+)/i.exec(params)?.[1]?.trim().toUpperCase() || null;
+    const tzid = /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null;
+    const isPeriod = valueType === 'PERIOD';
+    const unsupportedType = valueType && !['DATE', 'DATE-TIME', 'PERIOD'].includes(valueType);
+    const firstValue = match[2].trim().split(',')[0];
+    const isDate = valueType === 'DATE'
+      || (!isPeriod && valueType !== 'DATE-TIME' && (allDay || /^\d{8}$/.test(firstValue)));
+    const rawParts = match[2].split(',');
+    for (const rawPart of rawParts) {
+      const raw = rawPart.trim();
+      if (!raw) {
+        entries.push({ invalid: true, rawValue: raw, tzid, isDate, isPeriod });
+        continue;
+      }
+      if (isPeriod) {
+        const slash = raw.indexOf('/');
+        if (slash < 1) {
+          entries.push({ invalid: true, rawValue: raw, tzid, isDate: false, isPeriod: true });
+          continue;
+        }
+        const startRaw = raw.slice(0, slash).trim();
+        const endRaw = raw.slice(slash + 1).trim();
+        const start = safeFormatRdate(startRaw, false, tzid);
+        const end = /^P/i.test(endRaw) ? null : safeFormatRdate(endRaw, false, tzid);
+        const startMs = start ? Date.parse(start) : NaN;
+        const endMs = end ? Date.parse(end) : NaN;
+        if (!start || !end || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+          entries.push({ invalid: true, rawValue: raw, tzid, isDate: false, isPeriod: true });
+          continue;
+        }
+        entries.push({
+          rawValue: raw,
+          startValue: startRaw,
+          start_datetime: start,
+          end_datetime: end,
+          tzid,
+          isDate: false,
+          isPeriod: true,
+        });
+        continue;
+      }
+      const start = unsupportedType || raw.includes('/') ? null : safeFormatRdate(raw, isDate, tzid);
+      if (!start) {
+        entries.push({ invalid: true, rawValue: raw, tzid, isDate, isPeriod: false });
+        continue;
+      }
+      entries.push({
+        rawValue: raw,
+        startValue: raw,
+        start_datetime: start,
+        end_datetime: null,
+        tzid,
+        isDate,
+        isPeriod: false,
+      });
+    }
+  }
+  return entries;
+}
+
 // Wert einer Property im Block. Der Doppelpunkt vor dem Wert ist der erste
 // ausserhalb eines gequoteten Parameters: ALTREP="data:text/html,..." enthaelt
 // selbst Doppelpunkte und darf den Wert nicht abschneiden (#2189).
@@ -332,10 +437,11 @@ function parseICS(ics, { onSkip, allowMissingUid = false } = {}) {
     // diese Markierung würde Waste eine Absage wie ein normales Vorkommen
     // importieren; der Aufrufer entscheidet, ob/wie er sie ausschließt.
     const status = (/^STATUS(?:;[^:]*)?:(.*)$/im.exec(block)?.[1] || '').trim().toUpperCase() || null;
-    // RDATE (RFC 5545 §3.8.5.2) wird von diesem Parser nicht expandiert - nur
-    // erkannt. Ein Feed, der zusätzliche Einzeltermine über RDATE statt über
-    // eigene VEVENTs einträgt, würde sonst still unvollständig importiert;
-    // der Aufrufer entscheidet, ob das den Import blockiert.
+    // RDATE (RFC 5545 §3.8.5.2) bleibt als explizite Occurrence-Menge erhalten;
+    // die gemeinsame Kalender-Expansion entscheidet später über Fenster,
+    // EXDATE und Duplikate. Ein ungültiger PERIOD-Eintrag bleibt markiert, damit
+    // CalDAV PUTs ihn mit einem klaren Fehler ablehnen können.
+    const rdates = parseRDates(block, allDay);
     const hasRDate = /^RDATE(?:;[^:]*)?:/im.test(block);
     // Ob der VEVENT eine COLOR-Zeile TRAEGT, unabhaengig davon, ob ihr Wert
     // lesbar ist: `color` ist null fuer "keine Zeile" wie fuer "Wert
@@ -343,7 +449,12 @@ function parseICS(ics, { onSkip, allowMissingUid = false } = {}) {
     // braucht den Unterschied - eine vorhandene Zeile heisst, der Server
     // spricht ueber DIESEN Termin.
     const hasColor = get('COLOR') !== null;
-    events.push({ uid, summary, description, location, dtstart, dtend, rrule, allDay, color, hasColor, exdates, exdateRaws, recurrenceId, recurrenceIdRaw, tzid, alarms, categories, status, hasRDate });
+    events.push({
+      uid, summary, description, location, dtstart, dtend, rrule, allDay, color,
+      hasColor, exdates, exdateRaws, recurrenceId, recurrenceIdRaw, tzid, alarms,
+      categories, status, hasRDate,
+      ...(rdates.length ? { rdates } : {}),
+    });
   }
   return events;
 }

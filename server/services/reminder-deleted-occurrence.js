@@ -68,7 +68,8 @@
  */
 import { createLogger } from '../logger.js';
 import {
-  exceptionsInclude, expandRecurringEvents, loadEventExceptions, occurrenceSlotOf, seriesReadingZone,
+  attachEventRDates, calendarEventRdateExistsSql, exceptionsInclude, expandRecurringEvents,
+  loadEventExceptions, occurrenceSlotOf, seriesReadingZone,
 } from './calendar-events.js';
 import { householdTimeZone, storedToInstantMsPrecise } from '../utils/timezone.js';
 import { remindAtCompareKey, remindAtUtcSql } from '../utils/reminder-schedule.js';
@@ -106,9 +107,14 @@ export function notCancelledEventSql(database, alias = 'e') {
  * ist oder sein erstes Vorkommen stattfindet.
  */
 function deletedFirstOccurrenceStart(database, eventId) {
-  const master = database.prepare(`
-    SELECT * FROM calendar_events WHERE id = ? AND recurrence_rule IS NOT NULL AND recurrence_rule != ''
+  const stored = database.prepare(`
+    SELECT * FROM calendar_events e
+     WHERE e.id = ?
+       AND (e.recurrence_rule IS NOT NULL AND e.recurrence_rule != ''
+            OR ${calendarEventRdateExistsSql(database, 'e')})
   `).get(eventId);
+  if (!stored) return null;
+  const master = attachEventRDates(database, [stored])[0];
   if (!master) return null;
   const exceptions = loadEventExceptions(database, [master.id]).get(master.id);
   if (!exceptions?.size) return null;

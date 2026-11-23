@@ -26,7 +26,9 @@ import {
 import { householdMemberSql } from './household-members.js';
 import { resolveProjectedEventRows } from './calendar-event-reader.js';
 import { isLinkedOccurrence, upsertOccurrenceOverride } from './calendar-occurrence-overrides.js';
-import { occurrenceSlotOf } from './calendar-events.js';
+import {
+  attachEventRDates, occurrenceSlotOf, replaceEventRDates,
+} from './calendar-events.js';
 import { __test as calendarExportTest, resolveFeedZone } from './ics-export.js';
 import { icsFieldsForEvent } from './caldav-outbound.js';
 import {
@@ -703,7 +705,10 @@ function visibleEventRows(database, userId, calendarId) {
     if (!byId.has(row.event_id)) byId.set(row.event_id, []);
     byId.get(row.event_id).push(row.exception_date);
   }
-  return rows.map((row) => ({ ...row, exception_dates: byId.get(row.id) || [] }));
+  return attachEventRDates(database, rows.map((row) => ({
+    ...row,
+    exception_dates: byId.get(row.id) || [],
+  })));
 }
 
 function taskForCaldavUid(database, uid) {
@@ -1262,13 +1267,6 @@ function parseEventSetForWrite(raw, info) {
   if (events.length !== blocks.length) {
     throw new CaldavStoreError(400, 'Every VEVENT must have a UID and valid DTSTART.', 'caldav_invalid_vevent');
   }
-  if (events.some((event) => event.hasRDate)) {
-    throw new CaldavStoreError(
-      400,
-      'This CalDAV server does not accept RDATE in a VEVENT series yet.',
-      'caldav_unsupported_rdate',
-    );
-  }
   const parsed = events.map((event, index) => ({ ...event, block: blocks[index] }));
   const masters = parsed.filter((event) => !event.recurrenceId);
   if (masters.length !== 1 || !masters[0].uid || !masters[0].dtstart) {
@@ -1287,10 +1285,48 @@ function parseEventSetForWrite(raw, info) {
       'caldav_uid_mismatch',
     );
   }
-  if (overrides.length && !master.rrule) {
+  const masterRdates = rdateEntriesOf(master);
+  if (master.hasRDate && (masterRdates.length === 0
+      || masterRdates.some((entry) => entry.invalid || !entry.start_datetime))) {
     throw new CaldavStoreError(
       400,
-      'RECURRENCE-ID requires a recurring VEVENT master.',
+      'RDATE contains an invalid or unsupported PERIOD value.',
+      'caldav_unsupported_rdate',
+    );
+  }
+  if (masterRdates.some((entry) => Boolean(entry.isDate) !== Boolean(master.allDay))) {
+    throw new CaldavStoreError(
+      400,
+      'RDATE must use the same DATE or DATE-TIME value type as DTSTART.',
+      'caldav_invalid_rdate',
+    );
+  }
+  if (masterRdates.some((entry) => entry.isPeriod && !entry.end_datetime)) {
+    throw new CaldavStoreError(
+      400,
+      'RDATE PERIOD must provide an absolute end value.',
+      'caldav_unsupported_rdate',
+    );
+  }
+  if (overrides.some((event) => rdateEntriesOf(event).length > 0)) {
+    throw new CaldavStoreError(
+      400,
+      'RDATE is only valid on the VEVENT master.',
+      'caldav_invalid_rdate',
+    );
+  }
+  const rdateKeys = new Set();
+  for (const entry of masterRdates) {
+    const key = String(entry.start_datetime);
+    if (rdateKeys.has(key)) {
+      throw new CaldavStoreError(400, 'RDATE values must be unique.', 'caldav_invalid_rdate');
+    }
+    rdateKeys.add(key);
+  }
+  if (overrides.length && !master.rrule && masterRdates.length === 0) {
+    throw new CaldavStoreError(
+      400,
+      'RECURRENCE-ID requires a recurring VEVENT master or RDATE set.',
       'caldav_invalid_recurrence_id',
     );
   }
@@ -1423,6 +1459,7 @@ function updateEvent(database, userId, eventId, event, calendarId, info = null) 
     'INSERT INTO calendar_event_exceptions (event_id, exception_date) VALUES (?, ?)'
   );
   for (const date of event.exdates || []) insertException.run(eventId, date);
+  replaceEventRDates(database, eventId, rdateEntriesOf(event));
   const updated = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
   const alarmAts = reminderAtsFromIcalAlarms(updated, event.alarms, database, { fallbackZone: event.tzid });
   replaceOwnerEventReminders(database, eventId, userId, alarmAts, { suppressed: alarmAts.length === 0 });
@@ -1446,6 +1483,7 @@ function insertEvent(database, userId, event, calendarId) {
     'INSERT INTO calendar_event_exceptions (event_id, exception_date) VALUES (?, ?)'
   );
   for (const date of event.exdates || []) insertException.run(eventId, date);
+  replaceEventRDates(database, eventId, rdateEntriesOf(event));
   const row = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
   const alarmAts = reminderAtsFromIcalAlarms(row, event.alarms, database, { fallbackZone: event.tzid });
   replaceOwnerEventReminders(database, eventId, userId, alarmAts, { suppressed: alarmAts.length === 0 });
@@ -2075,9 +2113,9 @@ export function writeObject(userId, key, rawInput, {
       // deliberately carried outside the DB row so canonical/export paths use
       // the existing occurrence-resolution model without inventing a second
       // recurrence representation for CalDAV.
-      row = { ...row, exception_dates: database.prepare(
+      row = attachEventRDates(database, [{ ...row, exception_dates: database.prepare(
         'SELECT exception_date FROM calendar_event_exceptions WHERE event_id = ? ORDER BY exception_date'
-      ).all(entityId).map((entry) => entry.exception_date) };
+      ).all(entityId).map((entry) => entry.exception_date) }])[0];
       const object = database.prepare(
         'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
       ).get(key, targetHref);

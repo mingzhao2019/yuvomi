@@ -105,6 +105,35 @@ test('parseICS: mehrere/komma-separierte EXDATE-Werte (#513)', () => {
   assert(JSON.stringify(ev.exdates) === JSON.stringify(['2026-01-02', '2026-01-03', '2026-01-04']), `exdates: ${JSON.stringify(ev.exdates)}`);
 });
 
+test('parseICS: RDATE 记录 TZID、DATE-TIME 和绝对 PERIOD', () => {
+  const ics = [
+    'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:rdate@x', 'SUMMARY:显式日期',
+    'DTSTART;TZID=Europe/Berlin:20260615T140000',
+    'DTEND;TZID=Europe/Berlin:20260615T150000',
+    'RDATE;TZID=Europe/Berlin:20260617T140000,20260618T140000',
+    'RDATE;VALUE=PERIOD;TZID=Europe/Berlin:20260619T140000/20260619T153000',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n');
+  const [ev] = parseICS(ics);
+  assert(ev.hasRDate === true, 'hasRDate');
+  assert(ev.rdates.length === 3, `rdates: ${JSON.stringify(ev.rdates)}`);
+  assert(ev.rdates[0].start_datetime === '2026-06-17T12:00:00Z', 'TZID start');
+  assert(ev.rdates[0].tzid === 'Europe/Berlin' && ev.rdates[0].isDate === false, 'TZID metadata');
+  assert(ev.rdates[2].isPeriod === true, 'PERIOD metadata');
+  assert(ev.rdates[2].end_datetime === '2026-06-19T13:30:00Z', 'PERIOD end');
+});
+
+test('parseICS: RDATE duration-PERIOD 保留为不支持项', () => {
+  const ics = [
+    'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:rdate-duration@x', 'SUMMARY:不支持',
+    'DTSTART:20260615T140000Z', 'RDATE;VALUE=PERIOD:20260617T140000Z/PT1H',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n');
+  const [ev] = parseICS(ics);
+  assert(ev.hasRDate === true, 'hasRDate');
+  assert(ev.rdates.length === 1 && ev.rdates[0].invalid === true, `rdates: ${JSON.stringify(ev.rdates)}`);
+});
+
 test('expandRRULE: COUNT zählt EXDATE-Vorkommen mit (#513)', () => {
   const vevent = {
     uid: 'exc@x', summary: 'X', description: null, location: null,

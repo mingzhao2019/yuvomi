@@ -14,8 +14,9 @@
 
 import type { Database } from '../authorize/index.ts';
 import {
-  expandRecurringEvents, loadEventExceptions, seriesReadingZone,
+  attachEventRDates, expandRecurringEvents, loadEventExceptions, seriesReadingZone,
 } from './calendar-events.js';
+import { rdateEntriesOf } from './ics-rdates.js';
 import { resolveProjectedEventRows } from './calendar-event-reader.js';
 import { householdTimeZone, shiftDateKey, storedToInstantMs, todayKey } from '../utils/timezone.js';
 import { sqlInList } from '../utils/sql-in-list.ts';
@@ -68,18 +69,21 @@ export function resolveEventSearchRows(
   to: string | null = null,
   options: Record<string, unknown> = {},
 ): EventRow[] {
-  const recurringIds = rows.filter((row) => row.recurrence_rule).map((row) => row.id);
+  const hydratedRows = attachEventRDates(database, rows);
+  const recurringIds = hydratedRows
+    .filter((row) => row.recurrence_rule || rdateEntriesOf(row).length)
+    .map((row) => row.id);
   // The JS readers declare narrower JSDoc types (a node:sqlite connection, a Set
   // per series) than the values they take at run time; the casts only say so.
   const exceptions = loadEventExceptions(database as unknown as Parameters<typeof loadEventExceptions>[0], recurringIds as number[]);
   // Einmal je Aufruf, nicht je Treffer - und nur, wenn ein Treffer sie braucht
   // (zonenlose Ziffern neben einer `tzid`, #1993).
-  const householdZone = rows.reduce((zone: unknown, row) => zone ?? seriesReadingZone(database, row), null);
+  const householdZone = hydratedRows.reduce((zone: unknown, row) => zone ?? seriesReadingZone(database, row), null);
   // Das Fenster ist ein Haushaltsfenster (`eventSearchWindow`, ab `todayKey()`):
   // eine Serie mit eigener Zone wird an ihrem Haushaltstag gemessen (#1999).
   const windowZone = from && to ? householdTimeZone(database) : null;
-  const displayRows = rows.map((row) => {
-    if (!row.recurrence_rule || !from || !to) return row;
+  const displayRows = hydratedRows.map((row) => {
+    if ((!row.recurrence_rule && !rdateEntriesOf(row).length) || !from || !to) return row;
     return expandRecurringEvents(
       [row],
       from,

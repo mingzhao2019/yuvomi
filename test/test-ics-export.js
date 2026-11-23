@@ -77,6 +77,16 @@ d2.exec(MIGRATIONS_SQL[259]); // birthday token and default-on calendar inclusio
 d2.exec(MIGRATIONS_SQL[85]); // calendar_event_exceptions (EXDATE, #489)
 d2.exec(MIGRATIONS_SQL[97]); // calendar_events.tzid (DST-Export, #549)
 d2.exec(MIGRATIONS_SQL[204]); // linked occurrence overrides
+d2.exec(`CREATE TABLE calendar_event_rdates (
+  event_id INTEGER NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
+  recurrence_id TEXT NOT NULL,
+  end_datetime TEXT,
+  raw_value TEXT NOT NULL,
+  tzid TEXT,
+  is_date INTEGER NOT NULL DEFAULT 0 CHECK(is_date IN (0, 1)),
+  is_period INTEGER NOT NULL DEFAULT 0 CHECK(is_period IN (0, 1)),
+  PRIMARY KEY (event_id, recurrence_id)
+);`);
 d2.exec(`CREATE TABLE IF NOT EXISTS event_assignments (
   event_id INTEGER NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -215,6 +225,41 @@ test('buildFeed: EXDATE für ausgenommene Instanz einer Zeit-Serie (#489)', () =
   const ics = buildFeed(d2, u1, NOW, FEED_TZ);
   // Zeit-Teil der Master-Startzeit (18:00:00Z) auf das Ausnahme-Datum angewandt.
   assert(ics.includes('EXDATE:20260210T180000Z'), 'EXDATE (Zeit) fehlt: ' + ics);
+});
+
+test('buildFeed: RDATE-only master keeps linked overrides as RECURRENCE-ID', () => {
+  const masterId = d2.prepare(`
+    INSERT INTO calendar_events
+      (title,start_datetime,end_datetime,all_day,external_source,created_by)
+    VALUES ('RdateMaster','2026-06-25T09:00:00','2026-06-25T10:00:00',0,'local',?)
+  `).run(u1).lastInsertRowid;
+  d2.prepare(`
+    INSERT INTO calendar_event_rdates
+      (event_id,recurrence_id,end_datetime,raw_value,tzid,is_date,is_period)
+    VALUES (?, '2026-06-27T09:00:00', '2026-06-27T10:00:00',
+      '20260627T090000', NULL, 0, 0)
+  `).run(masterId);
+  const childId = d2.prepare(`
+    INSERT INTO calendar_events
+      (title,start_datetime,end_datetime,all_day,external_source,created_by,
+       recurrence_parent_id,recurrence_id,overridden_fields)
+    VALUES ('RdateMoved','2026-06-28T11:00:00','2026-06-28T12:00:00',0,'local',?,?,?,?)
+  `).run(u1, masterId, '2026-06-27T09:00:00', JSON.stringify(['title', 'start_datetime', 'end_datetime'])).lastInsertRowid;
+  d2.prepare(`INSERT INTO calendar_event_exceptions (event_id,exception_date) VALUES (?, ?)`).run(
+    masterId, '2026-06-27T09:00:00',
+  );
+
+  const ics = buildFeed(d2, u1, NOW, FEED_TZ);
+  const master = eventBlock(ics, 'RdateMaster');
+  const child = eventBlock(ics, 'RdateMoved');
+  assert(master, 'RDATE-only master fehlt: ' + ics);
+  assert(child, 'RDATE override fehlt: ' + ics);
+  assert(master.includes('RDATE;TZID=Europe/Madrid:20260627T090000'), 'RDATE fehlt: ' + master);
+  assert(!master.includes('EXDATE'), 'linked RDATE slot darf nicht als EXDATE ausgegeben werden: ' + master);
+  assert(child.includes(`UID:event-${masterId}@yuvomi`), 'Override muss Master-UID nutzen: ' + child);
+  assert(!child.includes(`UID:event-${childId}@yuvomi`), 'Override darf keine Child-UID nutzen: ' + child);
+  assert(child.includes('RECURRENCE-ID;TZID=Europe/Madrid:20260627T090000'),
+    'RECURRENCE-ID muss den RDATE-Slot behalten: ' + child);
 });
 
 test('buildFeed: EXDATE mit VALUE=DATE für Ganztags-Serie (#489)', () => {

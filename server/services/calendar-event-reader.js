@@ -9,10 +9,12 @@
 import { localCalendarColorSql, localCalendarIdSql } from './local-calendars.js';
 
 import {
-  ASSIGNED_USERS_SQL, expandRecurringEvents, loadEventExceptions, MAX_EXPANSION_ITERATIONS,
+  ASSIGNED_USERS_SQL, attachEventRDates, calendarEventRdateExistsSql,
+  expandRecurringEvents, loadEventExceptions, MAX_EXPANSION_ITERATIONS,
   SOURCE_CALENDAR_COLUMNS, SOURCE_CALENDAR_JOIN,
 } from './calendar-events.js';
 import { resolveEventRows } from './calendar-occurrence-overrides.js';
+import { rdateEntriesOf } from './ics-rdates.js';
 import {
   readerBinds,
   readerVisibleWhere,
@@ -73,7 +75,7 @@ export function eventProjectionSql(database, alias = 'e', columns = RESOLVER_EVE
 function loadResolverMasters(database, parentIds) {
   if (parentIds.length === 0) return [];
   const parentIdList = sqlInList(parentIds);
-  return database.prepare(`
+  return attachEventRDates(database, database.prepare(`
     SELECT ${eventProjectionSql(database)},
            u_assigned.display_name AS assigned_name,
            u_assigned.avatar_color AS assigned_color,
@@ -81,7 +83,7 @@ function loadResolverMasters(database, parentIds) {
     FROM calendar_events e
     LEFT JOIN users u_assigned ON u_assigned.id = e.assigned_to
     WHERE e.id IN (${parentIdList.sql})
-  `).all(parentIdList.param);
+  `).all(parentIdList.param));
 }
 
 /**
@@ -141,11 +143,14 @@ export function resolveProjectedEventRows(database, rows, { lightweight = false 
  * filters before handing rows to this shared read contract.
  */
 export function expandAndResolveEventRows(database, rows, from, to, options = {}) {
-  const recurringIds = rows.filter((event) => event.recurrence_rule).map((event) => event.id);
+  const hydratedRows = attachEventRDates(database, rows);
+  const recurringIds = hydratedRows
+    .filter((event) => event.recurrence_rule || rdateEntriesOf(event).length)
+    .map((event) => event.id);
   const exceptions = loadEventExceptions(database, recurringIds);
   const zone = householdTimeZone(database);
   const expanded = expandRecurringEvents(
-    rows,
+    hydratedRows,
     from,
     to,
     exceptions,
@@ -315,6 +320,7 @@ export function getUpcomingEvents(d, {
       (e.recurrence_rule IS NULL AND ${singleWhere})
       OR
       (e.recurrence_rule IS NOT NULL AND DATE(e.start_datetime) <= ?)
+      OR ${calendarEventRdateExistsSql(d, 'e')}
     )
     AND ${audience.where}${birthdaySql}${selection.sql}
     -- Vom Anbieter abgesagt (#2499): steht nur im Kalender, durchgestrichen.
@@ -497,6 +503,7 @@ export function getEventsOverlappingDays(d, {
         AND DATE(COALESCE(e.end_datetime, e.start_datetime)) >= ?)
       OR
       (e.recurrence_rule IS NOT NULL AND DATE(e.start_datetime) <= ?)
+      OR ${calendarEventRdateExistsSql(d, 'e')}
     )
     AND ${audience.where}${birthdaySql}${selection.sql}
     -- Vom Anbieter abgesagt (#2499): steht nur im Kalender, durchgestrichen.

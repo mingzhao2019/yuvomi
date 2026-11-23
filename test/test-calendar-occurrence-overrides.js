@@ -1168,7 +1168,9 @@ test('bulk serialization query count follows distinct masters instead of expande
 
   const oneMasterQueries = countFor(hundred);
   const twoMasterQueries = countFor(twoHundred);
-  assert.ok(oneMasterQueries <= 10, `one master used ${oneMasterQueries} statements`);
+  // RDATE support probes the optional table once per connection. The probe is
+  // cached, so it is constant-cost and still independent of occurrence count.
+  assert.ok(oneMasterQueries <= 11, `one master used ${oneMasterQueries} statements`);
   assert.ok(twoMasterQueries <= oneMasterQueries + 3,
     `a second master grew statements from ${oneMasterQueries} to ${twoMasterQueries}`);
 });

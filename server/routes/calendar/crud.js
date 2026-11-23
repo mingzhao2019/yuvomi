@@ -12,7 +12,10 @@ import * as db from '../../db.js';
 import { withTx } from '../../db/tx.ts';
 import { str, color, datetime, rrule, textShape, collectErrors, MAX_TITLE, MAX_TEXT, DATE_RE } from '../../api/formats.ts';
 import { hasAnyOccurrence, endsBeforeStart } from '../../services/recurrence.js';
-import { expandRecurringEvents, loadEventExceptions } from '../../services/calendar-events.js';
+import {
+  attachEventRDates, expandRecurringEvents, loadEventExceptions,
+} from '../../services/calendar-events.js';
+import { rdateEntriesOf } from '../../services/ics-rdates.js';
 import {
   RECURRENCE_OCCURRENCE_KEY_RE,
   SINGLE_EVENT_OCCURRENCE_KEY,
@@ -989,7 +992,9 @@ function refuseForeignEvent(req, res, event) {
   return true;
 }
 function completionOccurrenceExists(event, occurrenceKey) {
-  if (!event.recurrence_rule) return occurrenceKey === SINGLE_EVENT_OCCURRENCE_KEY;
+  if (!event.recurrence_rule && !rdateEntriesOf(event).length) {
+    return occurrenceKey === SINGLE_EVENT_OCCURRENCE_KEY;
+  }
   if (!RECURRENCE_OCCURRENCE_KEY_RE.test(occurrenceKey)) return false;
 
   // The expansion may calculate an occurrence in the rule's local zone while
@@ -1025,7 +1030,7 @@ router.patch('/:id/completion', validateRequest(), (req, res) => {
     const occurrenceKey = typeof req.body.occurrence_key === 'string'
       ? req.body.occurrence_key.trim()
       : '';
-    if (!completionOccurrenceExists(event, occurrenceKey)) {
+    if (!completionOccurrenceExists(attachEventRDates(db.get(), [event])[0], occurrenceKey)) {
       return res.status(400).json({ error: 'occurrence_key does not belong to this event.', code: 400 });
     }
 

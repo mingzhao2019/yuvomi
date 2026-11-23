@@ -7,11 +7,15 @@
  * (auch mehrtägige) Termine den festen Schlüssel `single` verwenden.
  */
 
+import { rdateEntriesOf } from './ics-rdates.js';
+
 export const SINGLE_EVENT_OCCURRENCE_KEY = 'single';
 export const RECURRENCE_OCCURRENCE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function completionKeyForEvent(event) {
-  if (!event?.recurrence_rule) return SINGLE_EVENT_OCCURRENCE_KEY;
+  if (!event?.recurrence_rule && rdateEntriesOf(event).length === 0) {
+    return SINGLE_EVENT_OCCURRENCE_KEY;
+  }
   const value = event.completion_key ?? event.occurrence_key;
   if (value && RECURRENCE_OCCURRENCE_KEY_RE.test(String(value))) return String(value);
   return String(event.start_datetime ?? '').slice(0, 10);
