@@ -18,7 +18,7 @@ import { assertDocumentLinkTargetsAvailable, documentViewer, sendDocumentLinkRef
 import { nextDueAfterCompletion } from '../services/recurrence.js';
 import { syncTaskRewards, seriesOfTask } from '../services/rewards.js';
 import {
-  isRotationMode, pickRotationTarget, nextRotationEntry, setRotation, carryRotation,
+  pickRotationTarget, nextRotationEntry, setRotation, carryRotation,
   rotationPoolRows, mergeRotationPool,
 } from '../services/task-rotation.js';
 import { activeAccountSql } from '../services/account-state.js';
@@ -54,7 +54,7 @@ import * as v from '../middleware/validate.js';
 import { validateRequest } from '../api/validate-request.ts';
 import {
   TASK_PRIORITIES as VALID_PRIORITIES, ARCHIVE_STATUS, TASK_STATUSES as VALID_STATUSES,
-  TASK_MAX_POINTS as MAX_POINTS, MAX_BULK_TASKS, MAX_ROTATION_POOL,
+  TASK_MAX_POINTS as MAX_POINTS, MAX_ROTATION_POOL,
 } from '../services/task-fields.js';
 import { personAvatarUrlSql } from '../services/person-avatar.js';
 
@@ -148,6 +148,18 @@ function resolveTaskSyncTarget(value, current = null) {
 }
 
 const router = express.Router();
+
+/**
+ * Die Kennung im Pfad (`id` der Aufgabe, `commentId` des Kommentars): das
+ * Schema laesst nur Dezimalziffern durch, mit Vorzeichen und ohne Untergrenze
+ * (`idParam()`, #2810). `0`, `-1` und `-0` erreichen deshalb den Handler und
+ * finden keine Zeile (404), eine fuehrende Null liest sich als dieselbe Zahl.
+ * @param {any} req
+ * @param {string} [name]
+ */
+function pathId(req, name = 'id') {
+  return Number(req.params[name]);
+}
 
 // --------------------------------------------------------
 // Konstanten
@@ -427,13 +439,13 @@ function parseRotationInput(body, { isRecurring, assignedUserIds = [], existingR
   const modePresent = body.rotation_mode !== undefined;
   const poolPresent = body.rotation_pool !== undefined;
   if (!modePresent && !poolPresent) return { ok: true, mode: undefined, pool: undefined };
+  // Modus und Form des Pools (Liste von ids >= 1, hoechstens MAX_ROTATION_POOL)
+  // prueft das Schema der Operation vorher (#2810). Die Listenpruefung bleibt:
+  // dahinter laufen `.map()` und `new Set()` auf dem Rohwert (Senke, nicht Route).
   const mode = body.rotation_mode ?? null;
-  if (mode !== null && !isRotationMode(mode)) {
-    return { ok: false, error: 'Invalid rotation_mode.' };
-  }
   let pool = null;
   if (poolPresent) {
-    if (!Array.isArray(body.rotation_pool) || body.rotation_pool.some((x) => !Number.isInteger(Number(x)) || Number(x) <= 0)) {
+    if (!Array.isArray(body.rotation_pool)) {
       return { ok: false, error: 'rotation_pool must be an array of user ids.' };
     }
     const requested = [...new Set(body.rotation_pool.map(Number))];
@@ -792,18 +804,6 @@ function loadSubtasks(taskId, reader) {
 }
 
 /**
- * Tags dürfen fehlen oder ein Array/kommaseparierter String sein. Zahl und Länge
- * begrenzt normalizeTags still - abgelehnt wird nur, was gar keine Tag-Liste ist,
- * damit ein Tippfehler im Client nicht als leere Liste durchgeht und die
- * vorhandenen Tags löscht.
- */
-function validateTags(value) {
-  if (value === undefined || value === null) return {};
-  if (Array.isArray(value) || typeof value === 'string') return {};
-  return { error: 'tags must be an array or a comma-separated string.' };
-}
-
-/**
  * Leere Strings lesen, bevor validiert und geschrieben wird - die eine Stelle
  * fuer POST und PUT. Die Validatoren lassen '' durch (`v.oneOf` definiert es
  * ausdruecklich als "nicht angegeben"), und danach trug die Zeile den Wert roh.
@@ -821,7 +821,7 @@ function validateTags(value) {
  *   der Zeile. Beim PUT ist '' damit ein gewolltes Leeren.
  *
  * Nur Strings werden angefasst: eine falsche Form bleibt, wie sie ist, und
- * `v.textShape` weist sie ab.
+ * das Schema der Operation weist sie vorher ab (#2810).
  */
 function normalizeBlankTaskFields(body) {
   if (!body || typeof body !== 'object') return;
@@ -835,7 +835,21 @@ function normalizeBlankTaskFields(body) {
 }
 
 /**
- * Eingabe-Validierung für Task-Felder (zentralisiert über validate.js).
+ * Eingabe-Validierung für Task-Felder, soweit das Schema sie nicht schon haelt.
+ *
+ * Form, Laenge und Wertelisten prueft seit #2810 (Gruppe 11a) das Schema der
+ * Operation, bevor der Handler laeuft (`validateRequest()`: TaskCreateInput,
+ * TaskUpdateInput) - Typ und Laenge der Beschreibung, Prioritaet, Status, das
+ * Uhrzeitmuster, die Form der Punkte und der Tags (normalizeTags liest jede
+ * andere Form ohnehin als leere Liste). Hier bleibt, was das Schema nicht auf
+ * jeder Eingabe sagt:
+ * - der Typ des Titels: dahinter laeuft `title.trim()` auf dem Rohwert (Senke,
+ *   nicht Route), und ein Titel, der nach dem Trimmen leer ist;
+ * - die Kategorie gegen die Kategorien des Haushalts (eine Tabelle, keine
+ *   Liste im Dokument);
+ * - die Tagesfelder: `format: date` nimmt auch die Jahre 0000-0099 an, die
+ *   `v.date` als Kalendertag abweist (sein UTC-Rundweg liest sie als 19xx);
+ * - die Wiederholungsregel (das Schema kennt nur ihre Laenge).
  *
  * `currentRule` ist die gespeicherte Wiederholungsregel beim Aktualisieren. Kommt
  * sie unverändert zurück, entfällt ihre Prüfung: Sie steht bereits so in der
@@ -849,24 +863,15 @@ function validateTaskInput(body, isCreate = true, currentRule = undefined) {
     && body.recurrence_rule !== undefined
     && body.recurrence_rule === currentRule;
   // Die Form vor dem Inhalt: Eine Zahl als Titel lief sonst in `.trim()` auf
-  // einen 500, `null` in Kategorie oder Priorität an NOT NULL. Ein mitgeschickter
-  // Titel darf auch beim Aktualisieren nicht leer sein; fehlt er, bleibt der alte.
+  // einen 500. Ein mitgeschickter Titel darf auch beim Aktualisieren nicht leer
+  // sein; fehlt er, bleibt der alte.
   return v.collectErrors([
     v.textShape(body.title,       'title'),
-    v.textShape(body.description, 'description', { nullable: true }),
-    v.textShape(body.priority,    'priority'),
-    v.textShape(body.category,    'category'),
     v.str(body.title,       'title',       { required: isCreate || typeof body.title === 'string' }),
-    v.str(body.description, 'description', { required: false, max: v.MAX_TEXT }),
-    v.oneOf(body.priority,  VALID_PRIORITIES, 'priority'),
-    v.oneOf(body.status,    VALID_STATUSES,   'status'),
     v.oneOf(body.category,  validTaskCategoryKeys(), 'category'),
     v.date(body.start_date, 'start_date'),
     v.date(body.due_date,   'due_date'),
-    v.time(body.due_time,   'due_time'),
     ruleUnchanged ? {} : v.rrule(body.recurrence_rule, 'recurrence_rule'),
-    v.num(body.points,      'points'),
-    validateTags(body.tags),
   ]);
 }
 
@@ -878,12 +883,7 @@ function validateTaskInput(body, isCreate = true, currentRule = undefined) {
 
 // GET /api/v1/tasks/categories → { data: TaskCategory[] }
 router.get('/categories', validateRequest(), (_req, res) => {
-  try {
-    res.json({ data: loadTaskCategories() });
-  } catch (err) {
-    log.error('GET /categories error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: loadTaskCategories() });
 });
 
 // --------------------------------------------------------
@@ -1135,7 +1135,6 @@ router.delete('/lists/:id', (req, res) => {
 // Muss wie /categories vor den /:id-Routen stehen, sonst matcht „sync-targets" als :id.
 // --------------------------------------------------------
 router.get('/sync-targets', validateRequest(), (req, res) => {
-  try {
     // NUR FUER DEN, DER AUCH SPEICHERN DARF. Die Liste fuellt ein Feld im
     // Aufgabendialog, und sie traegt Kontonamen samt Sammlungs-URL der
     // angebundenen CalDAV-Konten. Der Kommentar darueber sagt "keine
@@ -1166,10 +1165,6 @@ router.get('/sync-targets', validateRequest(), (req, res) => {
         `).all()
       : [];
     res.json({ data: { caldav, microsoft_todo: microsoftTodo } });
-  } catch (err) {
-    log.error('GET /sync-targets error:', err);
-    res.status(500).json({ error: 'Failed to list sync targets.', code: 500 });
-  }
 });
 
 // --------------------------------------------------------
@@ -1187,27 +1182,22 @@ router.get('/sync-targets', validateRequest(), (req, res) => {
 // gruppiert wird dort, wo die Uhr steht.
 // --------------------------------------------------------
 router.get('/completions', validateRequest(), (req, res) => {
-  try {
-    // A paired display reads the feed under the wall rule (taskReader).
-    const { entries, hasMore } = completionFeed(db.get(), {
-      reader: taskReader(req),
-      limit: req.query.limit,
-      userId: req.query.user_id ? Number(req.query.user_id) : null,
-      beforeAt: req.query.before_at || null,
-      beforeId: req.query.before_id || null,
-    });
-    const last = entries[entries.length - 1];
-    res.json({
-      data: entries,
-      has_more: hasMore,
-      // Der Cursor kommt vom Server, damit die Oberfläche nicht wissen muss,
-      // woraus er sich zusammensetzt - er ist ein Paar, kein Zeitstempel.
-      next_cursor: hasMore && last ? { before_at: last.completed_at, before_id: last.id } : null,
-    });
-  } catch (err) {
-    log.error('GET /completions error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  // A paired display reads the feed under the wall rule (taskReader).
+  const { entries, hasMore } = completionFeed(db.get(), {
+    reader: taskReader(req),
+    limit: req.query.limit,
+    userId: req.query.user_id ? Number(req.query.user_id) : null,
+    beforeAt: req.query.before_at || null,
+    beforeId: req.query.before_id || null,
+  });
+  const last = entries[entries.length - 1];
+  res.json({
+    data: entries,
+    has_more: hasMore,
+    // Der Cursor kommt vom Server, damit die Oberfläche nicht wissen muss,
+    // woraus er sich zusammensetzt - er ist ein Paar, kein Zeitstempel.
+    next_cursor: hasMore && last ? { before_at: last.completed_at, before_id: last.id } : null,
+  });
 });
 
 // GET /api/v1/tasks/tags → { data: [{ tag, count }] }
@@ -1218,12 +1208,7 @@ router.get('/completions', validateRequest(), (req, res) => {
 // Muss wie /categories vor den /:id-Routen stehen, sonst matcht „tags" als :id.
 // A paired display lists the tags under the wall rule (taskReader).
 router.get('/tags', validateRequest(), (req, res) => {
-  try {
-    res.json({ data: allTags(db.get(), null, { reader: taskReader(req) }) });
-  } catch (err) {
-    log.error('GET /tags error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: allTags(db.get(), null, { reader: taskReader(req) }) });
 });
 
 /**
@@ -1263,7 +1248,11 @@ function visibleTaskIds(ids, me) {
 // Obergrenze für eine Bulk-Vergabe (MAX_BULK_TASKS, task-fields.js). Die
 // Auswahl entsteht per Hand in der Liste, alles darüber ist ein Skript - und
 // ein Skript soll die Aufgaben einzeln anfassen statt einen Sync-Lauf mit
-// einem Schlag zu füllen.
+// einem Schlag zu füllen. Die Grenze, die Form der Liste (mindestens eine
+// Ganzzahl >= 1) und die Form von `add`/`remove` prueft das Schema der
+// Operation, bevor der Handler laeuft (#2810, `bulkTaskIds`). Die Routen
+// lesen eine Liste nur als Liste (`Array.isArray` vor `.map()`, Senke statt
+// Route); alles andere ist hier leer.
 
 // POST /api/v1/tasks/tags/apply  Body: { ids, add?, remove? }
 // Vergibt oder entfernt Tags an mehreren Aufgaben auf einmal (#586). Eigener
@@ -1271,37 +1260,24 @@ function visibleTaskIds(ids, me) {
 // Client jede Aufgabe erst lesen, die Liste mischen und die ganze Aufgabe
 // zurückschreiben - und überschriebe dabei jede parallele Änderung.
 router.post('/tags/apply', validateRequest(), (req, res) => {
-  try {
-    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : [];
-    if (!ids.length)
-      return res.status(400).json({ error: 'ids must be a non-empty array of task IDs.', code: 400 });
-    if (ids.length > MAX_BULK_TASKS)
-      return res.status(400).json({ error: `At most ${MAX_BULK_TASKS} tasks at a time.`, code: 400 });
+  const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : [];
+  const add   = normalizeTags(req.body.add ?? []);
+  const remove = normalizeTags(req.body.remove ?? []);
+  if (!add.length && !remove.length)
+    return res.status(400).json({ error: 'Nothing to add or remove.', code: 400 });
 
-    const errors = v.collectErrors([validateTags(req.body.add), validateTags(req.body.remove)]);
-    if (errors.length) return res.status(400).json({ error: errors.join(' '), code: 400 });
+  const me = req.authUserId || req.session.userId;
+  // Gesperrte Aufgaben fallen aus der Auswahl (#830), statt den ganzen Aufruf
+  // abzuweisen: 40 Aufgaben zu taggen, von denen eine gesperrt ist, soll die
+  // anderen 39 nicht kosten. Was wegfiel, steht als `skipped` in der Antwort -
+  // eine stille Teilausfuehrung waere schlimmer als ein Fehler.
+  const targets = visibleTaskIds(ids, me);
+  const allowed = editableTaskIds(targets, req);
+  const changed = db.get().transaction(() =>
+    applyTagChanges(db.get(), { taskIds: allowed, add, remove }))();
 
-    const add    = normalizeTags(req.body.add ?? []);
-    const remove = normalizeTags(req.body.remove ?? []);
-    if (!add.length && !remove.length)
-      return res.status(400).json({ error: 'Nothing to add or remove.', code: 400 });
-
-    const me = req.authUserId || req.session.userId;
-    // Gesperrte Aufgaben fallen aus der Auswahl (#830), statt den ganzen Aufruf
-    // abzuweisen: 40 Aufgaben zu taggen, von denen eine gesperrt ist, soll die
-    // anderen 39 nicht kosten. Was wegfiel, steht als `skipped` in der Antwort -
-    // eine stille Teilausfuehrung waere schlimmer als ein Fehler.
-    const targets = visibleTaskIds(ids, me);
-    const allowed = editableTaskIds(targets, req);
-    const changed = db.get().transaction(() =>
-      applyTagChanges(db.get(), { taskIds: allowed, add, remove }))();
-
-    res.json({ data: { updated: changed.length, skipped: targets.length - allowed.length, tags: allTags(db.get(), me) } });
-    pushTagChanges(changed, 'Tag-Vergabe');
-  } catch (err) {
-    log.error('POST /tags/apply error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: { updated: changed.length, skipped: targets.length - allowed.length, tags: allTags(db.get(), me) } });
+  pushTagChanges(changed, 'Tag-Vergabe');
 });
 
 // POST /api/v1/tasks/archive  Body: { ids }
@@ -1320,28 +1296,19 @@ router.post('/tags/apply', validateRequest(), (req, res) => {
 // Schon Abgelegtes bleibt, wie es ist: sein archived_at ist der Zeitpunkt des
 // ersten Ablegens, und den ueberschreibt eine Sammelaktion nicht.
 router.post('/archive', validateRequest(), (req, res) => {
-  try {
-    const ids = Array.isArray(req.body.ids)
-      ? [...new Set(req.body.ids.map(Number).filter(Number.isInteger))]
-      : [];
-    if (!ids.length)
-      return res.status(400).json({ error: 'ids must be a non-empty array of task IDs.', code: 400 });
-    if (ids.length > MAX_BULK_TASKS)
-      return res.status(400).json({ error: `At most ${MAX_BULK_TASKS} tasks at a time.`, code: 400 });
+  const ids = Array.isArray(req.body.ids)
+    ? [...new Set(req.body.ids.map(Number).filter(Number.isInteger))]
+    : [];
 
-    const me = req.authUserId || req.session.userId;
-    const targets = visibleTaskIds(ids, me);
-    const allowed = editableTaskIds(targets, req);
-    const stamp = nowStamp();
-    const update = db.get().prepare('UPDATE tasks SET archived_at = ? WHERE id = ? AND archived_at IS NULL');
-    const archived = db.get().transaction(() =>
-      allowed.reduce((n, id) => n + update.run(stamp, id).changes, 0))();
+  const me = req.authUserId || req.session.userId;
+  const targets = visibleTaskIds(ids, me);
+  const allowed = editableTaskIds(targets, req);
+  const stamp = nowStamp();
+  const update = db.get().prepare('UPDATE tasks SET archived_at = ? WHERE id = ? AND archived_at IS NULL');
+  const archived = db.get().transaction(() =>
+    allowed.reduce((n, id) => n + update.run(stamp, id).changes, 0))();
 
-    res.json({ data: { archived, skipped: targets.length - allowed.length } });
-  } catch (err) {
-    log.error('POST /archive error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: { archived, skipped: targets.length - allowed.length } });
 });
 
 // PUT /api/v1/tasks/tags/:tag  Body: { name }
@@ -1349,36 +1316,31 @@ router.post('/archive', validateRequest(), (req, res) => {
 // einen vorhandenen Tag, führt das die beiden zusammen - das ist gewollt und der
 // übliche Weg, ein versehentliches Duplikat einzusammeln.
 router.put('/tags/:tag', validateRequest(), (req, res) => {
-  try {
-    // Als Array-Element, nicht als String: die String-Form von normalizeTags
-    // trennt am Komma, und ein Umbenennen auf "Haus, Hof" behielte nur "Haus" -
-    // bei gemeldetem Erfolg. Denselben Fehler hatte der Filter eine Funktion
-    // weiter oben.
-    const [to] = normalizeTags([req.body.name ?? '']);
-    if (!to) return res.status(400).json({ error: 'name must be a non-empty tag.', code: 400 });
+  // Als Array-Element, nicht als String: die String-Form von normalizeTags
+  // trennt am Komma, und ein Umbenennen auf "Haus, Hof" behielte nur "Haus" -
+  // bei gemeldetem Erfolg. Denselben Fehler hatte der Filter eine Funktion
+  // weiter oben.
+  const [to] = normalizeTags([req.body.name ?? '']);
+  if (!to) return res.status(400).json({ error: 'name must be a non-empty tag.', code: 400 });
 
-    const me = req.authUserId || req.session.userId;
-    if (!taskIdsWithTag(db.get(), req.params.tag, me).length)
-      return res.status(404).json({ error: 'Tag not found.', code: 404, reason: 'tasks_tag_not_found' });
+  const me = req.authUserId || req.session.userId;
+  if (!taskIdsWithTag(db.get(), req.params.tag, me).length)
+    return res.status(404).json({ error: 'Tag not found.', code: 404, reason: 'tasks_tag_not_found' });
 
-    // Umbenennen fasst jede Aufgabe an, die den Tag traegt - auch die
-    // gesperrten. Die bleiben aussen vor (#830); der alte Name haelt sich dort
-    // also, und das ist die ehrliche Auskunft: geaendert wurde, was geaendert
-    // werden durfte.
-    const affected = [...new Set([
-      ...taskIdsWithTag(db.get(), req.params.tag, me),
-      ...taskIdsWithTag(db.get(), to, me),
-    ])];
-    const allowed = editableTaskIds(affected, req);
-    const changed = db.get().transaction(() =>
-      renameTag(db.get(), { from: req.params.tag, to, me, ids: allowed }))();
+  // Umbenennen fasst jede Aufgabe an, die den Tag traegt - auch die
+  // gesperrten. Die bleiben aussen vor (#830); der alte Name haelt sich dort
+  // also, und das ist die ehrliche Auskunft: geaendert wurde, was geaendert
+  // werden durfte.
+  const affected = [...new Set([
+    ...taskIdsWithTag(db.get(), req.params.tag, me),
+    ...taskIdsWithTag(db.get(), to, me),
+  ])];
+  const allowed = editableTaskIds(affected, req);
+  const changed = db.get().transaction(() =>
+    renameTag(db.get(), { from: req.params.tag, to, me, ids: allowed }))();
 
-    res.json({ data: { updated: changed.length, skipped: affected.length - allowed.length, tag: to, tags: allTags(db.get(), me) } });
-    pushTagChanges(changed, 'Tag-Umbenennung');
-  } catch (err) {
-    log.error('PUT /tags/:tag error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: { updated: changed.length, skipped: affected.length - allowed.length, tag: to, tags: allTags(db.get(), me) } });
+  pushTagChanges(changed, 'Tag-Umbenennung');
 });
 
 // DELETE /api/v1/tasks/tags/:tag
@@ -1386,61 +1348,46 @@ router.put('/tags/:tag', validateRequest(), (req, res) => {
 // keine 409-Sperre "noch in Benutzung": ein Tag IST nur seine Verwendungen, und
 // ihn zu löschen heißt genau, sie zu lösen. Die Aufgaben selbst bleiben.
 router.delete('/tags/:tag', validateRequest(), (req, res) => {
-  try {
-    const me = req.authUserId || req.session.userId;
-    const affected = taskIdsWithTag(db.get(), req.params.tag, me);
-    if (!affected.length)
-      return res.status(404).json({ error: 'Tag not found.', code: 404, reason: 'tasks_tag_not_found' });
+  const me = req.authUserId || req.session.userId;
+  const affected = taskIdsWithTag(db.get(), req.params.tag, me);
+  if (!affected.length)
+    return res.status(404).json({ error: 'Tag not found.', code: 404, reason: 'tasks_tag_not_found' });
 
-    // Wie beim Umbenennen: an gesperrten Aufgaben bleibt der Tag haengen (#830).
-    const allowed = editableTaskIds(affected, req);
-    const changed = db.get().transaction(() =>
-      removeTagEverywhere(db.get(), { tag: req.params.tag, me, ids: allowed }))();
+  // Wie beim Umbenennen: an gesperrten Aufgaben bleibt der Tag haengen (#830).
+  const allowed = editableTaskIds(affected, req);
+  const changed = db.get().transaction(() =>
+    removeTagEverywhere(db.get(), { tag: req.params.tag, me, ids: allowed }))();
 
-    res.json({ data: { updated: changed.length, skipped: affected.length - allowed.length, tags: allTags(db.get(), me) } });
-    pushTagChanges(changed, 'Tag-Löschung');
-  } catch (err) {
-    log.error('DELETE /tags/:tag error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: { updated: changed.length, skipped: affected.length - allowed.length, tags: allTags(db.get(), me) } });
+  pushTagChanges(changed, 'Tag-Löschung');
 });
 
 // POST /api/v1/tasks/categories  Body: { name } → { data: TaskCategory }
 router.post('/categories', validateRequest(), (req, res) => {
-  try {
-    const vName = v.str(req.body.name, 'name', { max: v.MAX_SHORT });
-    if (vName.error) return res.status(400).json({ error: vName.error, code: 400 });
+  const vName = v.str(req.body.name, 'name', { max: v.MAX_SHORT });
+  if (vName.error) return res.status(400).json({ error: vName.error, code: 400 });
 
-    const conflict = db.get().prepare(`
-      SELECT key FROM task_categories WHERE COALESCE(name, key) = ? COLLATE NOCASE
-    `).get(vName.value);
-    if (conflict) return res.status(409).json({ error: 'Category already exists.', code: 409, reason: 'category_exists' });
+  const conflict = db.get().prepare(`
+    SELECT key FROM task_categories WHERE COALESCE(name, key) = ? COLLATE NOCASE
+  `).get(vName.value);
+  if (conflict) return res.status(409).json({ error: 'Category already exists.', code: 409, reason: 'category_exists' });
 
-    const maxOrder = db.get().prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM task_categories').get().m;
-    const key = uniqueKey(db.get(), 'task_categories', vName.value);
-    db.get().prepare(
-      'INSERT INTO task_categories (key, name, label_key, sort_order) VALUES (?, ?, NULL, ?)'
-    ).run(key, vName.value, maxOrder + 1);
+  const maxOrder = db.get().prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM task_categories').get().m;
+  const key = uniqueKey(db.get(), 'task_categories', vName.value);
+  db.get().prepare(
+    'INSERT INTO task_categories (key, name, label_key, sort_order) VALUES (?, ?, NULL, ?)'
+  ).run(key, vName.value, maxOrder + 1);
 
-    const cat = db.get().prepare('SELECT key, name, label_key, sort_order FROM task_categories WHERE key = ?').get(key);
-    res.status(201).json({ data: cat });
-  } catch (err) {
-    log.error('POST /categories error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const cat = db.get().prepare('SELECT key, name, label_key, sort_order FROM task_categories WHERE key = ?').get(key);
+  res.status(201).json({ data: cat });
 });
 
 // PATCH /api/v1/tasks/categories/reorder  Body: { order: string[] }
 router.patch('/categories/reorder', validateRequest(), (req, res) => {
-  try {
-    const order = Array.isArray(req.body.order) ? req.body.order : [];
-    const update = db.get().prepare('UPDATE task_categories SET sort_order = ? WHERE key = ?');
-    db.get().transaction(() => order.forEach((key, i) => update.run(i, key)))();
-    res.json({ data: loadTaskCategories() });
-  } catch (err) {
-    log.error('PATCH /categories/reorder error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const order = Array.isArray(req.body.order) ? req.body.order : [];
+  const update = db.get().prepare('UPDATE task_categories SET sort_order = ? WHERE key = ?');
+  db.get().transaction(() => order.forEach((key, i) => update.run(i, key)))();
+  res.json({ data: loadTaskCategories() });
 });
 
 /**
@@ -1460,31 +1407,21 @@ function requireTasksReorderFamily(req, res, next) {
 }
 
 /**
- * Gemeinsame Pruefung der beiden Reorder-Routen: eine nicht-leere, hoechstens
- * MAX_BULK_TASKS lange Liste verschiedener Ganzzahlen, die alle auf oberste
- * Aufgaben zeigen, die die Person sehen darf. Antwortet selbst und liefert dann
- * `null`; sonst die IDs.
+ * Gemeinsame Pruefung der beiden Reorder-Routen: die IDs muessen alle auf
+ * oberste Aufgaben zeigen, die die Person sehen darf. Antwortet selbst und
+ * liefert dann `null`; sonst die IDs.
  *
- * `typeof` vor der Ganzzahlpruefung: `Number(true)` ist 1 und `Number("12")` 12,
- * beides haette stumm die Aufgabe 1 bzw. 12 umgestellt. Eine fremde, unsichtbare
+ * Die Form der Liste - nicht leer, hoechstens MAX_BULK_TASKS, nur Ganzzahlen
+ * (kein `true`, kein `"12"`), keine doppelt - prueft das Schema der Operation,
+ * bevor der Handler laeuft (#2810, TaskReorderInput/TaskReorderResetInput).
+ * Die Listenpruefung bleibt hier: dahinter laufen `.length`, `.some()` und die
+ * Abfrage ueber den Rohwert (Senke, nicht Route). Eine fremde, unsichtbare
  * oder Unteraufgaben-ID antwortet wie eine unbekannte (404) - sonst wuerde eine
  * Aufgabe umnummeriert, die in keiner Liste dieser Person steht.
  */
 function parseReorderIds(req, res, list) {
   if (!Array.isArray(list) || list.length === 0) {
     res.status(400).json({ error: 'A non-empty array of task IDs is required.', code: 400 });
-    return null;
-  }
-  if (list.length > MAX_BULK_TASKS) {
-    res.status(400).json({ error: `At most ${MAX_BULK_TASKS} tasks at a time.`, code: 400 });
-    return null;
-  }
-  if (list.some((id) => typeof id !== 'number' || !Number.isInteger(id))) {
-    res.status(400).json({ error: 'Only task IDs (integers) are allowed.', code: 400 });
-    return null;
-  }
-  if (new Set(list).size !== list.length) {
-    res.status(400).json({ error: 'A task ID must not appear twice.', code: 400 });
     return null;
   }
   const me = req.authUserId || req.session.userId;
@@ -1519,35 +1456,30 @@ function parseReorderIds(req, res, list) {
 // (locked) hier nicht: die Reihenfolge gehoert dem Haushalt wie die der
 // Kategorien, nicht dem Ersteller.
 router.patch('/reorder', requireTasksReorderFamily, validateRequest(), (req, res) => {
-  try {
-    const ids = parseReorderIds(req, res, req.body?.order);
-    if (!ids) return;
+  const ids = parseReorderIds(req, res, req.body?.order);
+  if (!ids) return;
 
-    const placeholders = ids.map(() => '?').join(',');
-    let ranks;
-    db.get().transaction(() => {
-      // Jeder gehaltene Rang wird nur EINMAL ausgeteilt. Dieselbe Zahl kann im
-      // Pool zweimal stehen: die Folgeinstanz einer Wiederholung erbt den Rang
-      // ihrer erledigten Vorgaengerin, und mit angezeigten erledigten Aufgaben
-      // sind beide in der Anfrage. Zweimal ausgeteilt gaeben sie zwei Aufgaben
-      // dieselbe Nummer. Die fehlenden Raenge kommen ueber denselben Weg wie bei
-      // Aufgaben ohne Rang: hinter dem groessten in Gebrauch.
-      const current = [...new Set(db.get()
-        .prepare(`SELECT sort_order FROM tasks WHERE id IN (${placeholders}) AND sort_order IS NOT NULL`)
-        .all(...ids).map((r) => r.sort_order))].sort((a, b) => a - b);
-      const max = db.get().prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks').get().m;
-      // Neue Raenge liegen alle ueber dem groessten bestehenden, die Liste
-      // bleibt also aufsteigend.
-      ranks = current;
-      for (let i = 0; ranks.length < ids.length; i++) ranks.push(max + 1 + i);
-      const update = db.get().prepare('UPDATE tasks SET sort_order = ? WHERE id = ?');
-      ids.forEach((id, idx) => update.run(ranks[idx], id));
-    })();
-    res.json({ data: ids.map((id, idx) => ({ id, sort_order: ranks[idx] })) });
-  } catch (err) {
-    log.error('PATCH /reorder error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const placeholders = ids.map(() => '?').join(',');
+  let ranks;
+  db.get().transaction(() => {
+    // Jeder gehaltene Rang wird nur EINMAL ausgeteilt. Dieselbe Zahl kann im
+    // Pool zweimal stehen: die Folgeinstanz einer Wiederholung erbt den Rang
+    // ihrer erledigten Vorgaengerin, und mit angezeigten erledigten Aufgaben
+    // sind beide in der Anfrage. Zweimal ausgeteilt gaeben sie zwei Aufgaben
+    // dieselbe Nummer. Die fehlenden Raenge kommen ueber denselben Weg wie bei
+    // Aufgaben ohne Rang: hinter dem groessten in Gebrauch.
+    const current = [...new Set(db.get()
+      .prepare(`SELECT sort_order FROM tasks WHERE id IN (${placeholders}) AND sort_order IS NOT NULL`)
+      .all(...ids).map((r) => r.sort_order))].sort((a, b) => a - b);
+    const max = db.get().prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tasks').get().m;
+    // Neue Raenge liegen alle ueber dem groessten bestehenden, die Liste
+    // bleibt also aufsteigend.
+    ranks = current;
+    for (let i = 0; ranks.length < ids.length; i++) ranks.push(max + 1 + i);
+    const update = db.get().prepare('UPDATE tasks SET sort_order = ? WHERE id = ?');
+    ids.forEach((id, idx) => update.run(ranks[idx], id));
+  })();
+  res.json({ data: ids.map((id, idx) => ({ id, sort_order: ranks[idx] })) });
 });
 
 // POST /api/v1/tasks/reorder/reset  Body: { ids: number[] }
@@ -1557,61 +1489,46 @@ router.patch('/reorder', requireTasksReorderFamily, validateRequest(), (req, res
 // versehentlicher Zug die Handordnung dauerhaft. Gleiche Regeln wie PATCH
 // /reorder: nur sichtbare oberste Aufgaben, gesperrte eingeschlossen.
 router.post('/reorder/reset', requireTasksReorderFamily, validateRequest(), (req, res) => {
-  try {
-    const ids = parseReorderIds(req, res, req.body?.ids);
-    if (!ids) return;
-    const clear = db.get().prepare('UPDATE tasks SET sort_order = NULL WHERE id = ?');
-    db.get().transaction(() => ids.forEach((id) => clear.run(id)))();
-    res.json({ data: ids.map((id) => ({ id, sort_order: null })) });
-  } catch (err) {
-    log.error('POST /reorder/reset error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const ids = parseReorderIds(req, res, req.body?.ids);
+  if (!ids) return;
+  const clear = db.get().prepare('UPDATE tasks SET sort_order = NULL WHERE id = ?');
+  db.get().transaction(() => ids.forEach((id) => clear.run(id)))();
+  res.json({ data: ids.map((id) => ({ id, sort_order: null })) });
 });
 
 // PUT /api/v1/tasks/categories/:key  Body: { name } → benennt um (Key bleibt stabil,
 // label_key wird gelöscht → der Custom-Name gilt fortan).
 router.put('/categories/:key', validateRequest(), (req, res) => {
-  try {
-    const cat = db.get().prepare('SELECT * FROM task_categories WHERE key = ?').get(req.params.key);
-    if (!cat) return res.status(404).json({ error: 'Category not found.', code: 404, reason: 'tasks_category_not_found' });
+  const cat = db.get().prepare('SELECT * FROM task_categories WHERE key = ?').get(req.params.key);
+  if (!cat) return res.status(404).json({ error: 'Category not found.', code: 404, reason: 'tasks_category_not_found' });
 
-    const vName = v.str(req.body.name, 'name', { max: v.MAX_SHORT });
-    if (vName.error) return res.status(400).json({ error: vName.error, code: 400 });
+  const vName = v.str(req.body.name, 'name', { max: v.MAX_SHORT });
+  if (vName.error) return res.status(400).json({ error: vName.error, code: 400 });
 
-    const conflict = db.get().prepare(`
-      SELECT key FROM task_categories WHERE COALESCE(name, key) = ? COLLATE NOCASE AND key != ?
-    `).get(vName.value, cat.key);
-    if (conflict) return res.status(409).json({ error: 'Category already exists.', code: 409, reason: 'category_exists' });
+  const conflict = db.get().prepare(`
+    SELECT key FROM task_categories WHERE COALESCE(name, key) = ? COLLATE NOCASE AND key != ?
+  `).get(vName.value, cat.key);
+  if (conflict) return res.status(409).json({ error: 'Category already exists.', code: 409, reason: 'category_exists' });
 
-    db.get().prepare('UPDATE task_categories SET name = ?, label_key = NULL WHERE key = ?').run(vName.value, cat.key);
-    const updated = db.get().prepare('SELECT key, name, label_key, sort_order FROM task_categories WHERE key = ?').get(cat.key);
-    res.json({ data: updated });
-  } catch (err) {
-    log.error('PUT /categories/:key error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  db.get().prepare('UPDATE task_categories SET name = ?, label_key = NULL WHERE key = ?').run(vName.value, cat.key);
+  const updated = db.get().prepare('SELECT key, name, label_key, sort_order FROM task_categories WHERE key = ?').get(cat.key);
+  res.json({ data: updated });
 });
 
 // DELETE /api/v1/tasks/categories/:key → 409 wenn in Benutzung oder letzte Kategorie.
 router.delete('/categories/:key', validateRequest(), (req, res) => {
-  try {
-    const cat = db.get().prepare('SELECT * FROM task_categories WHERE key = ?').get(req.params.key);
-    if (!cat) return res.status(404).json({ error: 'Category not found.', code: 404, reason: 'tasks_category_not_found' });
+  const cat = db.get().prepare('SELECT * FROM task_categories WHERE key = ?').get(req.params.key);
+  if (!cat) return res.status(404).json({ error: 'Category not found.', code: 404, reason: 'tasks_category_not_found' });
 
-    const inUse = taskCategoryInUseCount(cat.key);
-    if (inUse > 0) {
-      return res.status(409).json({ error: `Category is in use by ${inUse} task${inUse === 1 ? '' : 's'}.`, code: 409, count: inUse, reason: 'category_in_use' });
-    }
-    const total = db.get().prepare('SELECT COUNT(*) AS n FROM task_categories').get().n;
-    if (total <= 1) return res.status(409).json({ error: 'Cannot delete the last category.', code: 409, reason: 'category_last' });
-
-    db.get().prepare('DELETE FROM task_categories WHERE key = ?').run(cat.key);
-    res.status(204).end();
-  } catch (err) {
-    log.error('DELETE /categories/:key error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+  const inUse = taskCategoryInUseCount(cat.key);
+  if (inUse > 0) {
+    return res.status(409).json({ error: `Category is in use by ${inUse} task${inUse === 1 ? '' : 's'}.`, code: 409, count: inUse, reason: 'category_in_use' });
   }
+  const total = db.get().prepare('SELECT COUNT(*) AS n FROM task_categories').get().n;
+  if (total <= 1) return res.status(409).json({ error: 'Cannot delete the last category.', code: 409, reason: 'category_last' });
+
+  db.get().prepare('DELETE FROM task_categories WHERE key = ?').run(cat.key);
+  res.status(204).end();
 });
 
 // --------------------------------------------------------
@@ -1622,7 +1539,6 @@ router.delete('/categories/:key', validateRequest(), (req, res) => {
 // Response: { data: Task[] }  (jede Task enthält subtask_progress)
 // --------------------------------------------------------
 router.get('/', validateRequest(), (req, res) => {
-  try {
     const {
       status, priority, assigned_to, category, tag, task_list_id,
       include_future, archived,
@@ -1669,48 +1585,47 @@ router.get('/', validateRequest(), (req, res) => {
       WHERE ${taskScopeWhere('t', { includeFuture: !!include_future })}
     `;
     const params = [];
+  // DER TAGESSCHLÜSSEL MUSS ALS ERSTER PARAMETER STEHEN: das Scope-Fragment
+  // sitzt am Anfang der WHERE-Klausel, also vor jedem Filter unten. The viewer
+  // binds by name (@me, the trailing bind object), so it takes no position here.
+  if (taskScopeNeedsToday({ includeFuture: !!include_future })) params.push(todayInHouseholdZone());
 
-    // DER TAGESSCHLÜSSEL MUSS ALS ERSTER PARAMETER STEHEN: das Scope-Fragment
-    // sitzt am Anfang der WHERE-Klausel, also vor jedem Filter unten. The viewer
-    // binds by name (@me, the trailing bind object), so it takes no position here.
-    if (taskScopeNeedsToday({ includeFuture: !!include_future })) params.push(todayInHouseholdZone());
+  // Status, Priorität und Person nehmen mehrere Werte entgegen und verknüpfen
+  // sie ODER (#671). Anders als bei den Tags unten ist das keine Geschmacks-
+  // frage: eine Aufgabe trägt genau EINE Priorität, ein UND über zwei Werte
+  // wäre also garantiert leer. Gemeldet wurde genau das - "medium und high
+  // zugleich" ging nicht, weil jede Reihe nur einen Wert zuließ.
+  // Zwischen den Gruppen bleibt es UND: jede Reihe engt weiter ein.
+  // Ein einzelner Wert kommt weiterhin als String an (API-Token, Bookmarks).
+  const asList = (v) => (v === undefined ? [] : [v].flat().filter((x) => x !== ''));
 
-    // Status, Priorität und Person nehmen mehrere Werte entgegen und verknüpfen
-    // sie ODER (#671). Anders als bei den Tags unten ist das keine Geschmacks-
-    // frage: eine Aufgabe trägt genau EINE Priorität, ein UND über zwei Werte
-    // wäre also garantiert leer. Gemeldet wurde genau das - "medium und high
-    // zugleich" ging nicht, weil jede Reihe nur einen Wert zuließ.
-    // Zwischen den Gruppen bleibt es UND: jede Reihe engt weiter ein.
-    // Ein einzelner Wert kommt weiterhin als String an (API-Token, Bookmarks).
-    const asList = (v) => (v === undefined ? [] : [v].flat().filter((x) => x !== ''));
+  // Archiv (#688): eine eigene Achse, kein Status. Ohne Zutun bleibt es
+  // ausgeblendet - eine abgelegte Aufgabe soll sich wie gelöscht anfühlen und
+  // nicht mit ihrem Status („offen") durch jede Liste wandern.
+  //   ?archived=1     - zusätzlich zeigen (Kanban: die Ablage ist dort eine Spalte)
+  //   ?archived=only  - nur das Archiv
+  //   ?status=archived - für Bestandsclients und den Filterchip: das Archiv ist
+  //                      dort ein Wert neben den Status. Es bleibt deshalb auch
+  //                      ODER-verknüpft wie jeder andere Wert dieser Achse -
+  //                      „offen und archiviert" muss beides zeigen, nicht den
+  //                      Schnitt aus beidem.
+  const rawStatuses  = asList(status);
+  const statuses     = rawStatuses.filter((s) => s !== ARCHIVE_STATUS);
+  const statusArchiv = rawStatuses.includes(ARCHIVE_STATUS);
+  const archiveQuery = archived === 'only' ? 'only'
+    : (archived === '1' || archived === 'true' ? 'include' : null);
 
-    // Archiv (#688): eine eigene Achse, kein Status. Ohne Zutun bleibt es
-    // ausgeblendet - eine abgelegte Aufgabe soll sich wie gelöscht anfühlen und
-    // nicht mit ihrem Status („offen") durch jede Liste wandern.
-    //   ?archived=1     - zusätzlich zeigen (Kanban: die Ablage ist dort eine Spalte)
-    //   ?archived=only  - nur das Archiv
-    //   ?status=archived - für Bestandsclients und den Filterchip: das Archiv ist
-    //                      dort ein Wert neben den Status. Es bleibt deshalb auch
-    //                      ODER-verknüpft wie jeder andere Wert dieser Achse -
-    //                      „offen und archiviert" muss beides zeigen, nicht den
-    //                      Schnitt aus beidem.
-    const rawStatuses  = asList(status);
-    const statuses     = rawStatuses.filter((s) => s !== ARCHIVE_STATUS);
-    const statusArchiv = rawStatuses.includes(ARCHIVE_STATUS);
-    const archiveQuery = archived === 'only' ? 'only'
-      : (archived === '1' || archived === 'true' ? 'include' : null);
-
-    if (statuses.length && statusArchiv) {
-      sql += ` AND (t.status IN (${statuses.map(() => '?').join(', ')}) OR t.archived_at IS NOT NULL)`;
+  if (statuses.length && statusArchiv) {
+    sql += ` AND (t.status IN (${statuses.map(() => '?').join(', ')}) OR t.archived_at IS NOT NULL)`;
+    params.push(...statuses);
+  } else {
+    if (statuses.length) {
+      sql += ` AND t.status IN (${statuses.map(() => '?').join(', ')})`;
       params.push(...statuses);
-    } else {
-      if (statuses.length) {
-        sql += ` AND t.status IN (${statuses.map(() => '?').join(', ')})`;
-        params.push(...statuses);
-      }
-      if (statusArchiv || archiveQuery === 'only') sql += ' AND t.archived_at IS NOT NULL';
-      else if (!archiveQuery)                      sql += ' AND t.archived_at IS NULL';
     }
+    if (statusArchiv || archiveQuery === 'only') sql += ' AND t.archived_at IS NOT NULL';
+    else if (!archiveQuery)                      sql += ' AND t.archived_at IS NULL';
+  }
 
     const priorities = asList(priority);
     if (priorities.length) {
@@ -1785,10 +1700,7 @@ router.get('/', validateRequest(), (req, res) => {
       .map(addAssignedUsers)
       .map(attachTaskList);
     res.json({ data: attachRotation(attachTags(attachDocumentCounts(rows, documentViewer(req)))) });
-  } catch (err) {
-    log.error('GET / error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+
 });
 
 // --------------------------------------------------------
@@ -1797,7 +1709,6 @@ router.get('/', validateRequest(), (req, res) => {
 // Response: { data: Task & { subtasks: Task[] } }
 // --------------------------------------------------------
 router.get('/:id', validateRequest(), (req, res) => {
-  try {
     // A paired display reads the task and its subtasks under the wall rule.
     const reader = taskReader(req);
     const task = db.get().prepare(`
@@ -1810,9 +1721,9 @@ router.get('/:id', validateRequest(), (req, res) => {
       LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
       WHERE t.id = ? AND t.parent_task_id IS NULL
         AND ${taskVisibleWhere(reader, 't')}
-    `).get(req.params.id, { me: reader.userId });
+    `).get(pathId(req), { me: reader.userId });
 
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
 
     addAssignedUsers(task);
     attachTaskList(task);
@@ -1829,10 +1740,6 @@ router.get('/:id', validateRequest(), (req, res) => {
     attachTags([task]);
     attachRotation([task]);
     res.json({ data: task });
-  } catch (err) {
-    log.error('GET /:id error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
 });
 
 // --------------------------------------------------------
@@ -1843,82 +1750,81 @@ router.get('/:id', validateRequest(), (req, res) => {
 // Response: { data: Task }
 // --------------------------------------------------------
 router.post('/', validateRequest(), (req, res) => {
-  try {
-    normalizeBlankTaskFields(req.body);
-    const errors = validateTaskInput(req.body, true);
-    if (errors.length) return res.status(400).json({ error: errors.join(' '), code: 400 });
+  normalizeBlankTaskFields(req.body);
+  const errors = validateTaskInput(req.body, true);
+  if (errors.length) return res.status(400).json({ error: errors.join(' '), code: 400 });
 
-    const {
-      title,
-      description     = null,
-      category        = FALLBACK_CATEGORY,
-      priority        = 'none',
-      start_date      = null,
-      due_date        = null,
-      due_time        = null,
-      parent_task_id  = null,
-      is_recurring    = 0,
-      recurrence_rule = null,
-      recurrence_from_completion = 0,
-      countdown       = 0,
-    } = req.body;
-    // Ohne expliziten Wert greift der Haushalt-Standard (#578) — aber nur für
-    // Hauptaufgaben: Subtasks sind Checklisten-Punkte der Elternaufgabe und
-    // würden den Punktewert sonst vervielfachen. Eine ausdrückliche 0 bleibt 0.
-    const points = req.body.points === undefined && !parent_task_id
-      ? defaultTaskPoints()
-      : clampPoints(req.body.points);
-    const visibility = normalizeVisibility(req.body.visibility);
+  const {
+    title,
+    description     = null,
+    category        = FALLBACK_CATEGORY,
+    priority        = 'none',
+    start_date      = null,
+    due_date        = null,
+    due_time        = null,
+    parent_task_id  = null,
+    is_recurring    = 0,
+    recurrence_rule = null,
+    recurrence_from_completion = 0,
+    countdown       = 0,
+  } = req.body;
+  // Ohne expliziten Wert greift der Haushalt-Standard (#578) — aber nur für
+  // Hauptaufgaben: Subtasks sind Checklisten-Punkte der Elternaufgabe und
+  // würden den Punktewert sonst vervielfachen. Eine ausdrückliche 0 bleibt 0.
+  const points = req.body.points === undefined && !parent_task_id
+    ? defaultTaskPoints()
+    : clampPoints(req.body.points);
+  const visibility = normalizeVisibility(req.body.visibility);
 
-    // Status beim Anlegen (#807). Das Feld stand im Dialog nur im
-    // Bearbeiten-Zweig, und hier lag der zweite Halt: validiert wurde ein
-    // mitgeschickter Status schon immer, geschrieben nie - er fiel still weg.
-    // Wer etwas notiert, das er laengst angefangen hat, brauchte deshalb zwei
-    // Schritte.
-    //
-    // 'archived' faellt auf den Anfangsstatus zurueck, statt abzulegen: das
-    // Archiv ist seit #688 eine eigene Achse (archived_at), und eine Aufgabe
-    // anzulegen, um sie im selben Zug wegzuraeumen, ist kein Anlegen. PUT deutet
-    // den Wert fuer Bestandsclients als "ablegen"; beim Anlegen gibt es nichts,
-    // was abzulegen waere.
-    //
-    // `!req.body.status` statt `=== undefined`: `v.oneOf` laesst `null` und `''`
-    // als "nicht angegeben" durch, ohne einen Fehler zu melden. Ein Client, der
-    // ein leeres Auswahlfeld mitschickt, haette den Wert damit bis ins INSERT
-    // getragen - gegen eine NOT-NULL-Spalte mit CHECK, also als 500 auf eine
-    // Eingabe, die der eigene Validator eben noch akzeptiert hat.
-    const status = (!req.body.status || req.body.status === ARCHIVE_STATUS)
-      ? 'open'
-      : req.body.status;
+  // Status beim Anlegen (#807). Das Feld stand im Dialog nur im
+  // Bearbeiten-Zweig, und hier lag der zweite Halt: validiert wurde ein
+  // mitgeschickter Status schon immer, geschrieben nie - er fiel still weg.
+  // Wer etwas notiert, das er laengst angefangen hat, brauchte deshalb zwei
+  // Schritte.
+  //
+  // 'archived' faellt auf den Anfangsstatus zurueck, statt abzulegen: das
+  // Archiv ist seit #688 eine eigene Achse (archived_at), und eine Aufgabe
+  // anzulegen, um sie im selben Zug wegzuraeumen, ist kein Anlegen. PUT deutet
+  // den Wert fuer Bestandsclients als "ablegen"; beim Anlegen gibt es nichts,
+  // was abzulegen waere.
+  //
+  // `!req.body.status` statt `=== undefined`: das Schema (TaskCreateInput)
+  // laesst `null` als "nicht angegeben" durch (`''` weist es seit #2810 ab).
+  // Ein Client, der ein leeres Auswahlfeld mitschickt, haette den Wert damit
+  // bis ins INSERT getragen - gegen eine NOT-NULL-Spalte mit CHECK, also als
+  // 500 auf eine Eingabe, die die Pruefung eben noch akzeptiert hat.
+  const status = (!req.body.status || req.body.status === ARCHIVE_STATUS)
+    ? 'open'
+    : req.body.status;
 
-    // HIER STEHT ABSICHTLICH KEIN "LEERE SERIE"-GUARD, anders als im Kalender
-    // (#960). Die Regel beschreibt bei einer Aufgabe nur den NACHFOLGER: die
-    // Liste liest `due_date` direkt, und `spawnRecurrenceFollowup()` fragt die
-    // Regel erst beim Abhaken. Eine Aufgabe am 15. mit "am Monatsletzten, endet
-    // am 20." ist deshalb kein Fehlzustand, sondern eine gueltige endliche
-    // Aufgabe, deren einziges Vorkommen sie selbst ist - der Guard wies genau
-    // die ab. Im Kalender ist es umgekehrt: dort zeigt allein die Expansion,
-    // eine leere Serie waere unsichtbar. Dieselbe Regel, zwei Bedeutungen.
-    //
-    // DAS FAELLIGKEITSDATUM SELBST BLEIBT STEHEN. Es auf das erste Vorkommen zu
-    // ziehen war der Versuch, das DTSTART im CalDAV-Push eindeutig zu machen -
-    // aber `due_date` haengt an Vorlauf, Erinnerung und Folgeinstanz, und jede
-    // dieser Stellen rechnete danach auf einem Datum, das der Server hinterher
-    // geaendert hat. Welcher Tag der erste ist, beantwortet die Expansion.
-    const userIds  = parseAssignedTo(req.body.assigned_to);
-    const firstUid = userIds[0] ?? null;
-    // Zuweisen nur an Haushaltsmitglieder (#1207) - dieselbe Liste, die
-    // `meta/options` anbietet. Eine neue Aufgabe hat noch keinen Stand.
-    const strangers = assigneeStrangers(userIds);
-    if (strangers.length) return res.status(400).json({ error: nonMemberMessage(strangers), code: 400 });
+  // HIER STEHT ABSICHTLICH KEIN "LEERE SERIE"-GUARD, anders als im Kalender
+  // (#960). Die Regel beschreibt bei einer Aufgabe nur den NACHFOLGER: die
+  // Liste liest `due_date` direkt, und `spawnRecurrenceFollowup()` fragt die
+  // Regel erst beim Abhaken. Eine Aufgabe am 15. mit "am Monatsletzten, endet
+  // am 20." ist deshalb kein Fehlzustand, sondern eine gueltige endliche
+  // Aufgabe, deren einziges Vorkommen sie selbst ist - der Guard wies genau
+  // die ab. Im Kalender ist es umgekehrt: dort zeigt allein die Expansion,
+  // eine leere Serie waere unsichtbar. Dieselbe Regel, zwei Bedeutungen.
+  //
+  // DAS FAELLIGKEITSDATUM SELBST BLEIBT STEHEN. Es auf das erste Vorkommen zu
+  // ziehen war der Versuch, das DTSTART im CalDAV-Push eindeutig zu machen -
+  // aber `due_date` haengt an Vorlauf, Erinnerung und Folgeinstanz, und jede
+  // dieser Stellen rechnete danach auf einem Datum, das der Server hinterher
+  // geaendert hat. Welcher Tag der erste ist, beantwortet die Expansion.
+  const userIds  = parseAssignedTo(req.body.assigned_to);
+  const firstUid = userIds[0] ?? null;
+  // Zuweisen nur an Haushaltsmitglieder (#1207) - dieselbe Liste, die
+  // `meta/options` anbietet. Eine neue Aufgabe hat noch keinen Stand.
+  const strangers = assigneeStrangers(userIds);
+  if (strangers.length) return res.status(400).json({ error: nonMemberMessage(strangers), code: 400 });
 
-    // Rotation (migration 277). Erst nach der Mitgliederpruefung der regulaeren
-    // Zuweisung: fuer den Pool gilt dieselbe Liste, und der Fehler soll den
-    // selben Weg nehmen wie bei assigned_to.
-    const rotationIn = parseRotationInput(req.body, {
-      isRecurring: !!is_recurring, assignedUserIds: userIds,
-    });
-    if (!rotationIn.ok) return res.status(400).json({ error: rotationIn.error, code: 400 });
+  // Rotation (migration 277). Erst nach der Mitgliederpruefung der regulaeren
+  // Zuweisung: fuer den Pool gilt dieselbe Liste, und der Fehler soll den
+  // selben Weg nehmen wie bei assigned_to.
+  const rotationIn = parseRotationInput(req.body, {
+    isRecurring: !!is_recurring, assignedUserIds: userIds,
+  });
+  if (!rotationIn.ok) return res.status(400).json({ error: rotationIn.error, code: 400 });
 
     // Sync-Ziel (#695). Unteraufgaben bekommen keines: sie gehören zu ihrer
     // Elternaufgabe, und als eigenständiges VTODO stünden sie gleichrangig
@@ -2025,10 +1931,6 @@ router.post('/', validateRequest(), (req, res) => {
       pushToMicrosoftTodo('Neue Aufgabe', microsoftSyncOptions);
     }
     else if (syncTarget) pushToCalDAV('Neue Aufgabe');
-  } catch (err) {
-    log.error('POST / error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
 });
 
 // --------------------------------------------------------
@@ -2043,8 +1945,7 @@ router.post('/', validateRequest(), (req, res) => {
 // hat und ein Vorkommen ansteht, das der Aufrufer sieht - sonst null.
 // --------------------------------------------------------
 router.put('/:id', validateRequest(), (req, res) => {
-  try {
-    const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+    const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req));
     if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
     if (!rowVisible(db.get(), 'tasks', task, req.authUserId || req.session.userId)) {
@@ -2247,7 +2148,7 @@ router.put('/:id', validateRequest(), (req, res) => {
              // Zahl schon traegt. Auf NULL zurueck steht sie dort, wo jede neue
              // Aufgabe steht (wie im Einkauf, shopping.js).
              category,
-             req.params.id);
+             pathId(req));
       // Derselbe Übergang, ein zweiter Vorgang: der Verlauf hält fest, DASS
       // abgehakt wurde (#791). Der Aufruf bleibt direkt beim Status-Schreiber,
       // damit jeder Schreibweg den Übergang sichtbar durch dieselbe Stelle führt.
@@ -2292,7 +2193,7 @@ router.put('/:id', validateRequest(), (req, res) => {
         ).run(targetAccountId, targetListUrl, taskListId, task.id);
       }
       if (archiveRequested && !task.archived_at) setArchived(task.id, true);
-      syncHousekeepingPaymentStatus(db.get(), req.params.id, status);
+      syncHousekeepingPaymentStatus(db.get(), pathId(req), status);
       // Punkte erst nach setAssignments: die Zuständigen werden daraus abgeleitet.
       syncTaskRewards(db.get(), task.id, task.status, status, req.authUserId || req.session.userId);
 
@@ -2318,7 +2219,7 @@ router.put('/:id', validateRequest(), (req, res) => {
         LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
         LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
         WHERE t.id = ?
-      `).get(req.params.id);
+      `).get(pathId(req));
       attachTaskList(updated);
       attachTags([updated]);
       attachRotation([updated]);
@@ -2356,10 +2257,7 @@ router.put('/:id', validateRequest(), (req, res) => {
       }
       pushToMicrosoftTodo('Änderung', microsoftSyncOptions);
     }
-  } catch (err) {
-    log.error('PUT /:id error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+
 });
 
 /**
@@ -2835,132 +2733,81 @@ function spawnRecurrenceFollowup(task) {
 // die sie im selben Atemzug als bedeutungslos beschrieb (Review Runde 1).
 // --------------------------------------------------------
 router.patch('/:id/status', validateRequest(), (req, res) => {
-  try {
-    const { status } = req.body;
-    if (!VALID_STATUSES.includes(status))
-      return res.status(400).json({ error: `Invalid status. Allowed: ${VALID_STATUSES.join(', ')}`, code: 400 });
+  // `status` (Pflicht, einer aus TASK_STATUSES) und die Form von
+  // `done_by_user_id` (Ganzzahl >= 1 oder null) prueft das Schema der
+  // Operation, bevor der Handler laeuft (#2810, TaskStatusInput).
+  const { status } = req.body;
 
+  // Ganze Zeile, nicht nur der Status: die Rückrichtung (#617) braucht die
+  // externen Kennungen, um den Statuswechsel dem CalDAV-Objekt zuzuordnen.
+  const prev = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req));
+  if (!prev)
+    return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
+  // Dieser Weg hat die Sichtbarkeit fuer Mitglieder nie gefragt - nur der
+  // Display-Zweig darunter tat es. Eine geratene id genuegte, um eine fremde
+  // private Aufgabe abzuhaken, zurueckzunehmen oder abzulegen, mit allem, was
+  // am Uebergang haengt: Punkte, Verlauf, Folgeinstanz. Die Pruefung steht
+  // VOR dem Display-Block und vor der Ablage-Abkuerzung, weil beide selbst
+  // antworten; dieselbe Regel wie PUT, /archive, /check und DELETE.
+  if (!rowVisible(db.get(), 'tasks', prev, req.authUserId || req.session.userId)) {
+    return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  }
 
-    // Ganze Zeile, nicht nur der Status: die Rückrichtung (#617) braucht die
-    // externen Kennungen, um den Statuswechsel dem CalDAV-Objekt zuzuordnen.
-    const prev = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-    if (!prev)
+  // EIN WANDTABLETT HAKT AB, UND ZWAR NUR DAS (#1209).
+  //
+  // Der Block steht VOR der Ablage-Abkuerzung darunter und vor allem
+  // anderen, weil er die Route fuer ein Display auf einen einzigen Uebergang
+  // verengt: nach 'done', fuer eine benannte Person, auf einer Aufgabe, die
+  // der ganze Haushalt sieht. Stuende er weiter unten, haette ein Tablett
+  // ueber `status: 'archived'` schon abgelegt, bevor irgendjemand fragt - die
+  // Abkuerzung antwortet selbst und kehrt nie zurueck.
+  //
+  // WARUM NUR NACH 'done' UND NICHT ZURUECK: das Zuruecknehmen storniert
+  // Punkte und verwirft die Folgeinstanz einer Serie. Das ist eine
+  // Korrektur, und Korrekturen bleiben beim Haushalt, nicht bei dem, der
+  // gerade an der Kuechenwand vorbeigeht. Das Ticket sagt es als Liste: zwei
+  // Handlungen, sonst nichts.
+  //
+  // WARUM DIE SICHTBARKEIT HIER NOCHMAL GEPRUEFT WIRD, obwohl die Liste sie
+  // schon zieht: die Liste ist eine Antwort, kein Riegel. Ein Display liest
+  // Aufgaben als sein eigenes Konto und sieht damit ohnehin nur
+  // `visibility = 'all'` - aber diese Route nimmt eine ID aus dem Pfad
+  // entgegen, und eine ID kann jeder hinschreiben. Ohne diese Zeile haekte
+  // ein Tablett die private Aufgabe eines Mitglieds ab, ohne sie je gesehen
+  // zu haben, und der Verlauf truege den Beweis.
+  //
+  // DIE ABSAGE IST 404 UND NICHT 403: eine unsichtbare Aufgabe existiert fuer
+  // dieses Geraet nicht, und ein 403 an genau dieser Stelle waere die
+  // Auskunft, dass es sie gibt.
+  //
+  // UND DESHALB STEHT DIE SICHTBARKEIT VOR DEM STATUS. Andersherum stand sie
+  // zuerst, und damit war die Zusicherung im Absatz darueber nur fuer
+  // `status: 'done'` eingeloest: ein Tablett, das `{"status":"open"}` auf eine
+  // geratene Kennung schickte, bekam 403 („darf nur abhaken") fuer eine
+  // Aufgabe, die es gibt, und 404 fuer eine, die es nicht gibt - der
+  // Unterschied zwischen den beiden Antworten IST die Auskunft, die diese
+  // Stelle verweigern soll. Eine private Aufgabe liess sich so ueber ihre
+  // blosse Kennung nachweisen, ohne sie je zu sehen. Jetzt beantwortet die
+  // Route jede Nutzlast auf eine unsichtbare Aufgabe gleich, und zwar mit
+  // derselben 404 wie fuer eine, die es nie gab.
+  let displayDoneBy = null;
+  if (isDisplayRequest(req)) {
+    if (!householdVisible(prev)) {
       return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
-    // Dieser Weg hat die Sichtbarkeit fuer Mitglieder nie gefragt - nur der
-    // Display-Zweig darunter tat es. Eine geratene id genuegte, um eine fremde
-    // private Aufgabe abzuhaken, zurueckzunehmen oder abzulegen, mit allem, was
-    // am Uebergang haengt: Punkte, Verlauf, Folgeinstanz. Die Pruefung steht
-    // VOR dem Display-Block und vor der Ablage-Abkuerzung, weil beide selbst
-    // antworten; dieselbe Regel wie PUT, /archive, /check und DELETE.
-    if (!rowVisible(db.get(), 'tasks', prev, req.authUserId || req.session.userId)) {
-      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     }
-
-    // EIN WANDTABLETT HAKT AB, UND ZWAR NUR DAS (#1209).
-    //
-    // Der Block steht VOR der Ablage-Abkuerzung darunter und vor allem
-    // anderen, weil er die Route fuer ein Display auf einen einzigen Uebergang
-    // verengt: nach 'done', fuer eine benannte Person, auf einer Aufgabe, die
-    // der ganze Haushalt sieht. Stuende er weiter unten, haette ein Tablett
-    // ueber `status: 'archived'` schon abgelegt, bevor irgendjemand fragt - die
-    // Abkuerzung antwortet selbst und kehrt nie zurueck.
-    //
-    // WARUM NUR NACH 'done' UND NICHT ZURUECK: das Zuruecknehmen storniert
-    // Punkte und verwirft die Folgeinstanz einer Serie. Das ist eine
-    // Korrektur, und Korrekturen bleiben beim Haushalt, nicht bei dem, der
-    // gerade an der Kuechenwand vorbeigeht. Das Ticket sagt es als Liste: zwei
-    // Handlungen, sonst nichts.
-    //
-    // WARUM DIE SICHTBARKEIT HIER NOCHMAL GEPRUEFT WIRD, obwohl die Liste sie
-    // schon zieht: die Liste ist eine Antwort, kein Riegel. Ein Display liest
-    // Aufgaben als sein eigenes Konto und sieht damit ohnehin nur
-    // `visibility = 'all'` - aber diese Route nimmt eine ID aus dem Pfad
-    // entgegen, und eine ID kann jeder hinschreiben. Ohne diese Zeile haekte
-    // ein Tablett die private Aufgabe eines Mitglieds ab, ohne sie je gesehen
-    // zu haben, und der Verlauf truege den Beweis.
-    //
-    // DIE ABSAGE IST 404 UND NICHT 403: eine unsichtbare Aufgabe existiert fuer
-    // dieses Geraet nicht, und ein 403 an genau dieser Stelle waere die
-    // Auskunft, dass es sie gibt.
-    //
-    // UND DESHALB STEHT DIE SICHTBARKEIT VOR DEM STATUS. Andersherum stand sie
-    // zuerst, und damit war die Zusicherung im Absatz darueber nur fuer
-    // `status: 'done'` eingeloest: ein Tablett, das `{"status":"open"}` auf eine
-    // geratene Kennung schickte, bekam 403 („darf nur abhaken") fuer eine
-    // Aufgabe, die es gibt, und 404 fuer eine, die es nicht gibt - der
-    // Unterschied zwischen den beiden Antworten IST die Auskunft, die diese
-    // Stelle verweigern soll. Eine private Aufgabe liess sich so ueber ihre
-    // blosse Kennung nachweisen, ohne sie je zu sehen. Jetzt beantwortet die
-    // Route jede Nutzlast auf eine unsichtbare Aufgabe gleich, und zwar mit
-    // derselben 404 wie fuer eine, die es nie gab.
-    let displayDoneBy = null;
-    if (isDisplayRequest(req)) {
-      if (!householdVisible(prev)) {
-        return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-      }
-      if (status !== 'done') {
-        return res.status(403).json({
-          error: 'A paired display can only tick a task off.',
-          code: 403,
-          reason: 'display_action',
-        });
-      }
-      const actor = displayActingPerson(req, req.body.done_by_user_id, 'tasks', { db: db.get() });
-      if (!actor.ok) {
-        return res.status(actor.status).json({ error: actor.error, code: actor.status, ...(actor.reason ? { reason: actor.reason } : {}) });
-      }
-      displayDoneBy = actor.userId;
-    }
-
-    // Ablegen ist kein Statuswechsel: kein Punkte-Storno, keine Serien-Bewegung,
-    // kein CalDAV-Push. Genau daran hing #688 - die Ablage überschrieb das 'done'
-    // und syncTaskRewards nahm die Gutschrift dafür wieder zurück.
-    if (status === ARCHIVE_STATUS) {
-      const archivedAt = setArchived(req.params.id, true);
-      return res.json({ data: { id: Number(req.params.id), status: prev.status, archived_at: archivedAt } });
-    }
-
-    if (completesForeignSeries(prev, status)) return res.status(409).json(FOREIGN_SERIES_ERROR);
-
-    if (reopensSettledVisit(db.get(), prev.id, prev.status, status) && !isAdminRequest(req)) {
-      return refuseAdmin(req, res);
-    }
-
-    // Benannt werden koennen nur Haushaltsmitglieder (#1207, DECISIONS 4) -
-    // dieselbe Grenze, die auch das Zuweisen zieht, und derselbe Fehlertext.
-    // Ein Gast oder eine Haushaltshilfe ist keine Person, der der Verlauf eine
-    // Erledigung zuschreiben darf, und der Punktestand erst recht nicht.
-    //
-    // `isHouseholdMember()` UND NICHT `newNonMembers()`. Die Listenfassung
-    // meldet ausdruecklich nur Konten, die es GIBT und die keine Mitglieder
-    // sind - ein geloeschtes oder erfundenes Konto laesst sie durch, weil jede
-    // Route dafuer ihre eigene Antwort hat (so steht es in ihrem Kommentar).
-    // Diese Route hatte keine: die ID lief weiter in den Fremdschluessel der
-    // neuen Spalte, `INSERT OR IGNORE` unterdrueckt FOREIGN-KEY-Verletzungen
-    // nicht, die ganze Transaktion rollte zurueck - und der Aufrufer bekam 500
-    // statt der zugesagten 400, waehrend sein Statuswechsel still ausblieb
-    // (Review Runde 1). Die Einzelfrage beantwortet beides auf einmal, und die
-    // Absage bleibt eine: wer nicht benannt werden kann, kann nicht benannt
-    // werden - ob er fehlt oder nur nicht dazugehoert, aendert daran nichts.
-    const doneByRaw = req.body.done_by_user_id;
-    const namesDoer = status === 'done' && prev.status !== 'done'
-      && doneByRaw != null && doneByRaw !== '';
-    // Ein Display hat seine Person oben schon geprueft, und zwar strenger
-    // (benannt sein ist dort Pflicht, das Modulrecht der Person kommt dazu).
-    // `namesDoer` bleibt trotzdem die Bedingung: hakt ein Tablett etwas ab, das
-    // schon 'done' ist, gibt es auch hier keinen Uebergang, an dem eine
-    // Erledigung haengen koennte - dieselbe stille Regel wie fuer Menschen.
-    const doneByUserId = displayDoneBy != null
-      ? (namesDoer ? displayDoneBy : null)
-      : (namesDoer ? Number(doneByRaw) : null);
-    if (displayDoneBy == null
-      && namesDoer && (!Number.isInteger(doneByUserId) || !isHouseholdMember(doneByUserId, { db: db.get() }))) {
-      return res.status(400).json({
-        error: Number.isInteger(doneByUserId) ? nonMemberMessage([doneByUserId]) : 'Invalid done_by_user_id.',
-        code: 400,
+    if (status !== 'done') {
+      return res.status(403).json({
+        error: 'A paired display can only tick a task off.',
+        code: 403,
+        reason: 'display_action',
       });
     }
+    const actor = displayActingPerson(req, req.body.done_by_user_id, 'tasks', { db: db.get() });
+    if (!actor.ok) {
+      return res.status(actor.status).json({ error: actor.error, code: actor.status, ...(actor.reason ? { reason: actor.reason } : {}) });
+    }
+    displayDoneBy = actor.userId;
 
     // Statuswechsel und die Serien-Bewegung, die daraus folgt, sind eine Einheit:
     // scheitert das Nachlegen oder das Zurücknehmen der Folgeinstanz, darf die
@@ -2975,29 +2822,29 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
     let spawned = false;
     let nextDueDate = null;
     db.get().transaction(() => {
-      db.get().prepare('UPDATE tasks SET status = ? WHERE id = ?').run(status, req.params.id);
+      db.get().prepare('UPDATE tasks SET status = ? WHERE id = ?').run(status, pathId(req));
       pending = markTodoOutbound('tasks', prev, { ...prev, status });
       pendingMicrosoft = markTaskOutbound(prev, { ...prev, status }, db.get());
 
-      syncHousekeepingPaymentStatus(db.get(), req.params.id, status);
+      syncHousekeepingPaymentStatus(db.get(), pathId(req), status);
       // Punkte-Gutschrift/Storno an den Aufgaben-Statuswechsel koppeln.
-      syncTaskRewards(db.get(), Number(req.params.id), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
+      syncTaskRewards(db.get(), pathId(req), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
       // Der Verlauf hängt am selben Übergang (#791). Dieser Weg trägt ihn
       // dreifach: Checkbox, Swipe und die Sammelaktion gehen alle hier durch.
-      syncTaskCompletion(db.get(), Number(req.params.id), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
+      syncTaskCompletion(db.get(), pathId(req), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
 
       // Zurückgenommenes Abhaken macht auch die Folgeinstanz rückgängig (#650).
       // Sonst stünde die beim Erledigen erzeugte nächste Instanz neben der wieder
       // geöffneten Aufgabe - die Serie sähe doppelt aus.
       if (prev.status === 'done' && status !== 'done') {
-        const queuedFollowup = discardRecurrenceFollowup(Number(req.params.id));
+        const queuedFollowup = discardRecurrenceFollowup(pathId(req));
         undone = queuedFollowup.caldav;
         undoneMicrosoft = queuedFollowup.microsoftTodo;
       }
 
       // Wiederkehrende Aufgabe: nächste Instanz erstellen wenn erledigt
       if (status === 'done' && prev.status !== 'done') {
-        spawned = spawnRecurrenceFollowup(db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id));
+        spawned = spawnRecurrenceFollowup(db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req)));
       }
       // Nach dem Spawn, in derselben Transaktion; die Regel steht im Helfer.
       nextDueDate = nextDueDateAfter(req, prev.id, prev.status, status);
@@ -3005,7 +2852,7 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
 
     res.json({
       data: {
-        id: Number(req.params.id), status, archived_at: prev.archived_at,
+        id: pathId(req), status, archived_at: prev.archived_at,
         next_due_date: nextDueDate,
       },
     });
@@ -3018,10 +2865,97 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
       }
       pushToMicrosoftTodo('Statuswechsel', microsoftSyncOptions);
     }
-  } catch (err) {
-    log.error('PATCH /:id/status error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
   }
+
+  // Ablegen ist kein Statuswechsel: kein Punkte-Storno, keine Serien-Bewegung,
+  // kein CalDAV-Push. Genau daran hing #688 - die Ablage überschrieb das 'done'
+  // und syncTaskRewards nahm die Gutschrift dafür wieder zurück.
+  if (status === ARCHIVE_STATUS) {
+    const archivedAt = setArchived(pathId(req), true);
+    return res.json({ data: { id: pathId(req), status: prev.status, archived_at: archivedAt } });
+  }
+
+  if (completesForeignSeries(prev, status)) return res.status(409).json(FOREIGN_SERIES_ERROR);
+
+  if (reopensSettledVisit(db.get(), prev.id, prev.status, status) && !isAdminRequest(req)) {
+    return refuseAdmin(req, res);
+  }
+
+  // Benannt werden koennen nur Haushaltsmitglieder (#1207, DECISIONS 4) -
+  // dieselbe Grenze, die auch das Zuweisen zieht, und derselbe Fehlertext.
+  // Ein Gast oder eine Haushaltshilfe ist keine Person, der der Verlauf eine
+  // Erledigung zuschreiben darf, und der Punktestand erst recht nicht.
+  //
+  // `isHouseholdMember()` UND NICHT `newNonMembers()`. Die Listenfassung
+  // meldet ausdruecklich nur Konten, die es GIBT und die keine Mitglieder
+  // sind - ein geloeschtes oder erfundenes Konto laesst sie durch, weil jede
+  // Route dafuer ihre eigene Antwort hat (so steht es in ihrem Kommentar).
+  // Diese Route hatte keine: die ID lief weiter in den Fremdschluessel der
+  // neuen Spalte, `INSERT OR IGNORE` unterdrueckt FOREIGN-KEY-Verletzungen
+  // nicht, die ganze Transaktion rollte zurueck - und der Aufrufer bekam 500
+  // statt der zugesagten 400, waehrend sein Statuswechsel still ausblieb
+  // (Review Runde 1). Die Einzelfrage beantwortet beides auf einmal, und die
+  // Absage bleibt eine: wer nicht benannt werden kann, kann nicht benannt
+  // werden - ob er fehlt oder nur nicht dazugehoert, aendert daran nichts.
+  const doneByRaw = req.body.done_by_user_id;
+  const namesDoer = status === 'done' && prev.status !== 'done'
+    && doneByRaw != null && doneByRaw !== '';
+  // Ein Display hat seine Person oben schon geprueft, und zwar strenger
+  // (benannt sein ist dort Pflicht, das Modulrecht der Person kommt dazu).
+  // `namesDoer` bleibt trotzdem die Bedingung: hakt ein Tablett etwas ab, das
+  // schon 'done' ist, gibt es auch hier keinen Uebergang, an dem eine
+  // Erledigung haengen koennte - dieselbe stille Regel wie fuer Menschen.
+  const doneByUserId = displayDoneBy != null
+    ? (namesDoer ? displayDoneBy : null)
+    : (namesDoer ? Number(doneByRaw) : null);
+  if (displayDoneBy == null && namesDoer && !isHouseholdMember(doneByUserId, { db: db.get() })) {
+    return res.status(400).json({ error: nonMemberMessage([doneByUserId]), code: 400 });
+  }
+
+  // Statuswechsel und die Serien-Bewegung, die daraus folgt, sind eine Einheit:
+  // scheitert das Nachlegen oder das Zurücknehmen der Folgeinstanz, darf die
+  // Aufgabe nicht trotzdem umgeschaltet zurückbleiben. Sonst endete die Serie
+  // still (kein Nachfolger) oder stünde doppelt da - genau die beiden Fehler,
+  // gegen die dieser Block gebaut ist. Der Outbound-Marker gehört mit hinein:
+  // ohne Statuswechsel gibt es auch nichts zu pushen.
+  let pending = false;
+  let undone  = 0;
+  let spawned = false;
+  let nextDueDate = null;
+  db.get().transaction(() => {
+    db.get().prepare('UPDATE tasks SET status = ? WHERE id = ?').run(status, pathId(req));
+    pending = markTodoOutbound('tasks', prev, { ...prev, status });
+
+    syncHousekeepingPaymentStatus(db.get(), pathId(req), status);
+    // Punkte-Gutschrift/Storno an den Aufgaben-Statuswechsel koppeln.
+    syncTaskRewards(db.get(), pathId(req), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
+    // Der Verlauf hängt am selben Übergang (#791). Dieser Weg trägt ihn
+    // dreifach: Checkbox, Swipe und die Sammelaktion gehen alle hier durch.
+    syncTaskCompletion(db.get(), pathId(req), prev.status, status, req.authUserId || req.session.userId, doneByUserId);
+
+    // Zurückgenommenes Abhaken macht auch die Folgeinstanz rückgängig (#650).
+    // Sonst stünde die beim Erledigen erzeugte nächste Instanz neben der wieder
+    // geöffneten Aufgabe - die Serie sähe doppelt aus.
+    if (prev.status === 'done' && status !== 'done') {
+      undone = discardRecurrenceFollowup(pathId(req));
+    }
+
+    // Wiederkehrende Aufgabe: nächste Instanz erstellen wenn erledigt
+    if (status === 'done' && prev.status !== 'done') {
+      spawned = spawnRecurrenceFollowup(db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req)));
+    }
+    // Nach dem Spawn, in derselben Transaktion; die Regel steht im Helfer.
+    nextDueDate = nextDueDateAfter(req, prev.id, prev.status, status);
+  })();
+
+  res.json({
+    data: {
+      id: pathId(req), status, archived_at: prev.archived_at,
+      next_due_date: nextDueDate,
+    },
+  });
+
+  if (pending || undone || spawned) pushToCalDAV('Statuswechsel');
 });
 
 // --------------------------------------------------------
@@ -3031,31 +2965,25 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
 // Response: { data: { id, status, archived_at } }
 // --------------------------------------------------------
 router.patch('/:id/archive', validateRequest(), (req, res) => {
-  try {
-    // Ganze Zeile statt id+status: die Sichtbarkeit und die Sperre stehen in
-    // Feldern, die die schmale Auswahl nicht mitbrachte.
-    const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
-    // Dieser Weg hat das nie geprueft - eine geratene id genuegte, um eine
-    // fremde private Aufgabe abzulegen (Muster aus #769).
-    if (!rowVisible(db.get(), 'tasks', task, req.authUserId || req.session.userId)) {
-      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    }
-    // Ablegen nimmt die Aufgabe allen aus der Ansicht (#830).
-    if (!mayEditTaskDefinition(task, req)) return res.status(403).json(LOCKED_ERROR);
-
-    if (req.body.archived !== undefined && typeof req.body.archived !== 'boolean')
-      return res.status(400).json({ error: 'archived must be a boolean.', code: 400 });
-
-    // Der Status bleibt unangetastet - eine zurückgeholte Aufgabe steht wieder
-    // genau dort, wo sie beim Ablegen stand.
-    const archivedAt = setArchived(task.id, req.body.archived !== false);
-    res.json({ data: { id: task.id, status: task.status, archived_at: archivedAt } });
-  } catch (err) {
-    log.error('PATCH /:id/archive error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+  // Ganze Zeile statt id+status: die Sichtbarkeit und die Sperre stehen in
+  // Feldern, die die schmale Auswahl nicht mitbrachte.
+  const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req));
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
+  // Dieser Weg hat das nie geprueft - eine geratene id genuegte, um eine
+  // fremde private Aufgabe abzulegen (Muster aus #769).
+  if (!rowVisible(db.get(), 'tasks', task, req.authUserId || req.session.userId)) {
+    return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
   }
+  // Ablegen nimmt die Aufgabe allen aus der Ansicht (#830).
+  if (!mayEditTaskDefinition(task, req)) return res.status(403).json(LOCKED_ERROR);
+  // `archived` ist ein Boolean oder fehlt: das prueft das Schema der Operation
+  // (#2810, TaskArchiveInput), bevor der Handler laeuft.
+
+  // Der Status bleibt unangetastet - eine zurückgeholte Aufgabe steht wieder
+  // genau dort, wo sie beim Ablegen stand.
+  const archivedAt = setArchived(task.id, req.body.archived !== false);
+  res.json({ data: { id: task.id, status: task.status, archived_at: archivedAt } });
 });
 
 /**
@@ -3087,53 +3015,45 @@ router.patch('/:id/archive', validateRequest(), (req, res) => {
  * Response: { data: { id, description } } | 409 { code: 409, reason }
  */
 router.patch('/:id/check', validateRequest(), (req, res) => {
-  try {
-    const id   = parseInt(req.params.id, 10);
-    const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(id);
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
-    if (!rowVisible(db.get(), 'tasks', task, req.authUserId || req.session.userId)) {
-      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    }
-
-    const { line, checked, expect } = req.body;
-    if (!Number.isInteger(line) || line < 0)
-      return res.status(400).json({ error: 'Invalid line number.', code: 400 });
-    if (typeof checked !== 'boolean')
-      return res.status(400).json({ error: 'Invalid state.', code: 400 });
-    if (expect !== undefined && expect !== null && typeof expect !== 'string')
-      return res.status(400).json({ error: 'Invalid line check.', code: 400 });
-
-    const result = toggleChecklistLine(task.description, line, checked, expect);
-    if (!result.ok) {
-      return res.status(409).json({
-        error: 'The task has changed in the meantime.',
-        code:  409,
-        reason: result.reason,
-      });
-    }
-
-    // `changed: false` heißt, der Punkt stand schon so - dann bleibt die Zeile
-    // unangetastet, sonst zöge ein folgenloser Tap `updated_at` hoch und
-    // meldete der CalDAV-Gegenstelle eine Änderung, die keine ist.
-    let pending = false;
-    if (result.changed) {
-      db.get().transaction(() => {
-        db.get().prepare('UPDATE tasks SET description = ? WHERE id = ?').run(result.content, id);
-        // Die Beschreibung ist ein gespiegeltes Feld: ohne diesen Marker bliebe
-        // ein Haken auf einer CalDAV-Aufgabe lokal und der nächste Inbound
-        // überschriebe ihn wieder.
-        pending = markTodoOutbound('tasks', task, { ...task, description: result.content });
-      })();
-    }
-
-    res.json({ data: { id, description: result.content } });
-
-    if (pending) pushToCalDAV('Checklisten-Haken');
-  } catch (err) {
-    log.error('PATCH /:id/check error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+  const id   = pathId(req);
+  const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
+  if (!rowVisible(db.get(), 'tasks', task, req.authUserId || req.session.userId)) {
+    return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
   }
+
+  // `line` (Ganzzahl >= 0), `checked` (Boolean) und `expect` (Text oder null)
+  // prueft das Schema der Operation, bevor der Handler laeuft (#2810,
+  // TaskCheckInput); toggleChecklistLine prueft die Zeile ohnehin selbst.
+  const { line, checked, expect } = req.body;
+
+  const result = toggleChecklistLine(task.description, line, checked, expect);
+  if (!result.ok) {
+    return res.status(409).json({
+      error: 'The task has changed in the meantime.',
+      code:  409,
+      reason: result.reason,
+    });
+  }
+
+  // `changed: false` heißt, der Punkt stand schon so - dann bleibt die Zeile
+  // unangetastet, sonst zöge ein folgenloser Tap `updated_at` hoch und
+  // meldete der CalDAV-Gegenstelle eine Änderung, die keine ist.
+  let pending = false;
+  if (result.changed) {
+    db.get().transaction(() => {
+      db.get().prepare('UPDATE tasks SET description = ? WHERE id = ?').run(result.content, id);
+      // Die Beschreibung ist ein gespiegeltes Feld: ohne diesen Marker bliebe
+      // ein Haken auf einer CalDAV-Aufgabe lokal und der nächste Inbound
+      // überschriebe ihn wieder.
+      pending = markTodoOutbound('tasks', task, { ...task, description: result.content });
+    })();
+  }
+
+  res.json({ data: { id, description: result.content } });
+
+  if (pending) pushToCalDAV('Checklisten-Haken');
 });
 
 // --------------------------------------------------------
@@ -3142,12 +3062,11 @@ router.patch('/:id/check', validateRequest(), (req, res) => {
 // Response: { ok: true }
 // --------------------------------------------------------
 router.delete('/:id', validateRequest(), (req, res) => {
-  try {
     // Vor dem DELETE vormerken (#617): danach sind UID und Objekt-URL weg. Die
     // per CASCADE mitgelöschten Unteraufgaben gehören dazu - eine gespiegelte
     // Aufgabe kann lokal welche bekommen haben, und die stammen dann selbst aus
     // keiner Liste, aber der Fall kostet nichts.
-    const victim = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+    const victim = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req));
     if (!victim) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     // 404 statt 403: ob es die Aufgabe gibt, ist selbst schon eine Auskunft.
     if (!rowVisible(db.get(), 'tasks', victim, req.authUserId || req.session.userId)) {
@@ -3160,7 +3079,7 @@ router.delete('/:id', validateRequest(), (req, res) => {
       `SELECT * FROM tasks
         WHERE (id = ? OR parent_task_id = ?)
           AND external_source IN ('caldav', 'microsoft_todo')`
-    ).all(req.params.id, req.params.id);
+    ).all(pathId(req), pathId(req));
     const queuedCalDav = doomed.reduce(
       (n, row) => n + (queueTodoDeletion('tasks', row) ? 1 : 0), 0,
     );
@@ -3168,17 +3087,13 @@ router.delete('/:id', validateRequest(), (req, res) => {
       (n, row) => n + (queueTaskDeletion(row) ? 1 : 0), 0,
     );
 
-    const result = db.get().prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
+    const result = db.get().prepare('DELETE FROM tasks WHERE id = ?').run(pathId(req));
     if (result.changes === 0)
       return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     res.json({ ok: true });
 
     if (queuedCalDav) pushToCalDAV('Löschung');
     if (queuedMicrosoft) pushToMicrosoftTodo('Löschung');
-  } catch (err) {
-    log.error('DELETE /:id error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
 });
 
 // --------------------------------------------------------
@@ -3244,38 +3159,28 @@ function loadTaskDocuments(taskId, viewer) {
 // display, and seriesHistory applies the same rule to every earlier instance.
 // --------------------------------------------------------
 router.get('/:id/completions', validateRequest(), (req, res) => {
-  try {
-    const reader = taskReader(req);
-    const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-    if (!taskRowVisible(db.get(), reader, task)) {
-      return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    }
-    res.json({ data: seriesHistory(db.get(), { reader, taskId: Number(req.params.id), limit: req.query.limit }) });
-  } catch (err) {
-    log.error('GET /:id/completions error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+  const reader = taskReader(req);
+  const task = db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req));
+  if (!taskRowVisible(db.get(), reader, task)) {
+    return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
   }
+  res.json({ data: seriesHistory(db.get(), { reader, taskId: pathId(req), limit: req.query.limit }) });
 });
 
 // GET /api/v1/tasks/:id/documents → { data: LinkedDocument[] }
 router.get('/:id/documents', validateRequest(), (req, res) => {
-  try {
-    // A paired display asks under the wall rule (taskReader): a task the whole
-    // household does not see answers 404 like an unknown id, before the 403 below.
-    const task = findReadableTask(req.params.id, taskReader(req));
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    // Die Route liefert nur Dokumente: ohne Leserecht dort dieselbe Antwort,
-    // die der Pfad-Guard vor /documents gaebe (#1358). Erst nach der Aufgabe
-    // gefragt, damit eine unsichtbare Aufgabe weiter 404 bleibt.
-    const viewer = documentViewer(req);
-    if (!viewer.readsDocuments) {
-      return res.status(403).json({ error: 'Reading linked documents requires access to documents.', code: 403, reason: 'cross_module_access' });
-    }
-    res.json({ data: loadTaskDocuments(task.id, viewer) });
-  } catch (err) {
-    log.error('GET /:id/documents error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+  // A paired display asks under the wall rule (taskReader): a task the whole
+  // household does not see answers 404 like an unknown id, before the 403 below.
+  const task = findReadableTask(pathId(req), taskReader(req));
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  // Die Route liefert nur Dokumente: ohne Leserecht dort dieselbe Antwort,
+  // die der Pfad-Guard vor /documents gaebe (#1358). Erst nach der Aufgabe
+  // gefragt, damit eine unsichtbare Aufgabe weiter 404 bleibt.
+  const viewer = documentViewer(req);
+  if (!viewer.readsDocuments) {
+    return res.status(403).json({ error: 'Reading linked documents requires access to documents.', code: 403, reason: 'cross_module_access' });
   }
+  res.json({ data: loadTaskDocuments(task.id, viewer) });
 });
 
 // PUT /api/v1/tasks/:id/documents  Body: { document_ids: number[] }
@@ -3285,7 +3190,7 @@ router.get('/:id/documents', validateRequest(), (req, res) => {
 router.put('/:id/documents', validateRequest(), (req, res) => {
   try {
     const me = req.authUserId || req.session.userId;
-    const task = findVisibleTask(req.params.id, me);
+    const task = findVisibleTask(pathId(req), me);
     if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     // Angehaengte Dokumente sind Teil der Anweisung - die Anleitung, das
     // Formular, der Zettel, auf den die Aufgabe verweist (#830).
@@ -3317,8 +3222,7 @@ router.put('/:id/documents', validateRequest(), (req, res) => {
   } catch (err) {
     if (sendDocumentDeletionConflict(res, err)) return;
     if (sendDocumentLinkRefusal(res, err)) return;
-    log.error('PUT /:id/documents error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
+    throw err;
   }
 });
 
@@ -3409,14 +3313,14 @@ const COMMENT_NOT_YOURS = { error: 'Not authorized.', code: 403 };
 
 function commentForWrite(req, { allowAdmin = false } = {}) {
   const me = req.authUserId || req.session.userId;
-  const found = findVisibleTask(req.params.id, me);
+  const found = findVisibleTask(pathId(req), me);
   if (!found) return { refusal: COMMENT_TASK_GONE };
   // Mit Titel, weil eine Erwaehnung beim Nachbessern dieselbe Meldung schickt
   // wie beim Schreiben - und die nennt die Aufgabe.
   const task = db.get().prepare('SELECT id, title FROM tasks WHERE id = ?').get(found.id);
 
   const row = db.get().prepare('SELECT * FROM task_comments WHERE id = ? AND task_id = ?')
-    .get(req.params.commentId, task.id);
+    .get(pathId(req, 'commentId'), task.id);
   if (!row) return { refusal: COMMENT_GONE };
 
   const mayWrite = row.user_id === me || (allowAdmin && isAdminRequest(req));
@@ -3426,91 +3330,71 @@ function commentForWrite(req, { allowAdmin = false } = {}) {
 
 // GET /api/v1/tasks/:id/comments → { data: Comment[] }
 router.get('/:id/comments', validateRequest(), (req, res) => {
-  try {
-    // A paired display reads the comments under the wall rule (taskReader).
-    const task = findReadableTask(req.params.id, taskReader(req));
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
-    res.json({ data: loadTaskComments(task.id) });
-  } catch (err) {
-    log.error('GET /:id/comments error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  // A paired display reads the comments under the wall rule (taskReader).
+  const task = findReadableTask(pathId(req), taskReader(req));
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  res.json({ data: loadTaskComments(task.id) });
 });
 
 // POST /api/v1/tasks/:id/comments  Body: { comment }
 router.post('/:id/comments', validateRequest(), (req, res) => {
-  try {
-    const me = req.authUserId || req.session.userId;
-    const task = db.get().prepare(`
-      SELECT t.id, t.title FROM tasks t
-      WHERE t.id = ? AND ${visibleWhere('tasks', 't', '?')}
-    `).get(req.params.id, me, me);
-    if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
+  const me = req.authUserId || req.session.userId;
+  const task = db.get().prepare(`
+    SELECT t.id, t.title FROM tasks t
+    WHERE t.id = ? AND ${visibleWhere('tasks', 't', '?')}
+  `).get(pathId(req), me, me);
+  if (!task) return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
 
-    // `v.str` trimmt und weist einen Kommentar aus lauter Leerzeichen ab.
-    const comment = v.str(req.body.comment, 'comment', { max: v.MAX_TEXT, required: true });
-    if (comment.error) return res.status(400).json({ error: comment.error, code: 400 });
+  // `v.str` trimmt und weist einen Kommentar aus lauter Leerzeichen ab.
+  const comment = v.str(req.body.comment, 'comment', { max: v.MAX_TEXT, required: true });
+  if (comment.error) return res.status(400).json({ error: comment.error, code: 400 });
 
-    const result = db.get().prepare(
-      'INSERT INTO task_comments (task_id, user_id, comment) VALUES (?, ?, ?)'
-    ).run(task.id, me, comment.value);
+  const result = db.get().prepare(
+    'INSERT INTO task_comments (task_id, user_id, comment) VALUES (?, ?, ?)'
+  ).run(task.id, me, comment.value);
 
-    const row = db.get().prepare(`
-      SELECT c.id, c.task_id, c.user_id, c.comment, c.created_at, c.updated_at,
-             u.display_name AS author_name, u.avatar_color AS author_color
-      FROM task_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.id = ?
-    `).get(result.lastInsertRowid);
+  const row = db.get().prepare(`
+    SELECT c.id, c.task_id, c.user_id, c.comment, c.created_at, c.updated_at,
+           u.display_name AS author_name, u.avatar_color AS author_color
+    FROM task_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.id = ?
+  `).get(result.lastInsertRowid);
 
-    res.status(201).json({ data: row });
-    notifyMentions(task, row.comment, me);
-  } catch (err) {
-    log.error('POST /:id/comments error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.status(201).json({ data: row });
+  notifyMentions(task, row.comment, me);
 });
 
 // PATCH /api/v1/tasks/:id/comments/:commentId  Body: { comment }
 router.patch('/:id/comments/:commentId', validateRequest(), (req, res) => {
-  try {
-    const found = commentForWrite(req);
-    if (found.refusal) return res.status(found.refusal.code).json(found.refusal);
+  const found = commentForWrite(req);
+  if (found.refusal) return res.status(found.refusal.code).json(found.refusal);
 
-    const comment = v.str(req.body.comment, 'comment', { max: v.MAX_TEXT, required: true });
-    if (comment.error) return res.status(400).json({ error: comment.error, code: 400 });
+  const comment = v.str(req.body.comment, 'comment', { max: v.MAX_TEXT, required: true });
+  if (comment.error) return res.status(400).json({ error: comment.error, code: 400 });
 
-    db.get().prepare(`
-      UPDATE task_comments
-         SET comment = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-       WHERE id = ?
-    `).run(comment.value, found.row.id);
+  db.get().prepare(`
+    UPDATE task_comments
+       SET comment = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     WHERE id = ?
+  `).run(comment.value, found.row.id);
 
-    const row = db.get().prepare(`
-      SELECT c.id, c.task_id, c.user_id, c.comment, c.created_at, c.updated_at,
-             u.display_name AS author_name, u.avatar_color AS author_color
-      FROM task_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.id = ?
-    `).get(found.row.id);
-    res.json({ data: row });
-    // Wer beim Korrigieren jemanden dazuholt, meint ihn genauso wie beim
-    // Schreiben - ohne diesen Aufruf staende der Name farbig da und niemand
-    // erfuehre davon.
-    notifyMentions(found.task, row.comment, found.me, found.row.comment);
-  } catch (err) {
-    log.error('PATCH /:id/comments/:commentId error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const row = db.get().prepare(`
+    SELECT c.id, c.task_id, c.user_id, c.comment, c.created_at, c.updated_at,
+           u.display_name AS author_name, u.avatar_color AS author_color
+    FROM task_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.id = ?
+  `).get(found.row.id);
+  res.json({ data: row });
+  // Wer beim Korrigieren jemanden dazuholt, meint ihn genauso wie beim
+  // Schreiben - ohne diesen Aufruf staende der Name farbig da und niemand
+  // erfuehre davon.
+  notifyMentions(found.task, row.comment, found.me, found.row.comment);
 });
 
 // DELETE /api/v1/tasks/:id/comments/:commentId
 router.delete('/:id/comments/:commentId', validateRequest(), (req, res) => {
-  try {
-    const found = commentForWrite(req, { allowAdmin: true });
-    if (found.refusal) return res.status(found.refusal.code).json(found.refusal);
-    db.get().prepare('DELETE FROM task_comments WHERE id = ?').run(found.row.id);
-    res.json({ data: { id: found.row.id } });
-  } catch (err) {
-    log.error('DELETE /:id/comments/:commentId error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const found = commentForWrite(req, { allowAdmin: true });
+  if (found.refusal) return res.status(found.refusal.code).json(found.refusal);
+  db.get().prepare('DELETE FROM task_comments WHERE id = ?').run(found.row.id);
+  res.json({ data: { id: found.row.id } });
 });
 
 // --------------------------------------------------------
@@ -3519,27 +3403,22 @@ router.delete('/:id/comments/:commentId', validateRequest(), (req, res) => {
 // Response: { users, priorities, statuses, categories, tags }
 // --------------------------------------------------------
 router.get('/meta/options', validateRequest(), (req, res) => {
-  try {
-    const users = db.get().prepare(
-      `SELECT u.id, u.display_name, u.avatar_color, ${memberPositionSql('u')} AS sort_order FROM users u
-       WHERE ${householdMemberSql('u')}
-       ORDER BY ${memberOrderSql('u')}`
-    ).all();
-    res.json({
-      users,
-      priorities: VALID_PRIORITIES,
-      statuses: VALID_STATUSES,
-      categories: loadTaskCategories(),
-      // Sichtbare Tags für Filterleiste und Vorschläge - beim Seitenaufbau
-      // mitgeliefert, damit dafür kein zweiter Aufruf nötig ist (#586).
-      // A paired display gets them under the wall rule (taskReader), like GET /tags.
-      tags: allTags(db.get(), null, { reader: taskReader(req) }),
-      default_points: defaultTaskPoints(),
-    });
-  } catch (err) {
-    log.error('GET /meta/options error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const users = db.get().prepare(
+    `SELECT u.id, u.display_name, u.avatar_color, ${memberPositionSql('u')} AS sort_order FROM users u
+     WHERE ${householdMemberSql('u')}
+     ORDER BY ${memberOrderSql('u')}`
+  ).all();
+  res.json({
+    users,
+    priorities: VALID_PRIORITIES,
+    statuses: VALID_STATUSES,
+    categories: loadTaskCategories(),
+    // Sichtbare Tags für Filterleiste und Vorschläge - beim Seitenaufbau
+    // mitgeliefert, damit dafür kein zweiter Aufruf nötig ist (#586).
+    // A paired display gets them under the wall rule (taskReader), like GET /tags.
+    tags: allTags(db.get(), null, { reader: taskReader(req) }),
+    default_points: defaultTaskPoints(),
+  });
 });
 
 // --------------------------------------------------------
@@ -3551,17 +3430,12 @@ router.get('/meta/options', validateRequest(), (req, res) => {
 // Wie viele nicht erledigte Hauptaufgaben stehen exakt auf diesem Punktwert?
 // Vorschau für die Einstellungsseite, bevor sie den Wechsel anbietet — deshalb
 // dasselbe Admin-Gate wie beim Setzen des Standards und beim Nachziehen.
+// `points` ist Pflicht und eine Ganzzahl von 0 bis TASK_MAX_POINTS, in Ziffern
+// geschrieben: das prueft das Schema der Operation (#2810), bevor der Handler
+// laeuft.
 router.get('/points/affected', requireAdmin, validateRequest(), (req, res) => {
-  try {
-    const points = Number(req.query.points);
-    if (!Number.isInteger(points) || points < 0 || points > MAX_POINTS) {
-      return res.status(400).json({ error: `points must be an integer between 0 and ${MAX_POINTS}`, code: 400 });
-    }
-    res.json({ data: { count: countRebasableTasks(points) } });
-  } catch (err) {
-    log.error('GET /points/affected error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  const points = Number(req.query.points);
+  res.json({ data: { count: countRebasableTasks(points) } });
 });
 
 // POST /api/v1/tasks/points/rebase  Body: { from, to } → { data: { updated } }
@@ -3570,31 +3444,22 @@ router.get('/points/affected', requireAdmin, validateRequest(), (req, res) => {
 // bestimmt statt über ein verstecktes Flag: eine Aufgabe, der jemand von Hand
 // exakt den alten Standardwert gegeben hat, wandert deshalb mit. Die Anzahl
 // steht vorab im Bestätigungsdialog, der Wechsel ist also nie verdeckt.
+//
+// `from` und `to` sind Pflicht und Ganzzahlen bis TASK_MAX_POINTS, `from` ab 1:
+// 0 als Quelle würde jede punktelose Aufgabe erfassen - das ist kein „nutzt
+// noch den Standard", sondern schlicht „hat keine Punkte". Beides prueft das
+// Schema der Operation (#2810, TaskPointsRebaseInput), bevor der Handler laeuft.
 router.post('/points/rebase', requireAdmin, validateRequest(), (req, res) => {
-  try {
-    const from = Number(req.body.from);
-    const to   = Number(req.body.to);
-    const inRange = (n) => Number.isInteger(n) && n >= 0 && n <= MAX_POINTS;
-    if (!inRange(from) || !inRange(to)) {
-      return res.status(400).json({ error: `from and to must be integers between 0 and ${MAX_POINTS}`, code: 400 });
-    }
-    // 0 als Quelle würde jede punktelose Aufgabe erfassen — das ist kein
-    // „nutzt noch den Standard", sondern schlicht „hat keine Punkte".
-    if (from === 0) {
-      return res.status(400).json({ error: 'from must be greater than 0.', code: 400 });
-    }
-    if (from === to) return res.json({ data: { updated: 0 } });
+  const from = Number(req.body.from);
+  const to   = Number(req.body.to);
+  if (from === to) return res.json({ data: { updated: 0 } });
 
-    const result = db.get().prepare(`
-      UPDATE tasks SET points = ?
-      WHERE points = ? AND parent_task_id IS NULL AND status != ?
-    `).run(to, from, REBASE_EXCLUDED_STATUS);
+  const result = db.get().prepare(`
+    UPDATE tasks SET points = ?
+    WHERE points = ? AND parent_task_id IS NULL AND status != ?
+  `).run(to, from, REBASE_EXCLUDED_STATUS);
 
-    res.json({ data: { updated: result.changes } });
-  } catch (err) {
-    log.error('POST /points/rebase error:', err);
-    res.status(500).json({ error: 'Internal server error.', code: 500 });
-  }
+  res.json({ data: { updated: result.changes } });
 });
 
 export default router;
