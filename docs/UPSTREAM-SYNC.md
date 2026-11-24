@@ -22,30 +22,30 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-11-16 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `8f6e254412bc8291a5c2a5626eb1576d74a30356`. The selective
-integration incorporated all 49 upstream commits since the previous checkpoint
-and was validated at integration commit `28ae2da6b`, then fast-forwarded into
-`custom` and pushed after the explicit operator authorization required by the
-sync skill.
+Last verified: **2026-11-24 UTC**. Local `main` is fast-forwarded to
+`upstream/main` at `40a3f13e4154ae057d08dfe4d027d69188439c63`. The selective
+integration started from `custom` at `3c995cb482101fab70ca1814b82c1b9c0950eb59`,
+reviewed and adopted all 33 upstream commits after the semantic baseline
+`17171ed1a`, and reached code integration commit `d20da6a2f` before this
+documentation update.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `8f6e254412bc8291a5c2a5626eb1576d74a30356` | Local upstream-compatible baseline matches the current upstream tip. |
-| `custom` | `2acd324c0` plus this delivery-status note | Product branch after integration and the automatic image-trigger fix. |
-| `origin/main`, `origin/custom` before image recovery | `8f6e254412bc8291a5c2a5626eb1576d74a30356` / `2acd324c0761027e74d547e4f5871371a44dfdbf` | Verified with Git over SSH before the maintainer restored workflow execution. |
-| temporary integration | removed | Fast-forwarded into `custom` and removed after push verification. |
+| `main`, `upstream/main` | `40a3f13e4154ae057d08dfe4d027d69188439c63` | Local upstream-compatible baseline matches the current upstream tip. |
+| `custom` | fast-forward target includes `d20da6a2f` and this record | Product branch after the selective integration; it is not pushed by this run. |
+| `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
+| temporary integration | removed after fast-forward | Used only to review and validate the 33 upstream commits. |
 
-The integration includes every upstream commit through `8f6e254`, including
-the permission/authorization registry, search visibility, backup settings,
-display-device and calendar read rules, release `v2.91.0`, and localization
-fixes. It preserves the custom task-list and Microsoft To Do paths,
-bidirectional Outlook behavior, Google/CalDAV/ICS provider contracts, local
-calendar display customization, notification ownership, inventory/assets,
-dashboard widgets, device pairing, and split-guest boundaries. The conflict
-repairs also retain the custom EXDATE creator/admin boundary, restore shared
-reminder/countdown authorization plumbing, and keep reduced dashboard fixtures
-valid for the upstream Outlook source projection.
+The integration includes every upstream commit through `40a3f13`, including
+the API validation groups, password-hashing documentation, feed/OpenAPI
+validation, MCP refusal fields, and validator relocation. It preserves the
+custom task-list and Microsoft To Do paths, bidirectional Outlook behavior,
+Google/CalDAV/ICS provider contracts, local calendar display customization,
+notification ownership, inventory/assets, dashboard widgets, device pairing,
+and split-guest boundaries. The overlap repairs also retain the custom
+Outlook `syncStartDate` patch, add validation to the custom task/calendar
+routes, and keep their named OpenAPI request schemas and account errors
+consistent with the handlers.
 
 The upstream recipes and split-expense migration definitions were appended as
 local migrations 290 and 291; released custom migrations remain in their
@@ -54,33 +54,27 @@ picker, account labels, complete locale key set, Pantry product semantics, and
 the notification fetch guard were all reconciled and validated.
 
 Focused validation was run as requested; the full `npm test` suite was not
-run. Passing groups include preferences routes (93), settings registry (448),
-calendar routes (188), reminders routes (36), reminder-target visibility (34),
-visibility matrix (108), authorization rows (35), admin gates (163),
-dashboard (191), local calendars (37), calendar exceptions (9), authorization
-actor/modules/care (26/15/20), settings admin gate (4), migration append-only
-(1), schema mirror (1), and OpenAPI structure/coverage (1/1). `git diff --check`,
-JSON parsing, JavaScript syntax checks, and version consistency also passed.
-Product-specific behavior remains authoritative on `custom`; the full list is
-maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
+run. The affected groups passed: request coverage (8), calendar providers
+(15), calendar core (14), tasks (16), preferences (14), feeds (26), OpenAPI
+structure (24), AJV (5), OpenAPI coverage (3), and OpenAPI reasons (5), in
+addition to the earlier health validation (27). `git diff --check`, JavaScript
+syntax checks, and package/lock version consistency also passed. The password
+hash test remains environment-blocked on this runner's Node `v22.23.2`, which
+does not expose `crypto.argon2`; the package requires Node `^24.12.0 || >=26.0.0`
+and the container image uses Node 24. No code change was made to hide that
+runtime mismatch. Product-specific behavior remains authoritative on `custom`;
+the full list is maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
 
 ## Image publication and verification
 
-Verified on 2026-11-16: Git pushes to `origin/custom` succeed, and the image
-workflow listens to every `custom` push without a path filter. The
-[repository Actions page](https://github.com/mingzhao2019/yuvomi/actions)
-reported that workflows on this fork were suspended because of the scale of
-GitHub Actions usage. No workflow run was created for `2acd324c0`, even though
-the workflow API reported `active`. The maintainer subsequently re-enabled
-workflows, and a fresh read of the Actions page confirmed that the suspension
-notice had disappeared.
+No Git push, deployment, permission change, or image publication was performed
+in this synchronization. The remote state is therefore unchanged.
 
-After each authorized delivery, verify that a new image workflow run has
-event `push`, branch `custom`, and the exact pushed commit SHA. A successful
-Git push or an `active` workflow alone does not prove that the image was
-rebuilt; image publication is successful only when that run completes with
-conclusion `success`. If this platform suspension recurs, a maintainer must
-restore workflow execution; repeated pushes or YAML edits cannot lift it.
+After a separately authorized delivery, verify that a new image workflow run
+has event `push`, branch `custom`, and the exact pushed commit SHA. A
+successful Git push or an `active` workflow alone does not prove that the image
+was rebuilt; image publication is successful only when that run completes with
+conclusion `success`.
 
 ## Custom boundaries to preserve
 
