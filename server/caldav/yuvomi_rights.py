@@ -8,7 +8,7 @@ from yuvomi_storage import _request
 class Rights(BaseRights):
     """Ask the Node adapter for Radicale's collection permissions."""
 
-    def authorization(self, user, path, *args, **kwargs):
+    def authorization(self, user, user_groups, path, *args, **kwargs):
         try:
             payload = _request(
                 "GET",
