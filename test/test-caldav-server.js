@@ -69,13 +69,20 @@ test('keeps client profiles versioned and observation-only', () => {
 });
 
 test('normalizes the adapter profile context without enabling a semantic fork', () => {
-  const apple = profiles.caldavClientProfileContext({ id: 'apple', registryVersion: 999 });
+  const apple = profiles.caldavClientProfileContext({
+    id: 'apple',
+    registryVersion: profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION,
+  });
+  const stale = profiles.caldavClientProfileContext('apple', 999);
   const unknown = profiles.caldavClientProfileContext('untrusted-client');
   const applePolicy = profiles.caldavClientProfilePolicy(apple);
   const genericPolicy = profiles.caldavClientProfilePolicy(unknown);
 
   assert.equal(apple.id, 'apple');
   assert.equal(apple.registryVersion, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
+  assert.equal(apple.profileVersionCompatible, true);
+  assert.equal(stale.id, 'generic');
+  assert.equal(stale.profileVersionCompatible, false);
   assert.equal(unknown.id, 'generic');
   assert.equal(applePolicy.preserveClientWireFields, true);
   assert.equal(applePolicy.preserveUnknownProperties, true);

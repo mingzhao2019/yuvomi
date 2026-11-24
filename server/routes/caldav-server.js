@@ -256,6 +256,7 @@ function internalRequest(req, res, next) {
   req.caldavInternalPrincipal = principal;
   req.caldavInternalProfileContext = caldavClientProfileContext(
     String(req.headers['x-yuvomi-client-profile'] || 'generic').slice(0, 40),
+    String(req.headers['x-yuvomi-client-profile-version'] || '').slice(0, 20),
   );
   req.caldavInternalProfile = req.caldavInternalProfileContext.id;
   req.caldavInternalProfileVersion = String(req.caldavInternalProfileContext.registryVersion);

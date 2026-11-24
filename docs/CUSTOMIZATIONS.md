@@ -213,8 +213,9 @@
   Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、Dida/TickTick、飞书和其他 Android
   客户端不能改变 RFC 规则本身。按年/隔年重复、时区、例外、VALARM、VTODO 完成状态必须先
   有真实请求样本和兼容性测试再增加分叉。Radicale 传到 Node 的 profile 已在权限、集合、
-  对象读写、MOVE、DELETE 和 sync-token 入口统一归一化；当前表示策略对所有 profile 保留
-  客户端 wire 字段和未知属性，注册 profile 本身不会启用语义分叉。
+  对象读写、MOVE、DELETE 和 sync-token 入口统一归一化；registry version 不匹配时降级为
+  `generic`。当前表示策略对所有 profile 保留客户端 wire 字段和未知属性，注册 profile
+  本身不会启用语义分叉。
 - 当前已支持通过 MKCALENDAR 创建本地 VEVENT/VTODO 集合，并通过原生 MOVE 在兼容集合间
   改名/移动对象；客户端路径与数据库 ID 由迁移
   295 的映射表隔离，迁移 297 记录逐 occurrence 完成历史，PROPPATCH 可更新集合显示名和

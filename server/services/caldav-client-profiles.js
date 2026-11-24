@@ -73,11 +73,20 @@ export function caldavClientProfileInfo(value) {
  * other request credential.  A future representation fork must be registered
  * here and covered by a replayable fixture before it can affect wire output.
  */
-export function caldavClientProfileContext(value) {
-  const supplied = value && typeof value === 'object' ? value.id : value;
-  const info = caldavClientProfileInfo(supplied);
+export function caldavClientProfileContext(value, version = null) {
+  const objectValue = value && typeof value === 'object' ? value : null;
+  const supplied = objectValue ? objectValue.id : value;
+  const versionCandidate = version ?? objectValue?.requestedRegistryVersion ?? objectValue?.registryVersion;
+  const requestedRegistryVersion = versionCandidate == null || versionCandidate === ''
+    ? CALDAV_CLIENT_PROFILE_REGISTRY_VERSION
+    : Number(versionCandidate);
+  const profileVersionCompatible = Number.isSafeInteger(requestedRegistryVersion)
+    && requestedRegistryVersion === CALDAV_CLIENT_PROFILE_REGISTRY_VERSION;
+  const info = caldavClientProfileInfo(profileVersionCompatible ? supplied : 'generic');
   return Object.freeze({
     ...info,
+    requestedRegistryVersion,
+    profileVersionCompatible,
     representationForks: Object.freeze([...info.representationForks]),
   });
 }

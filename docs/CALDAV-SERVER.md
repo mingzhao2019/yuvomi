@@ -133,7 +133,8 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
   及注册表版本会经 Radicale 认证插件传入 Node 适配器。Node 存储层在权限、集合、对象
   读写、MOVE、DELETE 和 sync-token 入口统一接收不可变的 profile context；当前 policy 对所有
   profile 保留客户端原始 wire 字段和未知属性，但不改变权限、重复规则或完成语义。未知或
-  伪造的 profile 会在 loopback 边界归一为 `generic`。
+  伪造的 profile，以及 registry version 不匹配的旧适配器，都会在 loopback 边界归一为
+  `generic`。
   新的客户端分叉必须先记录真实请求样本和 focused regression test。
 - 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
   Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
