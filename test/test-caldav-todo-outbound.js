@@ -600,6 +600,43 @@ test('VTODO DISPLAY alarms mirror into local reminders and only explicit edits r
   );
 });
 
+test('VTODO repeated and after-end DISPLAY alarms become bounded local instants', () => {
+  const accountId = reset();
+  const server = serverTodo({
+    uid: 'todo-repeated-reminder@test',
+    alarm: null,
+    extra: [
+      'DTSTART;TZID=Europe/Berlin:20261124T170000',
+      'DUE;TZID=Europe/Berlin:20261124T180000',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT30M',
+      'REPEAT:2',
+      'DURATION:PT10M',
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER;RELATED=END:+PT15M',
+      'END:VALARM',
+    ],
+  });
+  const [todo] = parseVTODO(server);
+  const taskId = upsertTask(todo, accountId, 1, OBJ_URL);
+  assert.deepEqual(
+    db.prepare(`
+      SELECT remind_at FROM reminders
+       WHERE entity_type = 'task' AND entity_id = ? AND created_by = 1
+       ORDER BY remind_at
+    `).all(taskId).map((row) => row.remind_at),
+    [
+      '2026-11-24T15:30:00',
+      '2026-11-24T15:40:00',
+      '2026-11-24T15:50:00',
+      '2026-11-24T17:15:00',
+    ],
+  );
+});
+
 // ── Vormerkung ──────────────────────────────────────────────────────────────────
 
 test('Nur gespiegelte Einträge und nur gespiegelte Felder lösen einen Push aus', () => {

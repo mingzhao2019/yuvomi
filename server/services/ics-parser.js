@@ -113,6 +113,20 @@ function parseRelations(block) {
   return { parentUid, childUids };
 }
 
+/** Parse a positive alarm DURATION into the minute precision of reminders. */
+function alarmDurationMinutes(value) {
+  const duration = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i
+    .exec(String(value ?? '').trim());
+  if (!duration || duration[1] === '-' || !duration.slice(2).some(Boolean)) return null;
+  return (
+    Number(duration[2] || 0) * 7 * 24 * 60
+    + Number(duration[3] || 0) * 24 * 60
+    + Number(duration[4] || 0) * 60
+    + Number(duration[5] || 0)
+    + Math.ceil(Number(duration[6] || 0) / 60)
+  );
+}
+
 /** Parse the DISPLAY alarms supported by Yuvomi's calendar model. */
 function parseValarms(block) {
   const alarms = [];
@@ -130,6 +144,15 @@ function parseValarms(block) {
     const params = triggerMatch[1] || '';
     const value = triggerMatch[2].trim();
     if (!value) continue;
+    const repeatRaw = get('REPEAT');
+    const repeat = /^\d+$/.test(String(repeatRaw || '').trim())
+      ? Number(repeatRaw)
+      : 0;
+    const repeatDurationMinutes = alarmDurationMinutes(get('DURATION'));
+    const repeatFields = {
+      repeat: Number.isSafeInteger(repeat) ? repeat : 0,
+      repeatDurationMinutes,
+    };
     const related = (/;RELATED=([^;:]+)/i.exec(params)?.[1] || 'START').trim().toUpperCase() === 'END'
       ? 'END'
       : 'START';
@@ -141,15 +164,17 @@ function parseValarms(block) {
       const at = formatICSDate(value, false, tzMatch?.[1]?.trim() || null);
       if (at) alarms.push({
         action: 'DISPLAY', triggerType: 'absolute', at,
+        ...repeatFields,
         tzid: tzMatch?.[1]?.trim() || null,
       });
       continue;
     }
 
-    // Positive triggers occur after DTSTART and are not a "before start"
-    // reminder, so keep them out of the local reminder model.
+    // A missing sign was accepted by the old parser as a before-start trigger;
+    // keep that permissive behavior while retaining an explicit positive
+    // trigger for task reminders, which can also be represented as an instant.
     const duration = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i.exec(value);
-    if (!duration || duration[1] === '+') continue;
+    if (!duration) continue;
     const total = (
       Number(duration[2] || 0) * 7 * 24 * 60
       + Number(duration[3] || 0) * 24 * 60
@@ -160,7 +185,8 @@ function parseValarms(block) {
     alarms.push({
       action: 'DISPLAY',
       triggerType: 'relative',
-      minutesBeforeStart: total,
+      ...(duration[1] === '+' ? { minutesAfterStart: total } : { minutesBeforeStart: total }),
+      ...repeatFields,
       related,
     });
   }

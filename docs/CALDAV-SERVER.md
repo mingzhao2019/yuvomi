@@ -58,9 +58,10 @@ VTODO 的 `DTSTART` 会按 wire 上的 DATE/`TZID` 日历日期映射到任务�
 时原样保留；本地任务已有 `DUE` 时，回写会移除互斥的 `DURATION`，避免把两个结束边界
 同时发给客户端。
 VTODO 的 `VALARM` 也会投影到 Yuvomi 的任务提醒：目前把 `ACTION:DISPLAY` 的绝对触发时间、
-相对 `START` 触发时间（无 `DTSTART` 时回退到 `DUE`）以及 `RELATED=END`（以 `DUE` 为锚点）
-转换为提醒中心使用的绝对 UTC 时间；最多保留五条。其他 alarm action、未知参数和供应商字段继续留在
-原始 ICS 中。外部 CalDAV VTODO 入站和 native VTODO PUT 都会更新本地提醒；Yuvomi 提醒路由的
+相对 `START`/`END` 触发时间（无 `DTSTART` 时 `START` 回退到 `DUE`，`END` 使用 `DUE`）
+转换为提醒中心使用的绝对 UTC 时间；`REPEAT`/`DURATION` 会展开为独立提醒，最多保留五条。
+其他 alarm action、未知参数和供应商字段继续留在原始 ICS 中。外部 CalDAV VTODO 入站和 native
+VTODO PUT 都会更新本地提醒；Yuvomi 提醒路由的
 显式修改会回写为绝对 UTC `DISPLAY` alarm。若用户只改标题、日期、状态等普通任务字段，则保留
 服务端已有的相对/带参数 alarm 表示，避免因旧镜像缺少本地提醒行而误删供应商提醒；成功出站或再次
 入站后清除该显式修改标记。

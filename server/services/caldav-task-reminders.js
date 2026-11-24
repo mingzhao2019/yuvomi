@@ -91,17 +91,34 @@ export function reminderAtsFromVtodoAlarms(todo, database) {
   const values = [];
   for (const alarm of todo.alarms) {
     if (!alarm || String(alarm.action || 'DISPLAY').toUpperCase() !== 'DISPLAY') continue;
-    if (alarm.triggerType === 'relative' && Number.isFinite(Number(alarm.minutesBeforeStart))) {
+    const repeatCount = Number.isSafeInteger(Number(alarm.repeat))
+      && Number(alarm.repeat) > 0
+      && Number.isFinite(Number(alarm.repeatDurationMinutes))
+      && Number(alarm.repeatDurationMinutes) > 0
+      ? Math.min(Number(alarm.repeat), MAX_TASK_REMINDERS - 1)
+      : 0;
+    const repeatStepMs = Number(alarm.repeatDurationMinutes) * 60_000;
+    if (alarm.triggerType === 'relative'
+      && (Number.isFinite(Number(alarm.minutesBeforeStart))
+        || Number.isFinite(Number(alarm.minutesAfterStart)))) {
       const related = String(alarm.related || 'START').toUpperCase();
       const baseMs = related === 'END' ? endMs : startMs;
       if (baseMs === null) continue;
-      values.push(canonicalUtc(baseMs - Math.max(0, Number(alarm.minutesBeforeStart)) * 60_000));
+      const offsetMinutes = Number.isFinite(Number(alarm.minutesAfterStart))
+        ? Number(alarm.minutesAfterStart)
+        : -Math.max(0, Number(alarm.minutesBeforeStart));
+      for (let index = 0; index <= repeatCount; index++) {
+        values.push(canonicalUtc(baseMs + offsetMinutes * 60_000 + index * repeatStepMs));
+      }
       continue;
     }
     if (alarm.triggerType === 'absolute' && alarm.at) {
       const at = instantMs(alarm.at, database, alarm.tzid || null);
-      const value = canonicalUtc(at);
-      if (value) values.push(value);
+      if (Number.isFinite(at)) {
+        for (let index = 0; index <= repeatCount; index++) {
+          values.push(canonicalUtc(at + index * repeatStepMs));
+        }
+      }
     }
   }
   return uniqueReminderAts(values);

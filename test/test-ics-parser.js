@@ -66,6 +66,22 @@ test('parseICS: RELATED=END bleibt am relativen VALARM erhalten', () => {
   assert(ev.alarms[0].minutesBeforeStart === 15, 'relative alarm offset');
 });
 
+test('parseVTODO: positive and repeated DISPLAY alarms keep their wire timing', () => {
+  const ics = [
+    'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:todo-alarm-shape@x',
+    'DTSTART:20260615T140000Z', 'DUE:20260615T150000Z',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M',
+    'REPEAT:2', 'DURATION:PT5M', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:+PT10M', 'END:VALARM',
+    'END:VTODO', 'END:VCALENDAR',
+  ].join('\r\n');
+  const [todo] = parseVTODO(ics);
+  assert(todo.alarms.length === 2, `alarms: ${JSON.stringify(todo.alarms)}`);
+  assert(todo.alarms[0].minutesBeforeStart === 15, 'before-start offset');
+  assert(todo.alarms[0].repeat === 2 && todo.alarms[0].repeatDurationMinutes === 5, 'repeat shape');
+  assert(todo.alarms[1].minutesAfterStart === 10 && todo.alarms[1].related === 'END', 'after-end offset');
+});
+
 test('expandRRULE: WEEKLY 3-Wochen-Fenster', () => {
   const vevent = {
     uid: 'weekly@x', summary: 'Wöchentlich', description: null, location: null,
