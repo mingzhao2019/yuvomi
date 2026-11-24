@@ -35,7 +35,7 @@ const {
   pendingDeletions, pendingDeletionUids, pendingUpdateUids,
   processPendingDeletions, processPendingUpdates, flushOutbound,
   pendingCreations, processPendingCreations, buildTodoICS, todoUidFor,
-  fetchObjectsByUrl,
+  fetchObjectsByUrl, markTaskReminderOutbound,
 } = await import('../server/services/caldav-todo-outbound.js');
 const { patchICSTodo } = await import('../server/utils/ics-patch.js');
 const { mapVtodoPriority, mapVtodoStatus, splitDue, sync, upsertTask } =
@@ -558,6 +558,46 @@ test('Ein Objekt ohne passende UID wird nicht angefasst', () => {
   // Auch ein VEVENT-Objekt ist kein Ziel: sonst würde ein Termin als Aufgabe gepatcht.
   const vevent = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:todo-1@test\r\nEND:VEVENT\r\nEND:VCALENDAR';
   assert.strictEqual(patchICSTodo(vevent, 'todo-1@test', { SUMMARY: 'x' }), null);
+});
+
+test('VTODO DISPLAY alarms mirror into local reminders and only explicit edits rewrite them', async () => {
+  const accountId = reset();
+  const server = serverTodo({
+    uid: 'todo-reminder-roundtrip@test',
+    extra: ['DUE;TZID=Europe/Berlin:20261124T180000'],
+    alarm: 'TRIGGER:-PT30M',
+  });
+  const [todo] = parseVTODO(server);
+  const taskId = upsertTask(todo, accountId, 1, OBJ_URL);
+  assert.equal(
+    db.prepare(`
+      SELECT remind_at FROM reminders
+       WHERE entity_type = 'task' AND entity_id = ? AND created_by = 1
+    `).get(taskId).remind_at,
+    '2026-11-24T16:30:00',
+  );
+
+  db.prepare("UPDATE tasks SET title = 'Neue Bezeichnung', outbound_dirty = 1 WHERE id = ?").run(taskId);
+  let client = fakeClient();
+  await processPendingUpdates(client, accountId, 'tasks', indexOf(todo.uid, server));
+  assert.match(client.calls.updated[0].data, /TRIGGER:-PT30M/);
+  assert.doesNotMatch(client.calls.updated[0].data, /TRIGGER;VALUE=DATE-TIME:/);
+
+  db.prepare(`
+    DELETE FROM reminders WHERE entity_type = 'task' AND entity_id = ? AND created_by = 1
+  `).run(taskId);
+  db.prepare(`
+    INSERT INTO reminders (entity_type, entity_id, remind_at, created_by)
+    VALUES ('task', ?, '2026-11-24T15:00:00', 1)
+  `).run(taskId);
+  assert.equal(markTaskReminderOutbound(taskId, 1, db), true);
+  client = fakeClient();
+  await processPendingUpdates(client, accountId, 'tasks', indexOf(todo.uid, server));
+  assert.match(client.calls.updated[0].data, /TRIGGER;VALUE=DATE-TIME:20261124T150000Z/);
+  assert.equal(
+    db.prepare('SELECT reminder_outbound_dirty FROM tasks WHERE id = ?').get(taskId).reminder_outbound_dirty,
+    0,
+  );
 });
 
 // ── Vormerkung ──────────────────────────────────────────────────────────────────

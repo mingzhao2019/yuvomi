@@ -26,6 +26,7 @@ const {
   occurrenceSlotOf,
 } = await import('../server/services/calendar-events.js');
 const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
+const { setTaskReminderOutboundDirty } = await import('../server/services/caldav-task-reminders.js');
 const { hashPassword } = await import('../server/utils/password.js');
 
 let userId;
@@ -971,6 +972,47 @@ test('writes VTODOs as local tasks and keeps client-specific properties', () => 
       recurrence_rule: null,
     },
   );
+  assert.equal(
+    database.prepare(`
+      SELECT remind_at FROM reminders
+       WHERE entity_type = 'task' AND entity_id = ? AND created_by = ?
+    `).get(result.object.entity_id, userId).remind_at,
+    '2026-11-24T16:30:00',
+    'a relative DISPLAY alarm becomes the same absolute local reminder instant',
+  );
+});
+
+test('local native reminder edits rebuild DISPLAY alarms without losing provider alarms', () => {
+  const raw = todoIcs({ uid: 'todo-local-reminder-edit@test' }).replace(
+    'END:VALARM\r\nEND:VTODO',
+    [
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:EMAIL',
+      'ATTENDEE:mailto:alerts@example.test',
+      'TRIGGER:-PT5M',
+      'END:VALARM',
+      'END:VTODO',
+    ].join('\r\n'),
+  );
+  const created = store.writeObject(userId, 'tasks:local', raw, {
+    href: 'todo-local-reminder-edit.ics',
+    ifNoneMatch: '*',
+  });
+
+  database.prepare(`
+    DELETE FROM reminders
+     WHERE entity_type = 'task' AND entity_id = ? AND created_by = ?
+  `).run(created.object.entity_id, userId);
+  database.prepare(`
+    INSERT INTO reminders (entity_type, entity_id, remind_at, created_by)
+    VALUES ('task', ?, '2026-11-24T15:00:00', ?)
+  `).run(created.object.entity_id, userId);
+  setTaskReminderOutboundDirty(database, created.object.entity_id, true);
+
+  const fetched = store.getObject(userId, 'tasks:local', 'todo-local-reminder-edit.ics').object;
+  assert.match(fetched.raw_ics, /TRIGGER;VALUE=DATE-TIME:20261124T150000Z/);
+  assert.match(fetched.raw_ics, /ACTION:EMAIL/);
 });
 
 test('maps VTODO DTSTART to the local task start date without rewriting its wire time', () => {

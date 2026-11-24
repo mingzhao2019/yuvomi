@@ -12,6 +12,7 @@ import * as v from '../api/formats.ts';
 import { validateRequest } from '../api/validate-request.ts';
 import { syncAllBirthdayReminders } from '../services/birthdays.js';
 import { markTaskReminderOutbound } from '../services/microsoft-todo.js';
+import * as caldavTodoOutbound from '../services/caldav-todo-outbound.js';
 import { fanOutEventReminders, eventAuthorId } from '../services/event-reminder-fanout.js';
 import * as calendarOutbound from '../services/calendar-outbound.js';
 import * as outlookCalendar from '../services/outlook-calendar.js';
@@ -33,6 +34,14 @@ import { sqlInList } from '../utils/sql-in-list.ts';
 
 const log    = createLogger('Reminders');
 const router = express.Router();
+
+/** Push creator-owned reminder edits for mirrored CalDAV VTODOs. */
+function syncCalDavTaskReminderOutbound(entityType, entityId, userId) {
+  if (entityType !== 'task') return;
+  if (!caldavTodoOutbound.markTaskReminderOutbound(entityId, userId, db.get())) return;
+  runExternalJob(() => caldavTodoOutbound.flushOutbound())
+    .catch((err) => log.warn('Task reminder change queued, immediate CalDAV push failed:', err.message));
+}
 
 // Exportiert fuer den Guard in test/test-disabled-module-reminders.js: jeder
 // Wert muss in ORIGIN_MODULE stehen, sonst faellt er still aus `/pending`.
@@ -773,7 +782,10 @@ router.post('/', validateRequest(), (req, res) => {
   syncCalendarReminderOutbound(entity_type, entityId, userId, true);
 
   const row = db.get().prepare('SELECT * FROM reminders WHERE id = ?').get(result.lastInsertRowid);
-  if (entity_type === 'task') markTaskReminderOutbound(entityId, userId, db.get());
+  if (entity_type === 'task') {
+    markTaskReminderOutbound(entityId, userId, db.get());
+    syncCalDavTaskReminderOutbound(entity_type, entityId, userId);
+  }
   res.status(201).json({ data: row });
 });
 
@@ -862,7 +874,10 @@ router.put('/', validateRequest(), (req, res) => {
     ORDER BY remind_at ASC
   `).all(entityType, entityId, userId);
 
-  if (entityType === 'task') markTaskReminderOutbound(entityId, userId, db.get());
+  if (entityType === 'task') {
+    markTaskReminderOutbound(entityId, userId, db.get());
+    syncCalDavTaskReminderOutbound(entityType, entityId, userId);
+  }
   res.json({ data: rows });
 });
 
@@ -929,7 +944,10 @@ router.delete('/:id', validateRequest(), (req, res) => {
   }
 
   db.get().prepare('DELETE FROM reminders WHERE id = ?').run(reminderId);
-  if (reminder.entity_type === 'task') markTaskReminderOutbound(reminder.entity_id, userId, db.get());
+  if (reminder.entity_type === 'task') {
+    markTaskReminderOutbound(reminder.entity_id, userId, db.get());
+    syncCalDavTaskReminderOutbound(reminder.entity_type, reminder.entity_id, userId);
+  }
   syncEventFanout(reminder.entity_type, reminder.entity_id, userId);
   res.status(204).end();
 });
@@ -964,7 +982,10 @@ router.delete('/', validateRequest(), (req, res) => {
     DELETE FROM reminders
     WHERE entity_type = ? AND entity_id = ? AND created_by = ?
   `).run(entityType, entityId, userId);
-  if (entityType === 'task') markTaskReminderOutbound(entityId, userId, db.get());
+  if (entityType === 'task') {
+    markTaskReminderOutbound(entityId, userId, db.get());
+    syncCalDavTaskReminderOutbound(entityType, entityId, userId);
+  }
   syncEventFanout(entityType, entityId, userId);
 
   res.status(204).end();

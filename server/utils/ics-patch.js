@@ -241,10 +241,10 @@ function patchICSComponent(icsText, uid, fields, component, managed, {
 }
 
 /** Replace Yuvomi-owned DISPLAY alarms while preserving other alarm actions. */
-function patchICSAlarms(icsText, uid, alarmLines = [], recurrenceId = null) {
+function patchICSAlarms(icsText, uid, alarmLines = [], recurrenceId = null, component = 'VEVENT') {
   const lines = unfoldICS(icsText).split('\n');
-  const begin = 'BEGIN:VEVENT';
-  const end = 'END:VEVENT';
+  const begin = `BEGIN:${component}`;
+  const end = `END:${component}`;
   const blocks = [];
   let current = null;
   lines.forEach((line, index) => {
@@ -442,7 +442,7 @@ export function patchICSEvent(icsText, uid, fields = {}, {
       .map(foldICSLine).join('\r\n')
     : patched;
   const withAlarms = Object.hasOwn(fields, 'VALARMS')
-    ? patchICSAlarms(anchored, uid, fields.VALARMS, recurrenceId)
+    ? patchICSAlarms(anchored, uid, fields.VALARMS, recurrenceId, 'VEVENT')
     : anchored;
 
   // Das Jahr aus dem Wert, den wir gerade geschrieben haben - die einzige
@@ -472,9 +472,13 @@ export function patchICSTodo(icsText, uid, fields = {}, {
     touch,
     recurrenceId,
   });
+  if (patched === null) return null;
+  const withAlarms = Object.hasOwn(fields, 'VALARMS')
+    ? patchICSAlarms(patched, uid, fields.VALARMS, recurrenceId, 'VTODO')
+    : patched;
   const tzid = /;TZID=([^;:]+)/.exec(fields?.DUE?.params ?? '')?.[1];
-  if (patched === null || !tzid) return patched;
-  return ensureVTimezone(patched, tzid, Number.parseInt(fields.DUE.value.slice(0, 4), 10));
+  if (!tzid) return withAlarms;
+  return ensureVTimezone(withAlarms, tzid, Number.parseInt(fields.DUE.value.slice(0, 4), 10));
 }
 
 /** Zählt die VEVENT-Blöcke eines Objekts (Master + Overrides). */

@@ -26,8 +26,14 @@ import { createRefusalStop } from './calendar-outbound.js';
 import { runSerialized } from '../utils/sync-lock.js';
 import { calendarDisplayName } from '../utils/calendar-meta.js';
 import { readAllDefaultAssignees, readDefaultAssignees, writeDefaultAssignees } from './default-assignees.js';
+<<<<<<< HEAD
 import { REMINDER_LIST_TARGETS } from './calendar-fields.js';
 import { accountGoneError, sameConnection } from '../utils/caldav-account-check.js';
+import {
+  reminderAtsFromVtodoAlarms,
+  replaceOwnerTaskReminders,
+  setTaskReminderOutboundDirty,
+} from './caldav-task-reminders.js';
 
 /** Standard-Personen fuer eine Liste, die nicht auf Aufgaben zeigt (#1221): die Route antwortet 400. */
 export class ReminderListAssigneeError extends Error {}
@@ -490,6 +496,16 @@ function upsertTask(todo, accountId, createdBy, objectUrl = null, taskListOrOpti
       `).run(...params);
       taskId = row.lastInsertRowid;
       assignListDefault(d, Number(taskId), defaultAssignees);
+    }
+
+    // VTODO DISPLAY alarms are the provider's reminder representation. Keep
+    // the local task reminder rows in the same sync direction as the other
+    // mirrored fields; a missing alarm set explicitly clears the provider
+    // reminder for this task.
+    if (Array.isArray(todo.alarms)) {
+      const ownerId = d.prepare('SELECT created_by FROM tasks WHERE id = ?').get(taskId)?.created_by ?? createdBy;
+      replaceOwnerTaskReminders(d, taskId, ownerId, reminderAtsFromVtodoAlarms(todo, d));
+      setTaskReminderOutboundDirty(d, taskId, false);
     }
 
     // Derselbe Erledigungseintrag wie beim Abhaken in Yuvomi (#1836): ohne ihn

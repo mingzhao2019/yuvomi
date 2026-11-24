@@ -492,10 +492,12 @@ function parseVTODO(ics) {
     if (priority === 0 || Number.isNaN(priority)) priority = null;
     const tags = parseCategories(block);
     const { parentUid, childUids } = parseRelations(block);
+    const alarms = parseValarms(block);
     todos.push({
       uid, summary, description, completed, completedAt: completedInstant(completedAt),
       status, due, priority, tags, parentUid, childUids,
       dtstart, dtstartZone, dtstartDate, duration: get('DURATION'),
+      alarms,
       override: get('RECURRENCE-ID') !== null,
       exceptions: get('EXDATE') !== null || get('RDATE') !== null,
       dueZone: dateLineZone(block, 'DUE'),

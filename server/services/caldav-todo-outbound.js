@@ -72,6 +72,11 @@ import {
 } from './task-lists.js';
 import { runSerialized } from '../utils/sync-lock.js';
 import { noteMoveTakenBack } from './shopping-move-notices.js';
+import {
+  attachTaskReminderAts,
+  icalAlarmLinesForTask,
+  setTaskReminderOutboundDirty,
+} from './caldav-task-reminders.js';
 
 const log = createLogger('CalDAV-Todo-Outbound');
 
@@ -284,6 +289,14 @@ export function icsFieldsForTask(task, hadCompleted = false, tz = householdTimeZ
   // emitting the mutually exclusive pair on the next edit.
   if (task.due_date) fields.DURATION = null;
   if (Array.isArray(task.tags)) fields.CATEGORIES = task.tags;
+  if (Array.isArray(task.reminder_ats)
+    && (!serverIcs || Number(task.reminder_outbound_dirty) === 1)) {
+    // A provider's relative/parameterized alarm is already a valid wire
+    // representation. Replace DISPLAY alarms only after the reminder route
+    // explicitly changed the local reminder set; ordinary title/date edits
+    // must not canonicalize a legacy mirror or disturb provider formatting.
+    fields.VALARMS = icalAlarmLinesForTask(task);
+  }
   Object.assign(fields, recurrenceFields(task, tz, serverIcs));
   if (fields.DUE === KEEP_ON_SERVER) delete fields.DUE;
   // NIE COMPLETED AUF DEN MASTER EINER FREMDEN SERIE (#2506). Die besitzende App
@@ -1058,6 +1071,32 @@ export function markTodoOutbound(module, before, after) {
   return true;
 }
 
+/** Mark a creator-owned task reminder change for an external CalDAV VTODO. */
+export function markTaskReminderOutbound(taskId, userId, database = db.get()) {
+  const task = database.prepare(`
+    SELECT id, created_by, external_source, external_uid, external_account_id
+      FROM tasks
+     WHERE id = ?
+  `).get(taskId);
+  if (!task || (userId != null && Number(task.created_by) !== Number(userId))) return false;
+  // Native Yuvomi CalDAV tasks have no remote outbound queue, but their raw
+  // snapshot still needs to be rebuilt after the local reminder route changes.
+  // Returning false keeps the caller from starting the external CalDAV job.
+  if (task.external_source === 'caldav-server') {
+    setTaskReminderOutboundDirty(database, task.id, true);
+    return false;
+  }
+  if (!isMirrored(task)) return false;
+  const changed = database.prepare(`
+    UPDATE tasks
+       SET outbound_dirty = 1, outbound_attempts = 0
+     WHERE id = ? AND external_source = 'caldav'
+  `).run(task.id).changes > 0;
+  if (!changed) return false;
+  setTaskReminderOutboundDirty(database, task.id, true);
+  return true;
+}
+
 export function pendingUpdates(accountId, module) {
   const def = moduleDef(module);
   return db.get().prepare(`
@@ -1088,6 +1127,7 @@ function clearOutbound(module, id) {
   db.get().prepare(
     `UPDATE ${def.table} SET outbound_dirty = 0, outbound_attempts = 0 WHERE id = ?`
   ).run(id);
+  if (module === 'tasks') setTaskReminderOutboundDirty(db.get(), id, false);
 }
 
 function failOutbound(module, id) {
@@ -1105,7 +1145,10 @@ function failOutbound(module, id) {
 function reloadRow(module, id) {
   const def = moduleDef(module);
   const row = db.get().prepare(`SELECT * FROM ${def.table} WHERE id = ?`).get(id) ?? null;
-  if (row && module === 'tasks') row.tags = loadTags(db.get(), row.id);
+  if (row && module === 'tasks') {
+    row.tags = loadTags(db.get(), row.id);
+    return attachTaskReminderAts(db.get(), [row])[0];
+  }
   return row;
 }
 
@@ -1116,7 +1159,10 @@ function reloadRow(module, id) {
  */
 function changedSince(module, sent, now) {
   const keyed = (row) => (module === 'tasks' ? { ...row, tags_key: tagsKey(row.tags || []) } : row);
-  return mirroredFieldsChanged(module, keyed(sent), keyed(now));
+  if (mirroredFieldsChanged(module, keyed(sent), keyed(now))) return true;
+  if (module !== 'tasks') return false;
+  if (Number(sent?.reminder_outbound_dirty || 0) !== Number(now?.reminder_outbound_dirty || 0)) return true;
+  return JSON.stringify(sent?.reminder_ats || []) !== JSON.stringify(now?.reminder_ats || []);
 }
 
 /**

@@ -26,7 +26,7 @@
 显式 RDATE occurrence 的持久化；迁移 297 追加了客户端集合路径映射；迁移 298 追加了
 VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史；迁移 300 追加了
 客户端创建集合的成员级访问授权；迁移 301 追加集合管理的元数据审计日志，迁移 302
-追加本地提醒编辑标记。
+追加本地提醒编辑标记，用于区分“用户改了提醒”与“用户只改了任务标题/日期”。
 管理接口暂为：
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
@@ -57,6 +57,13 @@ VTODO 的 `DTSTART` 会按 wire 上的 DATE/`TZID` 日历日期映射到任务�
 表示在开始日未改变时保留。`DURATION` 没有对应的本地列，因此在没有 `DUE`
 时原样保留；本地任务已有 `DUE` 时，回写会移除互斥的 `DURATION`，避免把两个结束边界
 同时发给客户端。
+VTODO 的 `VALARM` 也会投影到 Yuvomi 的任务提醒：目前把 `ACTION:DISPLAY` 的绝对触发时间、
+相对 `START` 触发时间（无 `DTSTART` 时回退到 `DUE`）以及 `RELATED=END`（以 `DUE` 为锚点）
+转换为提醒中心使用的绝对 UTC 时间；最多保留五条。其他 alarm action、未知参数和供应商字段继续留在
+原始 ICS 中。外部 CalDAV VTODO 入站和 native VTODO PUT 都会更新本地提醒；Yuvomi 提醒路由的
+显式修改会回写为绝对 UTC `DISPLAY` alarm。若用户只改标题、日期、状态等普通任务字段，则保留
+服务端已有的相对/带参数 alarm 表示，避免因旧镜像缺少本地提醒行而误删供应商提醒；成功出站或再次
+入站后清除该显式修改标记。
 VTODO 的系列主项与 `RECURRENCE-ID` 例外、主项 `EXDATE`/`RDATE` 会按同一个
 多组件对象 round-trip；主项的 RRULE 仍映射到本地任务的重复规则，例外组件保存在原始
 ICS 快照中，不会被压平成一个错误的本地任务。客户端提交完整对象时，完整 PUT 是权威替换；

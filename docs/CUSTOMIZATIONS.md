@@ -189,6 +189,12 @@
   转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。`DUE` 的带时限值
   仍按家庭时区映射为 Yuvomi 墙上时间。没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
   会移除互斥的 `DURATION`。
+  VTODO 的 `ACTION:DISPLAY` `VALARM` 会同步到 Yuvomi 任务提醒：绝对触发时间和相对
+  `START`（无 `DTSTART` 时回退到 `DUE`）、`RELATED=END`（以 `DUE` 为锚点）统一落成绝对
+  UTC 时间，最多五条；非 `DISPLAY` alarm、未知参数和供应商属性仍由原始 ICS 保留。用户通过
+  Yuvomi 提醒接口明确改动提醒时，才把本地提醒回写为绝对 UTC `DISPLAY` alarm；普通标题、日期
+  或状态编辑保留远端已有的相对/参数化 alarm。入站刷新和成功出站会清除这个显式修改标记，native
+  VTODO 只重建本地快照，外部 CalDAV VTODO 还会进入既有出站队列。
   native VTODO 例外通过 `/api/v1/tasks/:id/occurrences` 读取、通过带 `If-Match` 的 PATCH 编辑，保留未知属性和
   VALARM。该 API 默认只编辑/返回已有显式例外；传入 `include_generated=true` 以及不超过 366 天的
   `from`/`to` 日期窗口时，还会只读返回 `RRULE ∪ RDATE − EXDATE` 的生成 occurrence，显式例外

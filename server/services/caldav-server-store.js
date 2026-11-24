@@ -48,6 +48,12 @@ import {
   reminderAtsFromIcalAlarms,
   replaceOwnerEventReminders,
 } from './calendar-event-reminders.js';
+import {
+  attachTaskReminderAts,
+  reminderAtsFromVtodoAlarms,
+  replaceOwnerTaskReminders,
+  setTaskReminderOutboundDirty,
+} from './caldav-task-reminders.js';
 import { syncTaskCompletion } from './task-completions.js';
 
 const ROOT_PRODID = '-//Yuvomi//CalDAV Server//EN';
@@ -762,7 +768,10 @@ function visibleTaskRows(database, userId, taskListId = null, collectionKey = 't
        AND ${visible}
      ORDER BY t.due_date IS NULL, t.due_date, t.id
   `).all(taskListId, taskListId, ...readerBinds(reader, 'tasks'));
-  return rows.map((row) => ({ ...row, tags: loadTags(database, row.id) }));
+  return attachTaskReminderAts(database, rows.map((row) => ({
+    ...row,
+    tags: loadTags(database, row.id),
+  })));
 }
 
 function sourceRows(database, userId, key) {
@@ -1511,6 +1520,11 @@ function updateTask(
     taskListId === undefined ? current?.task_list_id ?? null : taskListId,
     taskId);
   setTags(database, taskId, todo.tags || []);
+  if (Array.isArray(todo.alarms)) {
+    replaceOwnerTaskReminders(database, taskId, current?.created_by ?? userId,
+      reminderAtsFromVtodoAlarms(todo, database));
+    setTaskReminderOutboundDirty(database, taskId, false);
+  }
   if (current && current.status !== status) {
     syncTaskCompletion(database, taskId, current.status, status, userId, null, {
       source: 'caldav-server', completedAt: todo.completedAt,
@@ -1533,6 +1547,10 @@ function insertTask(database, userId, todo, parentId = null, taskListId = null) 
     userId, todo.uid, todo.rrule ? 1 : 0, todo.rrule, parentId, taskListId);
   const taskId = Number(result.lastInsertRowid);
   setTags(database, taskId, todo.tags || []);
+  if (Array.isArray(todo.alarms)) {
+    replaceOwnerTaskReminders(database, taskId, userId, reminderAtsFromVtodoAlarms(todo, database));
+    setTaskReminderOutboundDirty(database, taskId, false);
+  }
   if (status !== 'open') {
     syncTaskCompletion(database, taskId, 'open', status, userId, null, {
       source: 'caldav-server', completedAt: todo.completedAt,
