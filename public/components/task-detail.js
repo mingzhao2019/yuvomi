@@ -46,6 +46,7 @@ import { parseRemindAtAsUtc } from '/utils/reminder-offset.js';
 import { isNavModuleReadOnly } from '/permissions.js';
 import { pathAccess } from '/utils/module-access.js';
 import { installPopoverMenus, showPopoverMenuAt } from '/utils/popover-menu.js';
+import { addLocalDays } from '/utils/date.js';
 import { zonedDateKey } from '/utils/timezone.js';
 import { historyDayLabel } from '/utils/day-label.js';
 import {
@@ -1027,6 +1028,9 @@ function renderTaskDetail(task, reminders = [], ctx) {
     // faellig" als die eine Angabe ueber den Zeilen, die Personen als Avatare.
     { icon: 'calendar-clock', label: t('tasks.startDateLabel'), value: task.start_date ? dateText(task.start_date) : '' },
     recurrenceRow(task.recurrence_rule, { fromCompletion: !!task.recurrence_from_completion }),
+    task.external_source === 'caldav-server' && task.is_recurring
+      ? { icon: 'repeat', label: t('tasks.recurring'), node: nativeTodoOccurrencesNode(task), multiline: true }
+      : null,
     // Eine Serie, deren Regel eine andere App fuehrt (#2506): abhaken nur dort,
     // die Zeile sagt warum, bevor jemand es hier versucht.
     // Eine Serie mit abbildbarer Regel fuehrt Yuvomi weiter und hakt sie hier ab
@@ -1700,6 +1704,64 @@ function seriesHistoryNode(task) {
     failed.textContent = t('tasks.historySeriesLoadError');
     list.appendChild(failed);
   });
+
+  return list;
+}
+
+/**
+ * Die von einer nativen VTODO-Serie abgeleiteten Termine an der Aufgabe zeigen.
+ *
+ * Die Generierung bleibt bewusst im Server: dort liegen die originale RRULE,
+ * EXDATE/RDATE und die expliziten RECURRENCE-ID-Ausnahmen zusammen. Die Ansicht
+ * liest nur ein begrenztes Jahr, materialisiert keine Aufgaben und bietet noch
+ * keine Schreibaktion fuer eine einzelne Folge an.
+ */
+function nativeTodoOccurrencesNode(task) {
+  const list = document.createElement('div');
+  list.className = 'detail-history detail-history--occurrences';
+  const loading = document.createElement('p');
+  loading.className = 'detail-history__empty';
+  loading.textContent = t('common.loading');
+  list.appendChild(loading);
+
+  const from = zonedDateKey(new Date());
+  const to = from ? addLocalDays(from, 365) : '';
+  if (!from || !to) return list;
+
+  api.get(`/tasks/${encodeURIComponent(task.id)}/occurrences?include_generated=true&from=${from}&to=${to}`)
+    .then((res) => {
+      const occurrences = Array.isArray(res?.data) ? res.data : [];
+      list.replaceChildren();
+      if (!occurrences.length) {
+        const none = document.createElement('p');
+        none.className = 'detail-history__empty';
+        none.textContent = t('tasks.historySeriesEmpty');
+        list.appendChild(none);
+        return;
+      }
+      for (const occurrence of occurrences) {
+        const row = document.createElement('p');
+        row.className = 'detail-history__row';
+        const when = document.createElement('span');
+        when.className = 'detail-history__when';
+        const dateValue = occurrence.due_date || occurrence.recurrence_id;
+        const date = dateValue ? dateText(dateValue) : '';
+        const time = occurrence.due_time ? String(occurrence.due_time).slice(0, 5) : '';
+        when.textContent = [date, time].filter(Boolean).join(' ');
+        const title = document.createElement('span');
+        title.className = 'detail-history__who';
+        title.textContent = occurrence.title || task.title || '';
+        row.append(when, title);
+        list.appendChild(row);
+      }
+    })
+    .catch(() => {
+      list.replaceChildren();
+      const failed = document.createElement('p');
+      failed.className = 'detail-history__empty';
+      failed.textContent = t('tasks.historySeriesLoadError');
+      list.appendChild(failed);
+    });
 
   return list;
 }

@@ -50,7 +50,8 @@ master，任务列表/完成逻辑不会把例外伪造成普通任务。现在�
 已有的显式 `RECURRENCE-ID` 例外；带 `include_generated=true&from=YYYY-MM-DD&to=YYYY-MM-DD`
 时，会在最多 366 天的闭区间内只读展开 `RRULE ∪ RDATE − EXDATE`，显式例外优先，生成行不
 写入任务表，也不能通过 PATCH 编辑。这样 Yuvomi 的本地任务 UI 可以读取完整的有限窗口，而
-CalDAV 原始对象仍是 wire truth；任务 UI 的显式例外入口和逐 occurrence 完成历史仍未接入。
+CalDAV 原始对象仍是 wire truth；这些 occurrence 已接入任务详情的只读显示，任务 UI 的显式
+例外入口和逐 occurrence 完成历史仍未接入。
 Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，会把已完成的
 旧任务行留作本地历史，并把开放的后续任务行接管原来的 UID、href、原始客户端属性和显式例外投影；
 因此后续 PROPFIND/REPORT 仍看到同一个开放系列，而不会把它拆成一个新的本地 UID。RFC PRIORITY 只有三个优先级区间，Yuvomi 的 `urgent`/`high`
@@ -83,8 +84,8 @@ PROPPATCH 写回，集合路径和数据库 ID 分离保存。
 
 1. 为客户端新建的本地集合补 UI 管理入口；增加共享日历/任务列表的权限矩阵和管理员审计，
    并把现有集合删除结果接入管理界面和同步提示。
-2. 将已落地的 VTODO occurrence API（包括有界的 RRULE/RDATE 只读展开）接入本地提醒事项 UI
-   和完成历史/权限语义；再逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、
+2. 为已接入任务详情的 VTODO occurrence 只读显示补上显式例外编辑、逐 occurrence 完成历史和
+   权限语义；再逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、
    Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。

@@ -188,7 +188,8 @@
   `/api/v1/tasks/:id/occurrences` 读取、通过带 `If-Match` 的 PATCH 编辑，保留未知属性和
   VALARM。该 API 默认只编辑/返回已有显式例外；传入 `include_generated=true` 以及不超过 366 天的
   `from`/`to` 日期窗口时，还会只读返回 `RRULE ∪ RDATE − EXDATE` 的生成 occurrence，显式例外
-  优先，生成行不落库且不能 PATCH。它尚未接入任务 UI 和逐 occurrence 完成历史。
+  优先，生成行不落库且不能 PATCH。它已接入任务详情的只读显示，尚未接入显式例外编辑和逐
+  occurrence 完成历史。
   Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，已完成的旧行保留为本地历史，开放的后续行接管原来的
   UID、href、客户端扩展属性和显式例外投影，因此不会在 CalDAV 集合里凭空生成第二个系列 UID。非法 UID、
   多个 master、没有 RRULE/RDATE 的例外组合返回明确错误。
@@ -202,7 +203,7 @@
   295 的映射表隔离，PROPPATCH 可更新集合显示名和 VEVENT 颜色。原生 `DELETE` 支持删除
   客户端创建的本地集合：默认日历和默认提醒集合受保护；日历删除会把事件回到默认日历并
   迁移快照，提醒列表删除会清理任务、提醒和快照。共享集合的细粒度权限和 VTODO 复杂系列
-  例外的任务 UI 和逐 occurrence 完成历史仍未完成；native 重复任务的本地完成接管、VTODO 例外的协议 round-trip、服务端 occurrence
+  例外编辑 UI 和逐 occurrence 完成历史仍未完成；native 重复任务的本地完成接管、VTODO 例外的协议 round-trip、服务端 occurrence
   投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。

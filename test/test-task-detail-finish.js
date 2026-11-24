@@ -220,6 +220,51 @@ test('eine abgelegte Aufgabe fuehrt gar keine Weiterschaltung', () => {
   assert.ok(ids.includes('task-detail-archive'), 'der Zurueckhol-Knopf bleibt');
 });
 
+test('native CalDAV VTODO details load a bounded read-only occurrence projection', async () => {
+  let options = null;
+  let occurrencePath = null;
+  globalThis.__openDetailView = (value) => { options = value; };
+  globalThis.__apiStub = {
+    get: async (path) => {
+      if (path.includes('/occurrences?')) {
+        occurrencePath = path;
+        return {
+          data: [{
+            recurrence_id: '2031-05-06T08:00:00Z',
+            title: '原生提醒',
+            due_date: '2031-05-06',
+            due_time: '10:00',
+            generated: true,
+          }],
+        };
+      }
+      return { data: [] };
+    },
+  };
+  try {
+    openTaskDetail({
+      task: {
+        ...BASIS,
+        external_source: 'caldav-server',
+        is_recurring: 1,
+        recurrence_rule: 'FREQ=YEARLY;INTERVAL=2',
+      },
+      currentUserId: 2,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(
+      occurrencePath ?? '',
+      /^\/tasks\/7\/occurrences\?include_generated=true&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/,
+    );
+    const section = options?.sections.find((item) => item?.label === 'tasks.recurring' && item.node);
+    assert.ok(section, 'native recurring task has an occurrence section');
+    assert.match(section.node.outerHTML, /原生提醒/);
+  } finally {
+    delete globalThis.__openDetailView;
+    delete globalThis.__apiStub;
+  }
+});
+
 // --------------------------------------------------------------------------
 // „Wer hat es erledigt?" im Detail (R9 M1). Mobil hat die Personenwahl ihren
 // Platz in der Zeile abgegeben; das Detail ist ihr Tastatur- und Vorleseweg.
