@@ -973,6 +973,31 @@ test('writes VTODOs as local tasks and keeps client-specific properties', () => 
   );
 });
 
+test('maps VTODO DTSTART to the local task start date without rewriting its wire time', () => {
+  const raw = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//Native CalDAV Test//EN',
+    'BEGIN:VTODO',
+    'UID:todo-start-date@test',
+    'DTSTAMP:20261123T080000Z',
+    'DTSTART;TZID=Europe/Berlin:20261123T093000',
+    'DURATION:PT2H',
+    'SUMMARY:项目开始',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  const result = store.writeObject(userId, 'tasks:local', raw, {
+    href: 'todo-start-date.ics',
+    ifNoneMatch: '*',
+  });
+  const row = database.prepare('SELECT start_date, due_date, due_time FROM tasks WHERE id = ?')
+    .get(result.object.entity_id);
+  assert.deepEqual(row, { start_date: '2026-11-23', due_date: null, due_time: null });
+  assert.match(result.object.raw_ics, /DTSTART;TZID=Europe\/Berlin:20261123T093000/);
+  assert.match(result.object.raw_ics, /DURATION:PT2H/);
+});
+
 test('keeps native VTODO alternating-year recurrence rules intact', () => {
   const rule = 'FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=24';
   const result = store.writeObject(userId, 'tasks:local', recurringTodoIcs({

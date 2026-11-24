@@ -60,7 +60,7 @@ import {
   noteUploadAttempt, settleUploadAttempt, uploadAttemptsAt,
   hasUploadAttempt, removeLeftoverUploads,
 } from './caldav-upload-attempts.js';
-import { hasExplicitZone, householdTimeZone, localToUTC, todayKey } from '../utils/timezone.js';
+import { hasExplicitZone, householdTimeZone, localToUTC, todayKey, utcToWall } from '../utils/timezone.js';
 import { formatICSDate } from './ics-parser.js';
 import { anchorZone } from '../utils/ics-datetime.js';
 import { timedSeriesUntil } from '../utils/rrule-until.js';
@@ -119,7 +119,7 @@ export const MODULES = {
     // sonst bliebe eine reine Tag-Änderung unbemerkt (#586).
     // `is_recurring`/`recurrence_rule` reisen als RRULE (#2350).
     mirrored: [
-      'title', 'description', 'priority', 'status', 'due_date', 'due_time', 'tags_key',
+      'title', 'description', 'priority', 'status', 'due_date', 'due_time', 'start_date', 'tags_key',
       'is_recurring', 'recurrence_rule',
     ],
     icsFields: icsFieldsForTask,
@@ -186,6 +186,58 @@ export function dueField(date, time, tz = householdTimeZone(null)) {
 }
 
 /**
+ * VTODO DTSTART aus dem lokalen Starttag einer Aufgabe.
+ *
+ * Yuvomi hat für Aufgaben nur einen lokalen Starttag, keine Startuhrzeit.
+ * VALUE=DATE ist deshalb die einzige verlustfreie Darstellung. Ein DTSTART am
+ * selben reinen DUE-Tag würde nach RFC 5545 nicht vor DUE liegen und wird nicht
+ * ausgegeben; bei einem getimten DUE ist Mitternacht dagegen eindeutig davor.
+ */
+function startField(date, dueDate, dueTime) {
+  if (!date) return null;
+  const day = String(date).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  if (dueDate && (day > String(dueDate).slice(0, 10)
+    || (day === String(dueDate).slice(0, 10) && !dueTime))) return null;
+  return { value: day.replace(/-/g, ''), params: ';VALUE=DATE' };
+}
+
+/**
+ * Local calendar day represented by a server VTODO DTSTART. This deliberately
+ * reads only the start property: parsing the whole object here would make a
+ * title-only outbound edit depend on unrelated malformed extensions.
+ */
+function serverDtstartDate(serverIcs, tz) {
+  const match = /^DTSTART((?:;[^:;]*)*):(.*)$/im.exec(unfoldICS(serverIcs || ''));
+  if (!match) return null;
+  const params = match[1] || '';
+  const value = match[2].trim();
+  const tzid = /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null;
+  const dateOnly = /;VALUE=DATE(?![-\w])/i.test(params) || /^\d{8}$/.test(value);
+  const normalized = formatICSDate(value, dateOnly, tzid);
+  if (!normalized) return null;
+  if (normalized.length === 10) return normalized;
+  if (normalized.endsWith('Z')) return utcToWall(normalized, tz)?.date || normalized.slice(0, 10);
+  return normalized.slice(0, 10);
+}
+
+/**
+ * Preserve the original DTSTART representation while its mapped local day is
+ * unchanged. If the user changes start_date, emit the canonical DATE form;
+ * this avoids turning an unrelated title/status update into a timezone change.
+ */
+function dtstartFieldForTask(task, tz, serverIcs) {
+  // A legacy mirrored row may predate DTSTART being mapped to start_date. Do
+  // not interpret its NULL as an explicit deletion during an unrelated edit;
+  // the server representation remains the source of truth until a local start
+  // day is actually available.
+  if (!task.start_date) return undefined;
+  const desired = startField(task.start_date, task.due_date, task.due_time);
+  if (serverIcs && serverDtstartDate(serverIcs, tz) === (task.start_date || null)) return undefined;
+  return desired;
+}
+
+/**
  * Erledigt-Zustand als die drei Properties, an denen Clients ihn ablesen.
  * `hadCompleted` verhindert, dass eine Bearbeitung an einer längst erledigten
  * Aufgabe deren Erledigt-Zeitpunkt auf jetzt zurücksetzt.
@@ -221,6 +273,12 @@ export function icsFieldsForTask(task, hadCompleted = false, tz = householdTimeZ
     PRIORITY:    priorityToVtodo(task.priority),
     ...completionFields(task.status === 'done', task.status === 'in_progress', hadCompleted),
   };
+  const dtstart = dtstartFieldForTask(task, tz, serverIcs);
+  if (dtstart !== undefined) fields.DTSTART = dtstart;
+  // A local task has no duration column. Once it has a DUE, make DUE the
+  // canonical end boundary and remove a server-side DURATION rather than
+  // emitting the mutually exclusive pair on the next edit.
+  if (task.due_date) fields.DURATION = null;
   if (Array.isArray(task.tags)) fields.CATEGORIES = task.tags;
   Object.assign(fields, recurrenceFields(task, tz, serverIcs));
   if (fields.DUE === KEEP_ON_SERVER) delete fields.DUE;
@@ -431,7 +489,14 @@ function recurrenceFields(task, tz, serverIcs) {
     if (!own && keepsForeignRule(task, serverIcs)) return foreignAnchor(task, anchor, serverIcs);
     return { RRULE: rrule, ...anchor, [YUVOMI_RRULE]: own ? null : rrule };
   }
-  if (own) return { RRULE: null, DTSTART: null, [YUVOMI_RRULE]: null };
+  if (own) {
+    const fields = { RRULE: null, [YUVOMI_RRULE]: null };
+    // DTSTART now also represents a non-recurring task start day. Only remove
+    // it when the local model has no such day; otherwise the dedicated
+    // DTSTART mapper above owns the field and preserves/updates it.
+    if (!task.start_date) fields.DTSTART = null;
+    return fields;
+  }
   // Fremd und erledigt oder ohne Faelligkeit: nichts anfassen. Nur die hier
   // abgeschaltete Wiederholung nimmt Yuvomis eigene Regel zurueck.
   if (task.is_recurring && task.recurrence_rule) return {};

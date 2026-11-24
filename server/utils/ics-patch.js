@@ -30,7 +30,7 @@ const MANAGED_VEVENT = new Set([
 // entfernt wird jede nur, wenn der Aufrufer das Feld mitgibt - an einer fremden
 // Serie laesst icsFieldsForTask sie weg (caldav-todo-outbound.js).
 const MANAGED_VTODO = new Set([
-  'SUMMARY', 'DESCRIPTION', 'DUE', 'PRIORITY', 'STATUS', 'COMPLETED', 'PERCENT-COMPLETE',
+  'SUMMARY', 'DESCRIPTION', 'DUE', 'DURATION', 'PRIORITY', 'STATUS', 'COMPLETED', 'PERCENT-COMPLETE',
   'CATEGORIES', 'RRULE', 'DTSTART', 'X-YUVOMI-RRULE', 'RELATED-TO',
 ]);
 

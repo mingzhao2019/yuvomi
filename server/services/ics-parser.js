@@ -452,6 +452,22 @@ function parseVTODO(ics) {
     const completedAt = get('COMPLETED');
     const completed   = statusRaw === 'COMPLETED' || completedAt !== null;
     const status      = statusRaw ? statusRaw.toLowerCase() : (completed ? 'completed' : 'needs-action');
+    // VTODO DTSTART is a start boundary, not a VEVENT start that can be
+    // discarded when DUE is present. Keep the normalized value and its wire
+    // zone so task sync can map the local day without rewriting a client's
+    // wall-clock representation on unrelated edits.
+    const dtstartRe = /^DTSTART((?:;[^:;]*)*):(.*)$/im;
+    const dtstartM = block.match(dtstartRe);
+    let dtstart = null;
+    let dtstartZone = null;
+    if (dtstartM) {
+      const params = dtstartM[1];
+      const value = dtstartM[2].trim();
+      const tzMatch = params.match(/;TZID=([^;:]+)/i);
+      const dateOnly = /;VALUE=DATE(?![-\w])/i.test(params) || /^\d{8}$/.test(value);
+      dtstart = formatICSDate(value, dateOnly, tzMatch ? tzMatch[1].trim() : null);
+      dtstartZone = dateLineZone(block, 'DTSTART');
+    }
     // DUE date / datetime (reuse VEVENT date-line parsing semantics)
     const dueRe   = /^DUE((?:;[^:;]*)*):(.*)$/im;
     const dueM    = block.match(dueRe);
@@ -472,6 +488,7 @@ function parseVTODO(ics) {
     todos.push({
       uid, summary, description, completed, completedAt: completedInstant(completedAt),
       status, due, priority, tags, parentUid, childUids,
+      dtstart, dtstartZone, duration: get('DURATION'),
       override: get('RECURRENCE-ID') !== null,
       exceptions: get('EXDATE') !== null || get('RDATE') !== null,
       dueZone: dateLineZone(block, 'DUE'),

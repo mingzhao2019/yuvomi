@@ -51,6 +51,10 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 按 RFC 5545 的“RRULE ∪ DTSTART/RDATE − EXDATE”展开，并在 ICS 读写之间保留；无法安全
 表达的 PERIOD duration 形式明确拒绝。VTODO 的 `RELATED-TO` 会映射到本地父子任务关系，
 未知父 UID 会保留在原始 ICS 中，已知的多层关系按 Yuvomi 的单层子任务模型归并到顶层父任务。
+VTODO 的 `DTSTART` 会映射到任务的本地 `start_date`，并按家庭时区读取；客户端原本带有的
+时间/`TZID` 表示在开始日未改变时保留。`DURATION` 没有对应的本地列，因此在没有 `DUE`
+时原样保留；本地任务已有 `DUE` 时，回写会移除互斥的 `DURATION`，避免把两个结束边界
+同时发给客户端。
 VTODO 的系列主项与 `RECURRENCE-ID` 例外、主项 `EXDATE`/`RDATE` 会按同一个
 多组件对象 round-trip；主项的 RRULE 仍映射到本地任务的重复规则，例外组件保存在原始
 ICS 快照中，不会被压平成一个错误的本地任务。客户端提交完整对象时，完整 PUT 是权威替换；

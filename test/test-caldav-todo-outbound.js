@@ -204,6 +204,70 @@ test('Eine Fälligkeit ohne Zonenangabe ist bereits Wanduhrzeit', () => {
   assert.deepStrictEqual(splitDue(null), { date: null, time: null });
 });
 
+test('VTODO DTSTART und DURATION bleiben für Starttag und Roundtrip sichtbar', () => {
+  const [todo] = parseVTODO([
+    'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:todo-start@test', 'SUMMARY:Projekt beginnen',
+    'DTSTART;TZID=Europe/Berlin:20260804T093000', 'DURATION:PT2H',
+    'END:VTODO', 'END:VCALENDAR',
+  ].join('\r\n'));
+  assert.equal(todo.dtstart, '2026-08-04T07:30:00Z');
+  assert.equal(todo.dtstartZone, 'Europe/Berlin');
+  assert.equal(todo.duration, 'PT2H');
+
+  const task = {
+    title: 'Projekt beginnen', description: null, priority: 'none', status: 'open',
+    start_date: '2026-08-04', due_date: null, due_time: null,
+    is_recurring: 0, recurrence_rule: null, external_source: 'caldav',
+    external_uid: 'todo-start@test', id: 1,
+  };
+  const fields = icsFieldsForTask(task, false, 'Europe/Berlin');
+  assert.deepStrictEqual(fields.DTSTART, { value: '20260804', params: ';VALUE=DATE' });
+  assert.equal(Object.hasOwn(fields, 'DURATION'), false, 'ohne DUE wird fremde DURATION nicht entfernt');
+
+  const original = [
+    'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:todo-start@test',
+    'DTSTART;TZID=Europe/Berlin:20260804T093000', 'DURATION:PT2H',
+    'SUMMARY:Projekt beginnen', 'END:VTODO', 'END:VCALENDAR',
+  ].join('\r\n');
+  const unchanged = icsFieldsForTask(task, false, 'Europe/Berlin', original);
+  assert.equal(unchanged.DTSTART, undefined, 'gleicher Starttag bewahrt die fremde Uhrzeit und Zone');
+});
+
+test('Der VTODO-Inbound spiegelt DTSTART in start_date und entfernt es wieder', () => {
+  const accountId = reset();
+  enableList(accountId);
+  const first = parseVTODO(serverTodo({ extra: [
+    'DTSTART;TZID=Europe/Berlin:20261124T093000',
+    'DUE;TZID=Europe/Berlin:20261125T180000',
+  ] }))[0];
+  const id = upsertTask(first, accountId, 1, OBJ_URL);
+  assert.equal(reloadTask(id).start_date, '2026-11-24');
+
+  const withoutStart = parseVTODO(serverTodo({ extra: [
+    'DUE;TZID=Europe/Berlin:20261125T180000',
+  ] }))[0];
+  upsertTask(withoutStart, accountId, 1, OBJ_URL);
+  assert.equal(reloadTask(id).start_date, null);
+});
+
+test('Ein DUE entfernt eine inkompatible VTODO-DURATION beim lokalen Schreiben', () => {
+  const task = {
+    title: 'Abgabe', description: null, priority: 'none', status: 'open',
+    start_date: '2026-08-04', due_date: '2026-08-04', due_time: '18:00',
+    is_recurring: 0, recurrence_rule: null, external_source: 'caldav',
+    external_uid: 'todo-duration@test', id: 2,
+  };
+  const original = [
+    'BEGIN:VCALENDAR', 'BEGIN:VTODO', 'UID:todo-duration@test',
+    'DTSTART;VALUE=DATE:20260804', 'DURATION:P1D', 'DUE:20260804T160000Z',
+    'SUMMARY:Abgabe', 'END:VTODO', 'END:VCALENDAR',
+  ].join('\r\n');
+  const patched = patchICSTodo(original, task.external_uid,
+    icsFieldsForTask(task, false, 'Europe/Berlin', original));
+  assert.doesNotMatch(patched, /^DURATION:/m);
+  assert.match(patched, /^DUE:20260804T160000Z$/m);
+});
+
 test('Priorität überlebt den Roundtrip bandtreu, urgent bleibt urgent', () => {
   assert.strictEqual(priorityToVtodo('urgent'), '1');
   assert.strictEqual(priorityToVtodo('high'),   '2');

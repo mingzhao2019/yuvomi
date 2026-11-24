@@ -421,12 +421,13 @@ function upsertTask(todo, accountId, createdBy, objectUrl = null, taskListOrOpti
     ? taskListOrOptions.defaultAssignees ?? []
     : explicitAssignees;
   const { date, time } = splitDue(todo.due, householdTimeZone(d));
+  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(d));
 
   // Zeile und Tags in einer Transaktion. Der STATUS einer schon gespiegelten
   // Zeile gehört nicht dazu: er wird zusammen mit seinem Erledigungseintrag in
   // applySyncedCompletions geschrieben (#1836, siehe unten).
   return withTx(d, () => {
-    const { row: existing, foreign } = rowForTodoUid(d, 'tasks', 'priority, status, external_rrule', todo.uid, accountId);
+    const { row: existing, foreign } = rowForTodoUid(d, 'tasks', 'priority, status, external_rrule, start_date', todo.uid, accountId);
     // Ein anderes Konto führt die Aufgabe schon (#1906): nichts anlegen, nichts ändern.
     if (foreign) return null;
 
@@ -454,13 +455,13 @@ function upsertTask(todo, accountId, createdBy, objectUrl = null, taskListOrOpti
     if (existing) {
       const listClause = taskListId == null ? '' : ', task_list_id = ?';
       const params = taskListId == null
-        ? [todo.summary, todo.description, priority, date, time, objectUrl, externalRrule,
+        ? [todo.summary, todo.description, priority, date, time, startDate, objectUrl, externalRrule,
           recurrence?.isRecurring ?? null, recurrence ? 1 : null, recurrence?.rule ?? null, existing.id]
-        : [todo.summary, todo.description, priority, date, time, objectUrl, externalRrule,
+        : [todo.summary, todo.description, priority, date, time, startDate, objectUrl, externalRrule,
           recurrence?.isRecurring ?? null, recurrence ? 1 : null, recurrence?.rule ?? null, taskListId, existing.id];
       d.prepare(`
         UPDATE tasks
-        SET title = ?, description = ?, priority = ?, due_date = ?, due_time = ?,
+        SET title = ?, description = ?, priority = ?, due_date = ?, due_time = ?, start_date = ?,
             external_object_url = COALESCE(?, external_object_url), external_rrule = ?,
             is_recurring = COALESCE(?, is_recurring),
             recurrence_rule = CASE WHEN ? IS NULL THEN recurrence_rule ELSE ? END${listClause}
@@ -473,15 +474,15 @@ function upsertTask(todo, accountId, createdBy, objectUrl = null, taskListOrOpti
       const listColumns = taskListId == null ? '' : ', task_list_id';
       const listValues = taskListId == null ? '' : ', ?';
       const params = taskListId == null
-        ? [todo.summary, todo.description, priority, status, date, time, createdBy, todo.uid, accountId,
+        ? [todo.summary, todo.description, priority, status, date, time, startDate, createdBy, todo.uid, accountId,
           objectUrl, externalRrule, recurrence?.isRecurring ?? 0, recurrence?.rule ?? null]
-        : [todo.summary, todo.description, priority, status, date, time, createdBy, todo.uid, accountId,
+        : [todo.summary, todo.description, priority, status, date, time, startDate, createdBy, todo.uid, accountId,
           objectUrl, externalRrule, recurrence?.isRecurring ?? 0, recurrence?.rule ?? null, taskListId];
       const row = d.prepare(`
         INSERT INTO tasks
-          (title, description, priority, status, due_date, due_time, created_by, external_uid, external_source, external_account_id, external_object_url, external_rrule,
+          (title, description, priority, status, due_date, due_time, start_date, created_by, external_uid, external_source, external_account_id, external_object_url, external_rrule,
            is_recurring, recurrence_rule${listColumns})
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'caldav', ?, ?, ?, ?, ?${listValues})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'caldav', ?, ?, ?, ?, ?${listValues})
       `).run(...params);
       taskId = row.lastInsertRowid;
       assignListDefault(d, Number(taskId), defaultAssignees);

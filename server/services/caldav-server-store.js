@@ -1497,15 +1497,16 @@ function updateTask(
   const current = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
   assertWritableOwner(database, userId, 'task', taskId, info);
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
+  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(database));
   const status = mapVtodoStatus(todo, current?.status);
   const priority = mapVtodoPriority(todo.priority, current?.priority);
   database.prepare(`
     UPDATE tasks
-       SET title = ?, description = ?, priority = ?, status = ?, due_date = ?, due_time = ?,
+       SET title = ?, description = ?, priority = ?, status = ?, due_date = ?, due_time = ?, start_date = ?,
            is_recurring = ?, recurrence_rule = ?, parent_task_id = ?, task_list_id = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
      WHERE id = ?
-  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
+  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time, startDate,
     todo.rrule ? 1 : 0, todo.rrule, parentId,
     taskListId === undefined ? current?.task_list_id ?? null : taskListId,
     taskId);
@@ -1520,14 +1521,15 @@ function updateTask(
 
 function insertTask(database, userId, todo, parentId = null, taskListId = null) {
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
+  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(database));
   const status = mapVtodoStatus(todo);
   const priority = mapVtodoPriority(todo.priority);
   const result = database.prepare(`
     INSERT INTO tasks
-      (title, description, priority, status, due_date, due_time, created_by,
+      (title, description, priority, status, due_date, due_time, start_date, created_by,
        external_uid, external_source, is_recurring, recurrence_rule, parent_task_id, task_list_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'caldav-server', ?, ?, ?, ?)
-  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'caldav-server', ?, ?, ?, ?)
+  `).run(todo.summary || '(untitled)', todo.description, priority, status, date, time, startDate,
     userId, todo.uid, todo.rrule ? 1 : 0, todo.rrule, parentId, taskListId);
   const taskId = Number(result.lastInsertRowid);
   setTags(database, taskId, todo.tags || []);
