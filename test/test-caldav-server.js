@@ -265,6 +265,89 @@ test('keeps client-created collections read-only for other household members', (
   );
 });
 
+test('uses Yuvomi shared-write permissions for the default collections', () => {
+  const sharedEvent = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'shared-default-event@test',
+    summary: '管理员创建的共享事件',
+  }), {
+    href: 'shared-default-event.ics',
+    ifNoneMatch: '*',
+  });
+  const memberEvent = store.getObject(memberId, calendarKey(), sharedEvent.object.href).object;
+  const updatedEvent = store.writeObject(memberId, calendarKey(), eventIcs({
+    uid: 'shared-default-event@test',
+    summary: '成员更新的共享事件',
+  }), {
+    href: memberEvent.href,
+    ifMatch: memberEvent.etag,
+  });
+  assert.match(updatedEvent.object.raw_ics, /SUMMARY:成员更新的共享事件/);
+
+  database.prepare(`
+    INSERT INTO access_permissions
+      (subject_type, subject_id, resource_type, resource_key, access)
+    VALUES ('user', ?, 'capability', 'calendar_edit_others', 'none')
+    ON CONFLICT(subject_type, subject_id, resource_type, resource_key)
+    DO UPDATE SET access = excluded.access
+  `).run(String(memberId));
+  try {
+    const protectedEvent = store.writeObject(userId, calendarKey(), eventIcs({
+      uid: 'shared-default-event-protected@test',
+      summary: '权限保护事件',
+    }), {
+      href: 'shared-default-event-protected.ics',
+      ifNoneMatch: '*',
+    });
+    const visibleProtected = store.getObject(memberId, calendarKey(), protectedEvent.object.href).object;
+    assert.throws(
+      () => store.writeObject(memberId, calendarKey(), eventIcs({
+        uid: 'shared-default-event-protected@test',
+        summary: '不应更新',
+      }), {
+        href: visibleProtected.href,
+        ifMatch: visibleProtected.etag,
+      }),
+      (error) => error.status === 403 && error.code === 'caldav_object_read_only',
+    );
+  } finally {
+    database.prepare(`
+      DELETE FROM access_permissions
+       WHERE subject_type = 'user' AND subject_id = ?
+         AND resource_type = 'capability' AND resource_key = 'calendar_edit_others'
+    `).run(String(memberId));
+  }
+
+  const sharedTask = store.writeObject(userId, 'tasks:local', todoIcs({
+    uid: 'shared-default-task@test',
+    summary: '管理员创建的共享提醒',
+  }), {
+    href: 'shared-default-task.ics',
+    ifNoneMatch: '*',
+  });
+  const memberTask = store.getObject(memberId, 'tasks:local', sharedTask.object.href).object;
+  const updatedTask = store.writeObject(memberId, 'tasks:local', todoIcs({
+    uid: 'shared-default-task@test',
+    summary: '成员更新的共享提醒',
+  }), {
+    href: memberTask.href,
+    ifMatch: memberTask.etag,
+  });
+  assert.match(updatedTask.object.raw_ics, /SUMMARY:成员更新的共享提醒/);
+
+  database.prepare('UPDATE tasks SET locked = 1 WHERE id = ?').run(sharedTask.object.entity_id);
+  const lockedTask = store.getObject(memberId, 'tasks:local', sharedTask.object.href).object;
+  assert.throws(
+    () => store.writeObject(memberId, 'tasks:local', todoIcs({
+      uid: 'shared-default-task@test',
+      summary: '不应更新锁定提醒',
+    }), {
+      href: lockedTask.href,
+      ifMatch: lockedTask.etag,
+    }),
+    (error) => error.status === 403 && error.code === 'caldav_object_read_only',
+  );
+});
+
 test('creates client-requested VEVENT and VTODO collections without exposing database ids', () => {
   const principal = auth.principalForUser(userId);
   const calendar = store.createCollection(userId, principal, `/${principal}/phone-calendar/`, {

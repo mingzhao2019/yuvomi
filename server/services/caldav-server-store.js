@@ -16,7 +16,13 @@ import {
   validateCalendarName,
   validateCalendarColor,
 } from './local-calendars.js';
-import { personReader, readerBinds, readerVisibleWhere, taskVisibleWhere } from '../authorize/index.ts';
+import {
+  personReader,
+  readerBinds,
+  readerVisibleWhere,
+  taskVisibleWhere,
+  userHasCapability,
+} from '../authorize/index.ts';
 import { resolveProjectedEventRows } from './calendar-event-reader.js';
 import { isLinkedOccurrence, upsertOccurrenceOverride } from './calendar-occurrence-overrides.js';
 import { occurrenceSlotOf } from './calendar-events.js';
@@ -283,6 +289,7 @@ function collectionInfo(database, userId, key) {
       tag: 'VCALENDAR',
       component: 'VTODO',
       readOnly: false,
+      isDefault: true,
     };
   }
   const taskListId = taskListIdForKey(key);
@@ -319,6 +326,7 @@ function collectionInfo(database, userId, key) {
     tag: 'VCALENDAR',
     component: 'VEVENT',
     readOnly: collectionReadOnly(row.created_by),
+    isDefault: Boolean(row.is_default),
     calendarId,
     createdBy: row.created_by,
   };
@@ -799,13 +807,60 @@ function snapshotCollection(database, userId, key) {
   return { info, objects };
 }
 
-function assertWritableOwner(database, userId, entityType, entityId) {
+function isDefaultCollection(info) {
+  return info?.isDefault === true || info?.key === 'tasks:local';
+}
+
+function assertWritableOwner(database, userId, entityType, entityId, info = null) {
+  const columns = entityType === 'event'
+    ? 'created_by, assigned_to'
+    : 'created_by, locked, parent_task_id';
   const row = database.prepare(
-    `SELECT created_by FROM ${entityType === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`
+    `SELECT ${columns}
+       FROM ${entityType === 'event' ? 'calendar_events' : 'tasks'}
+      WHERE id = ?`
   ).get(entityId);
   if (!row) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
   const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
-  if (Number(row.created_by) !== Number(userId) && role !== 'admin') {
+  if (role === 'admin') return;
+  const own = Number(row.created_by) === Number(userId);
+
+  // Client-created collections are intentionally owner-scoped.  The default
+  // collections are different: they are the same household-wide collections
+  // that the JSON calendar/task routes expose, so their object writes must use
+  // the existing row permissions instead of a second CalDAV-only owner rule.
+  if (!isDefaultCollection(info)) {
+    if (!own) {
+      throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
+    }
+    return;
+  }
+
+  if (entityType === 'event' && own) return;
+
+  if (entityType === 'task') {
+    // Match tasks.js: a locked task (including a child of a locked task) is
+    // definition-writable only by the lock owner or an administrator.  An
+    // unlocked visible task remains household-editable.
+    let lock = row.locked ? row : null;
+    if (!lock && row.parent_task_id) {
+      lock = database.prepare('SELECT locked, created_by FROM tasks WHERE id = ?')
+        .get(row.parent_task_id);
+    }
+    if (lock?.locked) {
+      if (Number(lock.created_by) !== Number(userId)) {
+        throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
+      }
+      return;
+    }
+    return;
+  }
+
+  const assigned = Number(row.assigned_to) === Number(userId)
+    || !!database.prepare(
+      'SELECT 1 FROM event_assignments WHERE event_id = ? AND user_id = ?',
+    ).get(entityId, userId);
+  if (!assigned && !userHasCapability(database, userId, 'calendar_edit_others')) {
     throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
   }
 }
@@ -960,9 +1015,9 @@ function ensureIfMatch(existing, ifMatch, ifNoneMatch) {
   }
 }
 
-function updateEvent(database, userId, eventId, event, calendarId) {
+function updateEvent(database, userId, eventId, event, calendarId, info = null) {
   const current = database.prepare('SELECT * FROM calendar_events WHERE id = ?').get(eventId);
-  assertWritableOwner(database, userId, 'event', eventId);
+  assertWritableOwner(database, userId, 'event', eventId, info);
   const result = database.prepare(`
     UPDATE calendar_events
        SET title = ?, description = ?, start_datetime = ?, end_datetime = ?,
@@ -1082,9 +1137,17 @@ function reconcileTaskRelations(database) {
   }
 }
 
-function updateTask(database, userId, taskId, todo, parentId = null, taskListId = undefined) {
+function updateTask(
+  database,
+  userId,
+  taskId,
+  todo,
+  parentId = null,
+  taskListId = undefined,
+  info = null,
+) {
   const current = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
-  assertWritableOwner(database, userId, 'task', taskId);
+  assertWritableOwner(database, userId, 'task', taskId, info);
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
   const status = mapVtodoStatus(todo, current?.status);
   const priority = mapVtodoPriority(todo.priority, current?.priority);
@@ -1380,9 +1443,26 @@ export function writeObject(userId, key, rawInput, {
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
   assertCollectionOwner(database, userId, info);
   const raw = normalizeIcs(rawInput);
-  const existing = database.prepare(
+  const existingSnapshot = database.prepare(
     'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
   ).get(key, objectHref(href, 'object'));
+  let existing = existingSnapshot;
+  if (existingSnapshot) {
+    const visible = snapshotCollection(database, userId, key).objects.find(
+      (object) => object.href === existingSnapshot.href,
+    );
+    if (!visible) {
+      const retained = database.prepare(
+        'SELECT 1 FROM caldav_server_objects WHERE collection_key = ? AND href = ?',
+      ).get(key, existingSnapshot.href);
+      if (retained) {
+        throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
+      }
+      existing = null;
+    } else {
+      existing = visible;
+    }
+  }
   ensureIfMatch(existing, ifMatch, ifNoneMatch);
   const eventSet = info.component === 'VEVENT' ? parseEventSetForWrite(raw, info) : null;
   const event = eventSet?.master || null;
@@ -1411,7 +1491,7 @@ export function writeObject(userId, key, rawInput, {
     if (event) {
       const calendarId = calendarIdForKey(key);
       if (existing?.entity_type === 'event') {
-        row = updateEvent(database, userId, existing.entity_id, event, calendarId);
+        row = updateEvent(database, userId, existing.entity_id, event, calendarId, info);
         entityId = Number(existing.entity_id);
       } else {
         row = insertEvent(database, userId, event, calendarId);
@@ -1474,6 +1554,7 @@ export function writeObject(userId, key, rawInput, {
           todo,
           taskParentId,
           taskListId === null ? undefined : taskListId,
+          info,
         );
         entityId = Number(existing.entity_id);
       } else {
@@ -1569,7 +1650,7 @@ export function moveObject(
     );
   }
   ensureIfMatch(source, ifMatch, null);
-  assertWritableOwner(database, userId, source.entity_type, source.entity_id);
+  assertWritableOwner(database, userId, source.entity_type, source.entity_id, sourceInfo);
 
   const destinationHref = objectHref(targetHref, source.uid);
   if (sourceKey === targetKey && source.href === destinationHref) {
@@ -1580,11 +1661,15 @@ export function moveObject(
   // an inaccessible private target is not silently overwritten as if it did
   // not exist. Radicale has already applied its Overwrite/UID checks, but the
   // Node boundary remains defensive for direct adapter calls and tests.
-  snapshotCollection(database, userId, targetKey);
-  const target = database.prepare(`
+  const targetObjects = snapshotCollection(database, userId, targetKey).objects;
+  const targetSnapshot = database.prepare(`
     SELECT * FROM caldav_server_objects
      WHERE collection_key = ? AND href = ?
   `).get(targetKey, destinationHref);
+  const target = targetObjects.find((object) => object.href === destinationHref) || null;
+  if (targetSnapshot && !target) {
+    throw new CaldavStoreError(409, 'The destination object is not writable for this account.', 'caldav_object_read_only');
+  }
   if (target && target.uid !== source.uid) {
     throw new CaldavStoreError(
       409,
@@ -1617,7 +1702,7 @@ export function moveObject(
   }
   if (target && (target.entity_type !== source.entity_type
       || Number(target.entity_id) !== Number(source.entity_id))) {
-    assertWritableOwner(database, userId, target.entity_type, target.entity_id);
+    assertWritableOwner(database, userId, target.entity_type, target.entity_id, targetInfo);
   }
 
   const result = database.transaction(() => {
@@ -1699,7 +1784,7 @@ export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
   assertCollectionOwner(database, userId, found.info);
   ensureIfMatch(existing, ifMatch, null);
   database.transaction(() => {
-    assertWritableOwner(database, userId, existing.entity_type, existing.entity_id);
+    assertWritableOwner(database, userId, existing.entity_type, existing.entity_id, found.info);
     database.prepare(
       `DELETE FROM ${existing.entity_type === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`
     ).run(existing.entity_id);
@@ -1923,7 +2008,7 @@ export function listTodoOccurrences(userId, taskId, {
  */
 export function updateTodoOccurrence(userId, taskId, recurrenceId, changes, { ifMatch = null } = {}) {
   const context = nativeTodoObjectForTask(userId, taskId);
-  assertWritableOwner(context.database, userId, 'task', taskId);
+  assertWritableOwner(context.database, userId, 'task', taskId, context.info);
   const wantedId = String(recurrenceId || '').trim();
   if (!wantedId) {
     throw new CaldavStoreError(400, 'recurrence_id is required.', 'caldav_occurrence_invalid_id');
@@ -2285,7 +2370,7 @@ export function deleteCollection(userId, key) {
       if (tasks.length) {
         const ids = tasks.map((task) => Number(task.id));
         const placeholders = ids.map(() => '?').join(', ');
-        for (const id of ids) assertWritableOwner(database, userId, 'task', id);
+        for (const id of ids) assertWritableOwner(database, userId, 'task', id, info);
         database.prepare(`
           DELETE FROM reminders
            WHERE entity_type = 'task' AND entity_id IN (${placeholders})

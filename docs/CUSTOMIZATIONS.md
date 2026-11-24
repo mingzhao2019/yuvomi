@@ -206,8 +206,9 @@
   295 的映射表隔离，迁移 297 记录逐 occurrence 完成历史，PROPPATCH 可更新集合显示名和
   VEVENT 颜色。原生 `DELETE` 支持删除
   客户端创建的本地集合：默认日历和默认提醒集合受保护；日历删除会把事件回到默认日历并
-  迁移快照，提醒列表删除会清理任务、提醒和快照。共享集合的细粒度权限和 VTODO 复杂系列
-  权限仍未完成；native 重复任务的本地完成接管、逐 occurrence 完成历史、VTODO 例外的协议 round-trip、服务端 occurrence
+  迁移快照，提醒列表删除会清理任务、提醒和快照。默认集合的 CalDAV 写入已复用 Yuvomi
+  的现有权限：日历遵循创建者/分配关系与 `calendar_edit_others`，提醒遵循行可见性和锁定规则；
+  客户端创建集合的逐成员权限矩阵和管理员审计仍未完成。native 重复任务的本地完成接管、逐 occurrence 完成历史、VTODO 例外的协议 round-trip、服务端 occurrence
   投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入和移动。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。
@@ -216,8 +217,8 @@
   暴露 Radicale/Node 内部 collection key。它是集合管理 UI、共享权限矩阵和管理员审计
   的稳定读取入口。设置页的原生 CalDAV 集合区已经使用该入口，按客户端路径展示 VEVENT/VTODO，
   并提供显示名、日历颜色和集合删除操作。客户端创建的集合已统一执行创建者/管理员写入边界；其他成员可以按行
-  权限读取，但不能改集合元数据、写入、移动或删除对象。默认集合仍保持家庭共享写入语义，
- 细粒度共享授权尚未完成。`PATCH/DELETE /api/v1/caldav-server/collections/{href}` 已提供
+  权限读取，但不能改集合元数据、写入、移动或删除对象。默认集合保持家庭共享写入语义，
+  并复用现有日历/任务权限；客户端创建集合的细粒度共享授权尚未完成。`PATCH/DELETE /api/v1/caldav-server/collections/{href}` 已提供
  受同一权限边界保护的显示元数据管理和集合删除，前端可以只依赖客户端路径，不依赖内部 key。
 
 ## 高风险文件和区域
