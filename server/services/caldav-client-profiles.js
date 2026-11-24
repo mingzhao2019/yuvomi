@@ -65,6 +65,40 @@ export function caldavClientProfileInfo(value) {
   };
 }
 
+/**
+ * Normalize the profile crossing the Radicale -> Node boundary.
+ *
+ * The value is intentionally a small immutable object.  It is safe to pass
+ * through the storage adapter, but it does not contain the User-Agent or any
+ * other request credential.  A future representation fork must be registered
+ * here and covered by a replayable fixture before it can affect wire output.
+ */
+export function caldavClientProfileContext(value) {
+  const supplied = value && typeof value === 'object' ? value.id : value;
+  const info = caldavClientProfileInfo(supplied);
+  return Object.freeze({
+    ...info,
+    representationForks: Object.freeze([...info.representationForks]),
+  });
+}
+
+/**
+ * Return the wire-preservation policy for one normalized profile.
+ *
+ * All registered profiles currently use the common RFC representation.  The
+ * policy object makes that invariant explicit and gives future client-specific
+ * formatting a single dispatch point without allowing a User-Agent guess to
+ * change permissions or recurrence semantics.
+ */
+export function caldavClientProfilePolicy(value) {
+  const context = caldavClientProfileContext(value);
+  return Object.freeze({
+    ...context,
+    preserveClientWireFields: true,
+    preserveUnknownProperties: true,
+  });
+}
+
 export function caldavClientProfiles() {
   return PROFILE_DEFINITIONS.map(({ id, family, platform }) => ({
     id,
@@ -74,4 +108,3 @@ export function caldavClientProfiles() {
     representationForks: [],
   }));
 }
-

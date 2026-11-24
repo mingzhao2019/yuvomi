@@ -130,8 +130,10 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
   PROPFIND/current-user-privilege-set 或对象写入前被误报为可写。未知对象路径仍继承可写集合权限，
   因为它是 PUT 创建新对象的合法路径；Node storage adapter 会对所有路径再次校验对象可见性和写入权限。
 - 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile；profile
-  及注册表版本会经 Radicale 认证插件传入 Node 适配器。当前 profile 只做观测和路由提示，
-  不改变权限、重复规则或完成语义。
+  及注册表版本会经 Radicale 认证插件传入 Node 适配器。Node 存储层在权限、集合、对象
+  读写、MOVE、DELETE 和 sync-token 入口统一接收不可变的 profile context；当前 policy 对所有
+  profile 保留客户端原始 wire 字段和未知属性，但不改变权限、重复规则或完成语义。未知或
+  伪造的 profile 会在 loopback 边界归一为 `generic`。
   新的客户端分叉必须先记录真实请求样本和 focused regression test。
 - 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
   Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
@@ -229,7 +231,8 @@ npm run test:caldav-server-http
    wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 如确有产品需求，再增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
-4. 在已落地的版本化客户端 profile 注册表上，逐个加入有真实请求样本支撑的兼容性分支；
+4. 在已落地的版本化客户端 profile 注册表和 Node 表示策略分发点上，逐个加入有真实请求样本
+   支撑的兼容性分支；
    每个分支必须有 focused test，默认路径不得依赖 User-Agent 猜测。
 
 ## 验证原则

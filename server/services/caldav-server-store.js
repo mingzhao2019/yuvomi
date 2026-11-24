@@ -54,6 +54,7 @@ import {
   replaceOwnerTaskReminders,
   setTaskReminderOutboundDirty,
 } from './caldav-task-reminders.js';
+import { caldavClientProfilePolicy } from './caldav-client-profiles.js';
 import { syncTaskCompletion } from './task-completions.js';
 
 const ROOT_PRODID = '-//Yuvomi//CalDAV Server//EN';
@@ -540,7 +541,11 @@ function sourceVisibleForSnapshot(database, userId, key, snapshot) {
  * new object. This function must never grant access to an otherwise hidden
  * collection or object.
  */
-export function permissionsForPath(userId, principal, path) {
+export function permissionsForPath(userId, principal, path, { clientProfile = null } = {}) {
+  // Normalize the adapter context even though permissions are deliberately
+  // profile-independent. A client header must never become an authorization
+  // selector when a future wire-format fork is added.
+  caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const segments = pathSegments(path);
   if (!segments.length) return 'R';
@@ -1050,21 +1055,27 @@ function eventOverrideSnapshot(database, source, info, raw) {
   return patched;
 }
 
-function patchSnapshot(database, source, info, existing) {
+function patchSnapshot(database, source, info, existing, { clientProfile = null } = {}) {
+  const policy = caldavClientProfilePolicy(clientProfile);
   const canonical = canonicalForSource(database, source, info);
   if (!existing || existing.entity_type !== source.entityType || Number(existing.entity_id) !== source.entityId) {
     return canonical;
   }
   if (source.entityType === 'event') {
-    return eventOverrideSnapshot(database, source, info, existing.raw_ics) || canonical;
+    return eventOverrideSnapshot(
+      database,
+      source,
+      info,
+      policy.preserveClientWireFields ? existing.raw_ics : null,
+    ) || canonical;
   }
   const fields = icsFieldsForTask(
     source.row,
     source.row.status === 'done',
     householdTimeZone(database),
-    existing.raw_ics,
+    policy.preserveClientWireFields ? existing.raw_ics : null,
   );
-  return patchICSTodo(existing.raw_ics, existing.uid, {
+  return patchICSTodo(policy.preserveClientWireFields ? existing.raw_ics : null, existing.uid, {
     ...fields,
     'RELATED-TO': source.parentUid || null,
   }, { touch: false }) || canonical;
@@ -1077,12 +1088,12 @@ function journal(database, collectionKey, href, action, etag = null) {
   `).run(collectionKey, href, action, etag);
 }
 
-function upsertSnapshot(database, collectionKey, source, info) {
+function upsertSnapshot(database, collectionKey, source, info, { clientProfile = null } = {}) {
   const existing = database.prepare(`
     SELECT * FROM caldav_server_objects
      WHERE collection_key = ? AND href = ?
   `).get(collectionKey, source.href);
-  const raw = normalizeIcs(patchSnapshot(database, source, info, existing));
+  const raw = normalizeIcs(patchSnapshot(database, source, info, existing, { clientProfile }));
   const etag = etagFor(raw);
   const changed = !existing
     || existing.raw_ics !== raw
@@ -1136,14 +1147,20 @@ function currentTaskCollectionKey(database, task) {
   return list ? collectionKeyForTaskList(task.task_list_id) : null;
 }
 
-function snapshotCollection(database, userId, key) {
+function snapshotCollection(database, userId, key, { clientProfile = null } = {}) {
   const info = collectionInfo(database, userId, key);
   assertCollectionReadable(database, userId, info);
   if (key === 'tasks:local') reconcileTaskRelations(database);
   const sources = sourceRows(database, userId, key);
   const activeHrefs = new Set(sources.map((source) => source.href));
   const objects = database.transaction(() => {
-    const result = sources.map((source) => upsertSnapshot(database, key, source, info));
+    const result = sources.map((source) => upsertSnapshot(
+      database,
+      key,
+      source,
+      info,
+      { clientProfile },
+    ));
     const stale = database.prepare(
       'SELECT href, entity_type, entity_id FROM caldav_server_objects WHERE collection_key = ?'
     ).all(key).filter((row) => !activeHrefs.has(row.href));
@@ -1677,7 +1694,8 @@ export function listCollectionAudit(userId, { limit = 50, beforeId = null } = {}
  * the adapter's internal write path, but must not be used as a discovery
  * response for a member who has not been granted access.
  */
-export function readableCollectionInfo(userId, key) {
+export function readableCollectionInfo(userId, key, { clientProfile = null } = {}) {
+  caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   assertCollectionReadable(database, userId, info);
@@ -1811,7 +1829,8 @@ export function replaceCollectionAccessByHref(userId, href, grants, component = 
  * WebDAV parent and collection tag; this layer still validates the component
  * set and applies the application-level local collection contract.
  */
-export function createCollection(userId, principal, path, props = {}) {
+export function createCollection(userId, principal, path, props = {}, { clientProfile = null } = {}) {
+  caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const segments = pathSegments(path);
   if (segments.length !== 2 || segments[0] !== principal) {
@@ -1897,7 +1916,8 @@ export function createCollection(userId, principal, path, props = {}) {
   return { info: result };
 }
 
-export function discover(userId, principal, path, depth = '0') {
+export function discover(userId, principal, path, depth = '0', { clientProfile = null } = {}) {
+  const profile = caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const object = objectFromPath(userId, principal, path);
   if (object) {
@@ -1905,7 +1925,7 @@ export function discover(userId, principal, path, depth = '0') {
     const collectionPath = `/${principal}/${collectionSegment}/`;
     let result;
     try {
-      result = getObject(userId, object.key, object.href);
+      result = getObject(userId, object.key, object.href, { clientProfile: profile });
     } catch (error) {
       // Radicale asks for a not-yet-created object before a PUT.  That is a
       // normal empty discovery, not an adapter failure; the parent collection
@@ -1952,12 +1972,12 @@ export function discover(userId, principal, path, depth = '0') {
   return { ...info, kind: 'collection', path: `${principalPath(principal)}/${info.href}/`, children: [] };
 }
 
-export function listObjects(userId, key) {
-  return snapshotCollection(db.get(), userId, key);
+export function listObjects(userId, key, { clientProfile = null } = {}) {
+  return snapshotCollection(db.get(), userId, key, { clientProfile });
 }
 
-export function getObject(userId, key, href) {
-  const { info, objects } = snapshotCollection(db.get(), userId, key);
+export function getObject(userId, key, href, { clientProfile = null } = {}) {
+  const { info, objects } = snapshotCollection(db.get(), userId, key, { clientProfile });
   const wanted = objectHref(href, href);
   // Do not fall back to the shared snapshot table: an object can still exist
   // there for another principal while being invisible to this one.
@@ -1966,8 +1986,8 @@ export function getObject(userId, key, href) {
   return { info, object };
 }
 
-export function syncObjects(userId, key, oldToken = '') {
-  const { objects } = snapshotCollection(db.get(), userId, key);
+export function syncObjects(userId, key, oldToken = '', { clientProfile = null } = {}) {
+  const { objects } = snapshotCollection(db.get(), userId, key, { clientProfile });
   const database = db.get();
   const latest = database.prepare(
     'SELECT COALESCE(MAX(id), 0) AS id FROM caldav_server_journal WHERE collection_key = ?'
@@ -1988,6 +2008,7 @@ export function writeObject(userId, key, rawInput, {
   ifMatch = null,
   ifNoneMatch = null,
   occurrenceSource = 'caldav',
+  clientProfile = null,
 } = {}) {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
@@ -1999,7 +2020,7 @@ export function writeObject(userId, key, rawInput, {
   ).get(key, objectHref(href, 'object'));
   let existing = existingSnapshot;
   if (existingSnapshot) {
-    const visible = snapshotCollection(database, userId, key).objects.find(
+    const visible = snapshotCollection(database, userId, key, { clientProfile }).objects.find(
       (object) => object.href === existingSnapshot.href,
     );
     if (!visible) {
@@ -2070,7 +2091,7 @@ export function writeObject(userId, key, rawInput, {
         entity_id: entityId,
         uid,
         raw_ics: raw,
-      }));
+      }, { clientProfile }));
       const etag = etagFor(storedRaw);
       const lastModified = httpDate();
       if (object) {
@@ -2138,7 +2159,7 @@ export function writeObject(userId, key, rawInput, {
       entity_id: entityId,
       uid,
       raw_ics: todo.raw || raw,
-    }));
+    }, { clientProfile }));
     const etag = etagFor(storedRaw);
     const lastModified = httpDate();
     if (object) {
@@ -2181,10 +2202,10 @@ export function moveObject(
   sourceHref,
   targetKey,
   targetHref,
-  { ifMatch = null } = {},
+  { ifMatch = null, clientProfile = null } = {},
 ) {
   const database = db.get();
-  const sourceResult = getObject(userId, sourceKey, sourceHref);
+  const sourceResult = getObject(userId, sourceKey, sourceHref, { clientProfile });
   const sourceInfo = sourceResult.info;
   const source = sourceResult.object;
   const targetInfo = collectionInfo(database, userId, targetKey);
@@ -2212,7 +2233,7 @@ export function moveObject(
   // an inaccessible private target is not silently overwritten as if it did
   // not exist. Radicale has already applied its Overwrite/UID checks, but the
   // Node boundary remains defensive for direct adapter calls and tests.
-  const targetObjects = snapshotCollection(database, userId, targetKey).objects;
+  const targetObjects = snapshotCollection(database, userId, targetKey, { clientProfile }).objects;
   const targetSnapshot = database.prepare(`
     SELECT * FROM caldav_server_objects
      WHERE collection_key = ? AND href = ?
@@ -2328,9 +2349,9 @@ export function moveObject(
   return { info: targetInfo, object: result };
 }
 
-export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
+export function deleteObject(userId, key, href, { ifMatch = null, clientProfile = null } = {}) {
   const database = db.get();
-  const found = getObject(userId, key, href);
+  const found = getObject(userId, key, href, { clientProfile });
   const existing = found.object;
   assertCollectionWritable(database, userId, found.info);
   ensureIfMatch(existing, ifMatch, null);
@@ -2729,7 +2750,8 @@ export function handoffNativeTodoSeries(userId, originId, followupId) {
   return true;
 }
 
-export function setCollectionMeta(userId, key, props = {}) {
+export function setCollectionMeta(userId, key, props = {}, { clientProfile = null } = {}) {
+  caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
@@ -2880,7 +2902,8 @@ function assertCollectionOwner(database, userId, info) {
  * existing calendar/task-list management routes. Radicale only delegates the
  * DAV request; it never deletes a collection in its own storage.
  */
-export function deleteCollection(userId, key) {
+export function deleteCollection(userId, key, { clientProfile = null } = {}) {
+  caldavClientProfilePolicy(clientProfile);
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');

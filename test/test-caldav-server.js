@@ -68,6 +68,21 @@ test('keeps client profiles versioned and observation-only', () => {
   assert.equal(auth.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
 });
 
+test('normalizes the adapter profile context without enabling a semantic fork', () => {
+  const apple = profiles.caldavClientProfileContext({ id: 'apple', registryVersion: 999 });
+  const unknown = profiles.caldavClientProfileContext('untrusted-client');
+  const applePolicy = profiles.caldavClientProfilePolicy(apple);
+  const genericPolicy = profiles.caldavClientProfilePolicy(unknown);
+
+  assert.equal(apple.id, 'apple');
+  assert.equal(apple.registryVersion, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
+  assert.equal(unknown.id, 'generic');
+  assert.equal(applePolicy.preserveClientWireFields, true);
+  assert.equal(applePolicy.preserveUnknownProperties, true);
+  assert.deepEqual(applePolicy.representationForks, genericPolicy.representationForks);
+  assert.equal(Object.isFrozen(applePolicy), true);
+});
+
 function calendarKey() {
   return `calendar:${calendarId}`;
 }

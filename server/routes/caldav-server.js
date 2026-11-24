@@ -8,6 +8,7 @@ import express from 'express';
 import http from 'node:http';
 import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
 import { authenticateCaldavRequest } from '../services/caldav-server-auth.js';
+import { caldavClientProfileContext } from '../services/caldav-client-profiles.js';
 import * as store from '../services/caldav-server-store.js';
 import { activeAccountSql } from '../services/account-state.js';
 import * as db from '../db.js';
@@ -253,9 +254,16 @@ function internalRequest(req, res, next) {
   if (!active) return res.status(401).json({ error: 'Invalid CalDAV principal.', code: 401 });
   req.caldavInternalUserId = userId;
   req.caldavInternalPrincipal = principal;
-  req.caldavInternalProfile = String(req.headers['x-yuvomi-client-profile'] || 'generic').slice(0, 40);
-  req.caldavInternalProfileVersion = String(req.headers['x-yuvomi-client-profile-version'] || '1').slice(0, 20);
+  req.caldavInternalProfileContext = caldavClientProfileContext(
+    String(req.headers['x-yuvomi-client-profile'] || 'generic').slice(0, 40),
+  );
+  req.caldavInternalProfile = req.caldavInternalProfileContext.id;
+  req.caldavInternalProfileVersion = String(req.caldavInternalProfileContext.registryVersion);
   return next();
+}
+
+function internalClientProfileOptions(req) {
+  return { clientProfile: req.caldavInternalProfileContext };
 }
 
 const internal = express.Router();
@@ -270,6 +278,7 @@ internal.get('/rights', (req, res) => {
         req.caldavInternalUserId,
         req.caldavInternalPrincipal,
         req.query.path || '/',
+        internalClientProfileOptions(req),
       ),
     });
   } catch (error) {
@@ -284,6 +293,7 @@ internal.get('/discover', (req, res) => {
       req.caldavInternalPrincipal,
       req.query.path || '/',
       req.query.depth || '0',
+      internalClientProfileOptions(req),
     ));
   } catch (error) {
     return errorResponse(res, error);
@@ -295,6 +305,7 @@ internal.get('/collection', (req, res) => {
     return res.json(store.readableCollectionInfo(
       req.caldavInternalUserId,
       req.query.collection,
+      internalClientProfileOptions(req),
     ));
   } catch (error) {
     return errorResponse(res, error);
@@ -303,7 +314,11 @@ internal.get('/collection', (req, res) => {
 
 internal.get('/objects', (req, res) => {
   try {
-    const result = store.listObjects(req.caldavInternalUserId, req.query.collection);
+    const result = store.listObjects(
+      req.caldavInternalUserId,
+      req.query.collection,
+      internalClientProfileOptions(req),
+    );
     return res.json({ info: result.info, objects: result.objects });
   } catch (error) {
     return errorResponse(res, error);
@@ -312,7 +327,12 @@ internal.get('/objects', (req, res) => {
 
 internal.get('/object', (req, res) => {
   try {
-    return res.json(store.getObject(req.caldavInternalUserId, req.query.collection, req.query.href));
+    return res.json(store.getObject(
+      req.caldavInternalUserId,
+      req.query.collection,
+      req.query.href,
+      internalClientProfileOptions(req),
+    ));
   } catch (error) {
     return errorResponse(res, error);
   }
@@ -320,7 +340,12 @@ internal.get('/object', (req, res) => {
 
 internal.get('/sync', (req, res) => {
   try {
-    return res.json(store.syncObjects(req.caldavInternalUserId, req.query.collection, req.query.token || ''));
+    return res.json(store.syncObjects(
+      req.caldavInternalUserId,
+      req.query.collection,
+      req.query.token || '',
+      internalClientProfileOptions(req),
+    ));
   } catch (error) {
     return errorResponse(res, error);
   }
@@ -333,6 +358,7 @@ internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
       req.caldavInternalPrincipal,
       req.body?.path,
       req.body?.props || {},
+      internalClientProfileOptions(req),
     ));
   } catch (error) {
     return errorResponse(res, error);
@@ -344,6 +370,7 @@ internal.delete('/collection', (req, res) => {
     return res.json(store.deleteCollection(
       req.caldavInternalUserId,
       req.query.collection,
+      internalClientProfileOptions(req),
     ));
   } catch (error) {
     return errorResponse(res, error);
@@ -360,6 +387,7 @@ internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES })
         href: req.query.href,
         ifMatch: req.headers['x-yuvomi-if-match'] || null,
         ifNoneMatch: req.headers['x-yuvomi-if-none-match'] || null,
+        clientProfile: req.caldavInternalProfileContext,
       },
     );
     return res.status(201).json(result);
@@ -376,7 +404,10 @@ internal.post('/move', express.json({ limit: '32kb' }), (req, res) => {
       req.body?.source_href,
       req.body?.target_collection,
       req.body?.target_href,
-      { ifMatch: req.headers['x-yuvomi-if-match'] || null },
+      {
+        ifMatch: req.headers['x-yuvomi-if-match'] || null,
+        clientProfile: req.caldavInternalProfileContext,
+      },
     );
     return res.json(result);
   } catch (error) {
@@ -390,7 +421,10 @@ internal.delete('/object', (req, res) => {
       req.caldavInternalUserId,
       req.query.collection,
       req.query.href,
-      { ifMatch: req.headers['x-yuvomi-if-match'] || null },
+      {
+        ifMatch: req.headers['x-yuvomi-if-match'] || null,
+        clientProfile: req.caldavInternalProfileContext,
+      },
     ));
   } catch (error) {
     return errorResponse(res, error);
@@ -403,6 +437,7 @@ internal.post('/meta', express.json({ limit: '32kb' }), (req, res) => {
       req.caldavInternalUserId,
       req.query.collection,
       req.body || {},
+      internalClientProfileOptions(req),
     ));
   } catch (error) {
     return errorResponse(res, error);
