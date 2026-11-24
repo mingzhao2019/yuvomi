@@ -624,7 +624,7 @@ if (!python) {
     assert.equal(deleted.status, 200, deleted.body);
   });
 
-  test('works through Yuvomi\'s tsdav client for VEVENT and VTODO discovery', async () => {
+  test('works through Yuvomi\'s tsdav client for VEVENT and VTODO lifecycle', async () => {
     const homeProperties = await request(`/dav/user-${userId}/`, {
       method: 'PROPFIND',
       headers: {
@@ -676,6 +676,32 @@ if (!python) {
     const events = await client.fetchCalendarObjects({ calendar: eventCalendar });
     assert.ok(events.some((object) => object.data?.includes('UID:tsdav-event@yuvomi.test')));
 
+    const clientEventData = eventIcs.replace('http-event-smoke@yuvomi.test', 'tsdav-client-event@yuvomi.test');
+    const clientEventCreate = await client.createCalendarObject({
+      calendar: eventCalendar,
+      filename: 'tsdav-client-event.ics',
+      iCalString: clientEventData,
+    });
+    assert.equal(clientEventCreate.ok, true, JSON.stringify(clientEventCreate));
+    const createdEvents = await client.fetchCalendarObjects({ calendar: eventCalendar });
+    const createdEvent = createdEvents.find((object) => object.data?.includes('UID:tsdav-client-event@yuvomi.test'));
+    assert.ok(createdEvent?.etag, `tsdav did not read back its created VEVENT: ${JSON.stringify(createdEvents)}`);
+    const clientEventUpdate = await client.updateCalendarObject({
+      calendarObject: {
+        url: createdEvent.url,
+        etag: createdEvent.etag,
+        data: createdEvent.data.replace('HTTP smoke event', 'tsdav client updated event'),
+      },
+    });
+    assert.equal(clientEventUpdate.ok, true, JSON.stringify(clientEventUpdate));
+    const updatedEvents = await client.fetchCalendarObjects({ calendar: eventCalendar });
+    const updatedEvent = updatedEvents.find((object) => object.data?.includes('UID:tsdav-client-event@yuvomi.test'));
+    assert.match(updatedEvent?.data || '', /tsdav client updated event/);
+    const clientEventDelete = await client.deleteCalendarObject({
+      calendarObject: { url: updatedEvent.url, etag: updatedEvent.etag },
+    });
+    assert.equal(clientEventDelete.ok, true, JSON.stringify(clientEventDelete));
+
     const todos = await client.fetchCalendarObjects({
       calendar: todoCalendar,
       filters: [{
@@ -686,5 +712,24 @@ if (!python) {
       }],
     });
     assert.ok(todos.some((object) => object.data?.includes('UID:tsdav-todo@yuvomi.test')));
+
+    const clientTodoCreate = await client.createCalendarObject({
+      calendar: todoCalendar,
+      filename: 'tsdav-client-todo.ics',
+      iCalString: todoIcs.replace('http-todo-smoke@yuvomi.test', 'tsdav-client-todo@yuvomi.test'),
+    });
+    assert.equal(clientTodoCreate.ok, true, JSON.stringify(clientTodoCreate));
+    const createdTodos = await client.fetchCalendarObjects({ calendar: todoCalendar, filters: [{
+      'comp-filter': {
+        _attributes: { name: 'VCALENDAR' },
+        'comp-filter': { _attributes: { name: 'VTODO' } },
+      },
+    }] });
+    const createdTodo = createdTodos.find((object) => object.data?.includes('UID:tsdav-client-todo@yuvomi.test'));
+    assert.ok(createdTodo?.etag, `tsdav did not read back its created VTODO: ${JSON.stringify(createdTodos)}`);
+    const clientTodoDelete = await client.deleteCalendarObject({
+      calendarObject: { url: createdTodo.url, etag: createdTodo.etag },
+    });
+    assert.equal(clientTodoDelete.ok, true, JSON.stringify(clientTodoDelete));
   });
 }

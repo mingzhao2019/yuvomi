@@ -173,8 +173,9 @@ MOVE 后的 GET/DELETE 生命周期和客户端创建集合的 DELETE；重复�
 回归，并验证 VTODO 的 `calendar-query REPORT` 以及只提交单个 `RECURRENCE-ID` VTODO
 例外时不会丢失主系列或未知提醒属性。
 测试还通过项目自身的 `createCalDAVClient`（tsdav）走完整的公网代理，验证
-principal/calendar-home-set 的 href 能被客户端继续跟随，并验证 VEVENT 与 VTODO 的
-collection-query；这同时锁定了请求 REPORT XML 中公网 href 的反向改写。它使用
+principal/calendar-home-set 的 href 能被客户端继续跟随，并验证 VEVENT 的创建、更新、
+删除及 VTODO 的创建、删除；同时覆盖两类对象的 collection-query，并锁定请求 REPORT
+XML 中公网 href 的反向改写。它使用
 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
 请求头，并验证 MOVE 后 `sync-collection` 增量同时报告源对象删除和目标对象新增；
 目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
