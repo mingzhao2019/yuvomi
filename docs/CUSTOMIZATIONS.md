@@ -188,9 +188,10 @@
   `DTSTART` 按 wire 上的 DATE/`TZID` 日历日期映射到任务的本地 `start_date`，不能先按家庭时区
   转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。native VTODO 的
   生成 occurrence 以 `DTSTART` 作为 recurrence identity，缺少 `DTSTART` 时才用 `DUE`，并
-  保留客户端省略或分离的开始边界。`DUE` 的带时限值
-  仍按家庭时区映射为 Yuvomi 墙上时间。没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
-  会移除互斥的 `DURATION`。
+  保留客户端省略或分离的开始边界。`DUE` 的带时限值仍按家庭时区映射为 Yuvomi 墙上时间。
+  同一 `TZID`（或两个 floating 值）的重复 VTODO 按 DTSTART 到 DUE 的墙上时长展开，跨夏令时
+  不漂移；UTC/混合时区则保持绝对时长语义。没有本地 `DURATION` 列时，未带 `DUE` 的
+  `DURATION` 原样保留，带 `DUE` 的本地回写会移除互斥的 `DURATION`。
   VEVENT/VTODO 的 `ACTION:DISPLAY` `VALARM` 会同步到 Yuvomi 提醒：绝对触发时间和相对
   `START`/`END`（无 `DTSTART` 时 `START` 回退到 `DUE`，`END` 以 `DUE` 为锚点）统一落成绝对
   UTC 时间；`REPEAT`/`DURATION` 展开后最多保留五条。非 `DISPLAY` alarm、未知参数和供应商属性仍由原始 ICS 保留。用户通过

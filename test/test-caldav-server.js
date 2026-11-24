@@ -1456,6 +1456,32 @@ test('anchors generated VTODO occurrences at DTSTART when DUE is a separate boun
   );
 });
 
+test('keeps a repeated VTODO due wall time across a DST transition', () => {
+  const raw = recurringTodoWithStartIcs({
+    uid: 'todo-start-anchor-dst@test',
+  })
+    .replace('20261124T090000', '20260329T090000')
+    .replace('20261124T170000', '20260329T170000')
+    .replace('RRULE:FREQ=WEEKLY;COUNT=3', 'RRULE:FREQ=DAILY;COUNT=2');
+  const created = store.writeObject(userId, 'tasks:local', raw, {
+    href: 'todo-start-anchor-dst.ics',
+    ifNoneMatch: '*',
+  });
+
+  const result = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2026-03-29',
+    to: '2026-03-30',
+  });
+  assert.deepEqual(
+    result.occurrences.map((row) => [row.recurrence_id, row.due_date, row.due_time]),
+    [
+      ['2026-03-29T07:00:00Z', '2026-03-29', '17:00'],
+      ['2026-03-30T07:00:00Z', '2026-03-30', '17:00'],
+    ],
+  );
+});
+
 test('materializes a generated VTODO occurrence as an explicit exception on edit', () => {
   const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
     uid: 'todo-generated-edit@test',

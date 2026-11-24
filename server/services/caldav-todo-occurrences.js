@@ -10,7 +10,7 @@
 
 import { expandRRULE, formatICSDate, parseVTODO, unfoldLines } from './ics-parser.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
-import { householdTimeZone } from '../utils/timezone.js';
+import { householdTimeZone, localToUTCOccurrence, utcToWall } from '../utils/timezone.js';
 
 const MAX_GENERATED_WINDOW_DAYS = 366;
 
@@ -92,7 +92,37 @@ function wireDateTimeOf(block, property) {
     date: `${dateTime[1]}-${dateTime[2]}-${dateTime[3]}`,
     time: `${dateTime[4]}:${dateTime[5]}:${dateTime[6]}`,
     isDate: false,
+    isUtc: /Z$/i.test(value),
     tzid: /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null,
+  };
+}
+
+function wallClockMs(wall) {
+  if (!wall?.date || !wall?.time) return null;
+  const value = Date.parse(`${wall.date}T${wall.time}Z`);
+  return Number.isFinite(value) ? value : null;
+}
+
+function wallClockOf(ms) {
+  if (!Number.isFinite(ms)) return null;
+  const value = new Date(ms).toISOString();
+  return { date: value.slice(0, 10), time: value.slice(11, 19) };
+}
+
+function dueWallDuration(anchor, due) {
+  if (!anchor?.time || !due?.time || anchor.isDate || due.isDate) return null;
+  const sameZone = (anchor.tzid || '').toLowerCase() === (due.tzid || '').toLowerCase();
+  // A UTC value carries an instant rather than a floating wall clock. Keep the
+  // existing instant-duration fallback for UTC/mixed-zone values; only equal
+  // TZID (or two genuinely floating values) can safely preserve wall time.
+  if (!sameZone || anchor.isUtc !== due.isUtc || (anchor.isUtc && due.isUtc)) return null;
+  const dueMs = wallClockMs(due);
+  const anchorMs = wallClockMs(anchor);
+  if (!Number.isFinite(dueMs) || !Number.isFinite(anchorMs)) return null;
+  return {
+    mode: anchor.tzid ? 'zoned' : 'floating',
+    tzid: anchor.tzid || null,
+    offsetMs: dueMs - anchorMs,
   };
 }
 
@@ -303,6 +333,9 @@ function generatedTodoOccurrences(database, raw, window) {
   let dueOffsetMs = 0;
   let dueOffsetDays = 0;
   let canDeriveDue = Boolean(master.due);
+  const wallDueDuration = master.dtstart && master.due
+    ? dueWallDuration(wireAnchor, wireDue)
+    : null;
   if (master.dtstart && master.due) {
     if (wireAnchor?.isDate && wireDue?.isDate) {
       const offsetMs = (
@@ -324,6 +357,22 @@ function generatedTodoOccurrences(database, raw, window) {
     if (!master.dtstart) return recurrenceStart;
     if (wireAnchor?.isDate && wireDue?.isDate) {
       return shiftDateKey(String(recurrenceStart).slice(0, 10), dueOffsetDays);
+    }
+    if (wallDueDuration) {
+      const anchorWall = wallDueDuration.mode === 'zoned'
+        ? utcToWall(recurrenceStart, wallDueDuration.tzid)
+        : {
+          date: String(recurrenceStart).slice(0, 10),
+          time: String(recurrenceStart).slice(11, 19),
+        };
+      const anchorWallMs = wallClockMs(anchorWall);
+      if (!Number.isFinite(anchorWallMs)) return null;
+      const dueWall = wallClockOf(anchorWallMs + wallDueDuration.offsetMs);
+      if (!dueWall) return null;
+      if (wallDueDuration.mode === 'zoned') {
+        return localToUTCOccurrence(`${dueWall.date}T${dueWall.time}`, wallDueDuration.tzid);
+      }
+      return `${dueWall.date}T${dueWall.time}`;
     }
     const startMs = Date.parse(String(recurrenceStart));
     if (!Number.isFinite(startMs)) return null;

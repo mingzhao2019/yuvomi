@@ -57,7 +57,9 @@ VTODO 的 `DTSTART` 会按 wire 上的 DATE/`TZID` 日历日期映射到任务�
 表示在开始日未改变时保留；native VTODO 的生成 recurrence identity 以 `DTSTART` 优先，
 缺少 `DTSTART` 时才回退到 `DUE`，并保留客户端原本省略或分离的开始边界。`DURATION` 没有对应的本地列，因此在没有 `DUE`
 时原样保留；本地任务已有 `DUE` 时，回写会移除互斥的 `DURATION`，避免把两个结束边界
-同时发给客户端。
+同时发给客户端。同一 `TZID`（或两个 floating 值）的重复 VTODO 会按 DTSTART 到 DUE 的
+墙上时长重新计算每个实例，因此跨夏令时仍保持客户端看到的本地截止时间；UTC 或混合时区
+值继续按绝对时长处理。
 VEVENT/VTODO 的 `VALARM` 都会投影到 Yuvomi 的提醒：目前把 `ACTION:DISPLAY` 的绝对触发时间、
 相对 `START`/`END` 触发时间（无 `DTSTART` 时 `START` 回退到 `DUE`，`END` 使用 `DUE`）
 转换为提醒中心使用的绝对 UTC 时间；`REPEAT`/`DURATION` 会展开为独立提醒，最多保留五条。
