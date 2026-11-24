@@ -156,9 +156,10 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 `/dav/` HTTP 链路，覆盖 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
 冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖客户端创建 VEVENT 集合、集合描述与
 颜色的 PROPFIND/PROPPATCH、通过公网代理改写同源绝对 `Destination` 的 MOVE，以及
-MOVE 后的 GET/DELETE 生命周期。它使用 Apple Calendar、Thunderbird 和
-Tasks.org/DAVx⁵ 风格的请求头，但目前只验证通用 RFC 语义，不把客户端名称当成
-业务分叉条件。
+MOVE 后的 GET/DELETE 生命周期；重复规则 fixture 覆盖
+`FREQ=YEARLY;INTERVAL=2`、`RDATE`、`EXDATE`、`VALARM` 和跨 2027/2028/2030
+时间窗口的 REPORT。它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
+请求头，但目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
 
 专项 Node 测试还会验证权限桥接：根、principal、可写集合、只读集合和未知
 `MKCALENDAR` 目标分别返回预期的 Radicale 权限字符串；权限查询失败时 Python 插件闭合拒绝。

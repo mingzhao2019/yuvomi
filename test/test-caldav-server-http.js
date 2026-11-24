@@ -134,12 +134,46 @@ if (!python) {
     'END:VCALENDAR',
   ].join('\r\n') + '\r\n';
 
+  const intervalTwoIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+    'BEGIN:VEVENT',
+    'UID:http-interval-two@yuvomi.test',
+    'DTSTAMP:20261124T080000Z',
+    'DTSTART:20261123T090000Z',
+    'DTEND:20261123T100000Z',
+    'RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3',
+    'RDATE:20271123T090000Z',
+    'EXDATE:20301123T090000Z',
+    'SUMMARY:隔两年重复的协议测试',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:重复事件提醒',
+    'TRIGGER:-P1D',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n') + '\r\n';
+
   const calendarQuery = `<?xml version="1.0" encoding="utf-8"?>
     <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
       <D:prop><D:getetag/><C:calendar-data/></D:prop>
       <C:filter>
         <C:comp-filter name="VCALENDAR">
           <C:comp-filter name="VEVENT"/>
+        </C:comp-filter>
+      </C:filter>
+    </C:calendar-query>`;
+
+  const calendarQueryForRange = (start, end) => `<?xml version="1.0" encoding="utf-8"?>
+    <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:prop><D:getetag/><C:calendar-data/></D:prop>
+      <C:filter>
+        <C:comp-filter name="VCALENDAR">
+          <C:comp-filter name="VEVENT">
+            <C:time-range start="${start}" end="${end}"/>
+          </C:comp-filter>
         </C:comp-filter>
       </C:filter>
     </C:calendar-query>`;
@@ -343,5 +377,63 @@ if (!python) {
     assert.equal(fetched.status, 200, fetched.body);
     assert.match(fetched.body, /UID:http-todo-smoke@yuvomi\.test/);
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
+  });
+
+  test('preserves隔两年 recurrence, exceptions and VALARM through time-range REPORT', async () => {
+    const collection = `/dav/user-${userId}/cal-${calendarId}/`;
+    const href = `${collection}http-interval-two.ics`;
+    const put = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: intervalTwoIcs,
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+
+    const fetched = await request(href);
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3/);
+    assert.match(fetched.body, /RDATE:20271123T090000Z/);
+    assert.match(fetched.body, /EXDATE:20301123T090000Z/);
+    assert.match(fetched.body, /BEGIN:VALARM/);
+
+    const inRruleYear = await request(collection, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: calendarQueryForRange('20281101T000000Z', '20281201T000000Z'),
+    });
+    assert.equal(inRruleYear.status, 207, inRruleYear.body);
+    assert.match(inRruleYear.body, /http-interval-two\.ics/);
+
+    const inRdateYear = await request(collection, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: calendarQueryForRange('20271101T000000Z', '20271201T000000Z'),
+    });
+    assert.equal(inRdateYear.status, 207, inRdateYear.body);
+    assert.match(inRdateYear.body, /http-interval-two\.ics/);
+
+    const excludedYear = await request(collection, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: calendarQueryForRange('20301101T000000Z', '20301201T000000Z'),
+    });
+    assert.equal(excludedYear.status, 207, excludedYear.body);
+    assert.doesNotMatch(excludedYear.body, /http-interval-two\.ics/);
   });
 }
