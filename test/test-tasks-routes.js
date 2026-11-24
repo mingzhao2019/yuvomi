@@ -1030,6 +1030,22 @@ test('DELETE /lists/:id: aktive Synchronisierung blockiert die lokale Loeschung'
   assert.ok(db.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(listId));
 });
 
+test('DELETE /lists/:id: fremdes client-created local list bleibt read-only', async () => {
+  const listId = db.prepare(`
+    INSERT INTO task_lists (name, provider, created_by, enabled)
+    VALUES ('Fremde native reminders', 'local', ?, 1)
+  `).run(ALICE).lastInsertRowid;
+
+  const member = await call('DELETE', `/lists/${listId}`, { as: { id: BOB, role: 'member' } });
+  assert.equal(member.status, 403);
+  assert.equal(member.body.reason, 'task_list_read_only');
+  assert.ok(db.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(listId));
+
+  const owner = await call('DELETE', `/lists/${listId}`, { as: { id: ALICE, role: 'admin' } });
+  assert.equal(owner.status, 200);
+  assert.equal(db.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(listId), undefined);
+});
+
 test('DELETE /lists/:id: Mitglied loescht eine freigegebene Liste atomar samt Unteraufgaben und Erinnerungen', async () => {
   const target = seedDisabledCaldavTaskList('Komplett loeschen');
   const rootId = insertListTask({

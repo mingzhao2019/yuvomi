@@ -890,7 +890,11 @@ const REASONS_WITHOUT_SENTENCE = new Set([
   'not_authorized',
   // Listenloeschung: der Servertext erklaert, dass einzelne Aufgaben nicht
   // gemeinsam geloescht werden duerfen; die Seite hat keinen eigenen Satz.
-  'task_list_tasks_not_deletable',
+  'task_list_tasks_not_deletable', 'task_list_read_only',
+  // Native CalDAV clients receive the protocol error directly; the browser
+  // management UI does not call these adapter paths.
+  'caldav_object_read_only', 'caldav_component_mismatch',
+  'caldav_collection_read_only', 'caldav_collection_protected',
 ]);
 
 // ─── #1669: ein Grund, der durch eine Variable gereicht wird ────────────────
@@ -967,6 +971,8 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/family.js: problem.reason', { sites: 1, at403: [], why: 'memberOrderProblem: feste 400; die 403 daneben sendet refuseAdmin' }],
   ['routes/tasks.js: err.reason', { sites: 1, at403: [['task_list_tasks_not_deletable', 'routes/tasks.js']],
     why: 'TaskListDeleteError: nur die fehlende Loeschbarkeit aller Aufgaben ist 403; die anderen Gruende sind 404/409' }],
+  ['routes/tasks.js: reason (Kurzform)', { sites: 2, at403: [],
+    why: 'Task-Validierungsfehler: die Kurzform reicht feste 400-Gruende weiter' }],
   // parseDataUrl (#1909): der Fall einer gewaehlten Datei (Typ, Inhalt, leer).
   ['routes/documents.js: parsed.reason', { sites: 1, at403: [], why: 'parseDataUrl: feste 400' }],
   // problemBody (#1909): der Grund einer Abo-Pruefung, nur bei genau einem Befund.
@@ -1005,6 +1011,20 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/budget/loans.js: derived.reason', { sites: 1, at403: [], why: 'Vorschau: 200 mit ok: false' }],
   ["routes/budget/transfers.js: v.reason ?? 'transfer_invalid'", { sites: 1, at403: [],
     why: 'guard: feste 400 fuer transfer_account_archived, transfer_currency_mismatch, entry_amount_invalid oder transfer_invalid; Zugriff verweigert access() getrennt mit 403 ohne reason' }],
+  ["routes/caldav-server-management.js: error.code || 'caldav_store_error'", { sites: 1, at403: [
+    ['caldav_collection_read_only', 'services/caldav-server-store.js'],
+    ['caldav_collection_protected', 'services/caldav-server-store.js'],
+  ], why: 'Management-API: Sammlungseigentum und geschuetzte Defaults sind die einzigen 403 aus dem Store' }],
+  ["routes/caldav-server.js: error.code || 'caldav_proxy_error'", { sites: 1, at403: [],
+    why: 'Proxy-Verbindungsfehler: feste 502' }],
+  ["routes/caldav-server.js: error?.code || 'caldav_server_error'", { sites: 1, at403: [
+    ['caldav_object_read_only', 'services/caldav-server-store.js'],
+    ['caldav_component_mismatch', 'services/caldav-server-store.js'],
+    ['caldav_collection_read_only', 'services/caldav-server-store.js'],
+    ['caldav_collection_protected', 'services/caldav-server-store.js'],
+  ], why: 'Radicale-internal adapter: Store-Fehler werden mit ihrem code weitergereicht' }],
+  ['routes/caldav-server.js: result.reason', { sites: 1, at403: [],
+    why: 'CalDAV-Authentifizierung liefert nur 401 oder 404' }],
   ['routes/modules.js: err.reason', { sites: 2, at403: [],
     why: 'sendInstallError: InstallError traegt nur 400-429 und 502/503 (REASON_STATUS in services/module-install.js); '
       + 'PATCH /:id: setModuleEnabled setzt nur busy (409) und not_writable (503); '
@@ -1239,6 +1259,10 @@ test('jeder 403-Satz ohne reason sagt nur, dass die Berechtigung fehlt', () => {
   for (const file of files) {
     serverSource(file).split('\n').forEach((line, index) => {
       if (/^\s*(\/\/|\*)/.test(line) || !/\b403\b/.test(line) || line.includes('reason:')) return;
+      // CalDAV's internal adapter uses CaldavStoreError(status, message, code)
+      // rather than an inline response object; errorResponse() carries its
+      // third argument as `reason: error.code`.
+      if (file === 'services/caldav-server-store.js' && line.includes('new CaldavStoreError(403,')) return;
       // Der Satz der Absage: das Literal hinter `error:` oder hinter der 403.
       const m = line.match(/error: '((?:[^'\\]|\\.)*)'/) ?? line.match(/\b403, '((?:[^'\\]|\\.)*)'/);
       if (!m) return;

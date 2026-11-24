@@ -1075,6 +1075,13 @@ router.delete('/lists/:id', validateRequest(), (req, res) => {
       const list = database.prepare('SELECT * FROM task_lists WHERE id = ?').get(listId);
       if (!list) throw new TaskListDeleteError(404, 'Task list not found.', 'task_list_not_found');
 
+      const me = req.authUserId || req.session.userId;
+      const readOnly = list.provider === 'local'
+        && list.created_by != null
+        && Number(list.created_by) !== Number(me)
+        && !isAdminRequest(req);
+      if (readOnly) return { readOnly: true };
+
       if (taskListSyncEnabled(database, list)) {
         throw new TaskListDeleteError(
           409,
@@ -1084,7 +1091,6 @@ router.delete('/lists/:id', validateRequest(), (req, res) => {
       }
 
       const tasks = loadTaskListTaskRows(database, listId);
-      const me = req.authUserId || req.session.userId;
       const hasForbiddenTask = tasks.some((task) =>
         !rowVisible(database, 'tasks', task, me) || !mayEditTaskDefinition(task, req));
       if (hasForbiddenTask) {
@@ -1114,6 +1120,13 @@ router.delete('/lists/:id', validateRequest(), (req, res) => {
       return { deletedTasks: tasks.length };
     });
 
+    if (result.readOnly) {
+      return res.status(403).json({
+        error: 'This task list is read-only for this account.',
+        code: 403,
+        reason: 'task_list_read_only',
+      });
+    }
     return res.json({ ok: true, deleted_tasks: result.deletedTasks });
   } catch (err) {
     if (err instanceof TaskListDeleteError) {

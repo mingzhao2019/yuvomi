@@ -212,6 +212,36 @@ test('a failed task-list catalog stays an error and preserves the selected sourc
   }
 });
 
+test('客户端创建的本地提醒列表进入本地来源并可按列表筛选', () => {
+  const previous = {
+    taskLists: tasks.state.taskLists,
+    activeTaskListId: tasks.state.activeTaskListId,
+  };
+  const localList = {
+    id: 73,
+    name: '手机提醒',
+    provider: 'local',
+    created_by: 7,
+    sync_enabled: 0,
+    task_count: 0,
+  };
+  const localTask = task({ id: 73, task_list_id: 73, task_list: localList });
+  try {
+    Object.assign(tasks.state, {
+      taskLists: [{ id: null, name: '本地', provider: 'local', task_count: 2 }, localList],
+      activeTaskListId: 'source:local',
+    });
+    const source = tasks.taskListSourceGroups().find((group) => group.key === 'local');
+    assert.ok(source.lists.some((list) => String(list.id) === '73'));
+    assert.equal(tasks.taskListMatches(localTask), true);
+    tasks.state.activeTaskListId = '73';
+    assert.equal(tasks.taskListMatches(localTask), true);
+    assert.equal(tasks.taskListMatches(task({ task_list_id: null })), false);
+  } finally {
+    Object.assign(tasks.state, previous);
+  }
+});
+
 test('die Breite der Task-Listen-Seitenleiste folgt nur der Ziehstrecke', () => {
   assert.equal(tasks.taskListSidebarWidthFromDrag(288, 500, 540), 328);
   assert.equal(tasks.taskListSidebarWidthFromDrag(288, 500, 460), 248);

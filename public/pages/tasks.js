@@ -1910,7 +1910,9 @@ function taskListMatches(task) {
   if (scope === 'local') return task?.task_list_id == null;
   if (scope.startsWith(TASK_LIST_SOURCE_SCOPE_PREFIX)) {
     const provider = scope.slice(TASK_LIST_SOURCE_SCOPE_PREFIX.length);
-    if (provider === 'local') return task?.task_list_id == null;
+    if (provider === 'local') {
+      return task?.task_list_id == null || taskListForTask(task)?.provider === 'local';
+    }
     return taskListForTask(task)?.provider === provider;
   }
   return task?.task_list_id != null
@@ -5969,6 +5971,7 @@ function taskListSourceGroups() {
   const byProvider = new Map([
     ['local', [{
       id: 'local',
+      compatibility: true,
       name: local?.name || t('tasks.taskListLocal'),
       provider: 'local',
       account_name: null,
@@ -5978,7 +5981,7 @@ function taskListSourceGroups() {
   ]);
 
   for (const rawList of state.taskLists ?? []) {
-    if (rawList.id == null || rawList.provider === 'local') continue;
+    if (rawList.id == null) continue;
     // The API also serves disconnected lists so the user can delete them
     // locally. A newly discovered, empty Microsoft list is not a navigation
     // target until it has been selected or imported.
@@ -6093,7 +6096,13 @@ function activateTaskListSource(source, container) {
 }
 
 function isConcreteTaskList(item) {
-  return item?.id != null && item.provider !== 'local';
+  return item?.id != null && item.compatibility !== true;
+}
+
+function taskListCanManage(item) {
+  if (!isConcreteTaskList(item)) return false;
+  if (item.provider !== 'local' || item.created_by == null) return true;
+  return state.isAdmin || Number(item.created_by) === Number(state.currentUserId);
 }
 
 function taskListIsDisconnected(item) {
@@ -6410,7 +6419,7 @@ function sortTaskListGroup(group, container) {
 }
 
 async function handleDeleteTaskList(item, container) {
-  if (!isConcreteTaskList(item)) return;
+  if (!taskListCanManage(item)) return;
   if (!taskListIsDisconnected(item)) {
     window.yuvomi.showToast(t('tasks.taskListSyncRequired'), 'warning');
     return;
@@ -6518,7 +6527,7 @@ function appendTaskListNavButton(
     row.dataset.taskListProvider = item.provider;
     row.append(button);
     if (dragHandle) row.append(dragHandle);
-    row.append(makeTaskListDeleteButton(item, container));
+    if (taskListCanManage(item)) row.append(makeTaskListDeleteButton(item, container));
     parent.appendChild(row);
   } else {
     parent.append(button);
@@ -6606,7 +6615,7 @@ function makeTaskListDropdownField({
     if (option.draggable) {
       row.appendChild(makeTaskListDragHandle(option.label, kind, provider));
     }
-    if (option.item && isConcreteTaskList(option.item)) {
+    if (option.item && taskListCanManage(option.item)) {
       row.appendChild(makeTaskListDeleteButton(option.item, container));
     }
     menuRows.appendChild(row);

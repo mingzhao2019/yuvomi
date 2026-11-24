@@ -127,7 +127,7 @@ export function tasksPaths() {
         tag: 'Tasks',
         params: [idParam()],
         stateChanging: true,
-        description: 'The list must be disconnected from synchronization first. The endpoint checks the existing visibility and locked-task deletion rules for every task and descendant; if any task is not deletable, no task or list is removed. It deletes local tasks, subtasks, reminders, and task links, but never deletes the remote provider list or tasks, so a later sync may import them again.',
+        description: 'The list must be disconnected from synchronization first. A client-created local list can be deleted only by its creator or an administrator; shared provider-backed lists keep their existing task-level deletion rules. The endpoint checks the existing visibility and locked-task deletion rules for every task and descendant; if any task is not deletable, no task or list is removed. It deletes local tasks, subtasks, reminders, and task links, but never deletes the remote provider list or tasks, so a later sync may import them again.',
       }),
     },
     '/api/v1/tasks/completions': {
