@@ -47,10 +47,21 @@ before(async () => {
 });
 
 test('keeps client profiles versioned and observation-only', () => {
-  assert.equal(profiles.detectCaldavClientProfile('CalendarAgent/1.0'), 'apple');
-  assert.equal(profiles.detectCaldavClientProfile('', { 'x-client-name': 'Tasks.org' }), 'tasks-org');
-  assert.equal(profiles.detectCaldavClientProfile('DAVx5 Android'), 'davx5');
-  assert.equal(profiles.detectCaldavClientProfile('unknown-client'), 'generic');
+  const cases = [
+    ['CalendarAgent/1.0', {}, 'apple'],
+    ['', { 'x-client-name': 'Tasks.org' }, 'tasks-org'],
+    ['DAVx5 Android', {}, 'davx5'],
+    ['eM Client/9.2', {}, 'em-client'],
+    ['TickTick/8.0', {}, 'dida'],
+    ['Lark/7.0', {}, 'feishu'],
+    ['Microsoft Outlook/16.0', {}, 'outlook'],
+    ['Android CalDAV/1.0', {}, 'android'],
+    ['Thunderbird/145.0', {}, 'thunderbird'],
+    ['unknown-client', {}, 'generic'],
+  ];
+  for (const [userAgent, headers, expected] of cases) {
+    assert.equal(profiles.detectCaldavClientProfile(userAgent, headers), expected, userAgent || expected);
+  }
   assert.equal(profiles.caldavClientProfileInfo('apple').registryVersion, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);
   assert.deepEqual(profiles.caldavClientProfileInfo('apple').representationForks, []);
   assert.equal(auth.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION, profiles.CALDAV_CLIENT_PROFILE_REGISTRY_VERSION);

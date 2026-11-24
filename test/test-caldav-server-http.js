@@ -267,6 +267,12 @@ if (!python) {
     await close(server);
   });
 
+  test('redirects the unauthenticated CalDAV well-known endpoint to the public DAV mount', async () => {
+    const response = await fetch(`${base}/.well-known/caldav`, { redirect: 'manual' });
+    assert.equal(response.status, 301);
+    assert.equal(response.headers.get('location'), '/dav/');
+  });
+
   test('discovers principal and both native collection component types', async () => {
     const root = await request('/dav/', propfind('1'));
     assert.equal(root.status, 207, root.body);
