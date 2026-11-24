@@ -1069,6 +1069,27 @@ function upsertSnapshot(database, collectionKey, source, info) {
   };
 }
 
+function currentEventCollectionKey(database, eventId) {
+  const row = database.prepare(`
+    SELECT ${localCalendarIdSql('e')} AS local_calendar_id
+      FROM calendar_events e
+     WHERE e.id = ?
+  `).get(eventId);
+  return row?.local_calendar_id == null
+    ? null
+    : collectionKeyForCalendar(row.local_calendar_id);
+}
+
+function currentTaskCollectionKey(database, task) {
+  if (!task || task.archived_at
+      || !['local', 'caldav-server'].includes(task.external_source)) return null;
+  if (task.task_list_id == null) return 'tasks:local';
+  const list = database.prepare(
+    "SELECT id FROM task_lists WHERE id = ? AND provider = 'local'",
+  ).get(task.task_list_id);
+  return list ? collectionKeyForTaskList(task.task_list_id) : null;
+}
+
 function snapshotCollection(database, userId, key) {
   const info = collectionInfo(database, userId, key);
   assertCollectionReadable(database, userId, info);
@@ -1083,13 +1104,17 @@ function snapshotCollection(database, userId, key) {
     for (const row of stale) {
       // Snapshots are shared by all principals, while sourceRows() applies the
       // caller's row visibility.  A private task/event can therefore be
-      // absent from this principal's active set without having been deleted
-      // or moved.  Keep its identity (especially the client-chosen href) until
-      // the underlying row really disappears; a later principal that can see
-      // it will reactivate the same snapshot.
-      const table = row.entity_type === 'event' ? 'calendar_events' : 'tasks';
-      const stillExists = database.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(row.entity_id);
-      if (stillExists) continue;
+      // absent from this principal's active set while still belonging to this
+      // collection.  Keep its identity (especially the client-chosen href) in
+      // that case; a later principal that can see it will reactivate the same
+      // snapshot.  A changed native collection key is a real source deletion.
+      const currentKey = row.entity_type === 'event'
+        ? currentEventCollectionKey(database, row.entity_id)
+        : currentTaskCollectionKey(
+          database,
+          database.prepare('SELECT * FROM tasks WHERE id = ?').get(row.entity_id),
+        );
+      if (currentKey === key) continue;
       database.prepare(
         'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
       ).run(key, row.href);

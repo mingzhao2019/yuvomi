@@ -93,6 +93,10 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 原始 ICS 与 ETag；目标同名对象按 Radicale 的覆盖语义替换，VEVENT 和 VTODO 不允许跨组件
 移动。事件的关联 occurrence override 会随主事件迁移，VTODO 仍只迁移当前对象，不会把其
 父子任务关系伪造成另一条对象。
+对象如果通过 Yuvomi 的普通应用路径被移到另一条本地日历/提醒列表、归档或切换成外部来源，
+下一次该集合的 PROPFIND/REPORT 或 `sync-collection` 刷新会把旧 href 作为删除变化写入
+sync journal；如果对象只是对当前 principal 不可见但仍属于原集合，则继续保留共享快照，避免
+家庭成员刷新时丢失客户端选择的 href。
 
 ## 兼容性策略
 
@@ -177,8 +181,9 @@ npm run test:caldav-server-http
 
 ## 后续阶段
 
-1. 在现有默认集合权限对齐、客户端创建集合 ACL 和元数据审计的基础上，把集合删除结果接入
-   更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
+1. 在现有默认集合权限对齐、客户端创建集合 ACL 和元数据审计的基础上，继续补齐集合删除、
+   应用层移动/归档后的 sync-token 增量提示；应用层移动和归档的旧集合删除变化已经落地，
+   设置页原生集合的名称、颜色和删除入口已落地。
 2. 在协议级烟测基础上，以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
    wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，

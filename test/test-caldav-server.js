@@ -1546,6 +1546,54 @@ test('deleting a server object removes its local task/event and records sync sta
   assert.ok(after.hrefs.includes(object.href));
 });
 
+test('sync refresh journals application-level collection moves and task archives', () => {
+  const principal = auth.principalForUser(userId);
+  const targetCalendar = store.createCollection(userId, principal, `/${principal}/sync-move-calendar`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '同步移动目标',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  const event = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'sync-application-move@test',
+    summary: '应用层移动事件',
+  }), { href: 'sync-application-move.ics', ifNoneMatch: '*' });
+  const eventToken = store.syncObjects(userId, calendarKey(), '').token;
+  const targetToken = store.syncObjects(userId, targetCalendar.info.key, '').token;
+  database.prepare(`
+    UPDATE calendar_events
+       SET local_calendar_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
+     WHERE id = ?
+  `).run(targetCalendar.info.calendarId, event.object.entity_id);
+
+  const moved = store.syncObjects(userId, calendarKey(), eventToken);
+  assert.ok(moved.hrefs.includes(event.object.href));
+  assert.equal(
+    store.listObjects(userId, calendarKey()).objects.some((object) => object.href === event.object.href),
+    false,
+  );
+  const targetDelta = store.syncObjects(userId, targetCalendar.info.key, targetToken);
+  assert.ok(targetDelta.hrefs.includes(`event-${event.object.entity_id}.ics`));
+
+  const task = store.writeObject(userId, 'tasks:local', todoIcs({
+    uid: 'sync-application-archive@test',
+    summary: '应用层归档提醒',
+  }), { href: 'sync-application-archive.ics', ifNoneMatch: '*' });
+  const taskToken = store.syncObjects(userId, 'tasks:local', '').token;
+  database.prepare(`
+    UPDATE tasks
+       SET archived_at = strftime('%Y-%m-%dT%H:%M:%S', 'now'),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
+     WHERE id = ?
+  `).run(task.object.entity_id);
+
+  const archived = store.syncObjects(userId, 'tasks:local', taskToken);
+  assert.ok(archived.hrefs.includes(task.object.href));
+  assert.equal(
+    store.listObjects(userId, 'tasks:local').objects.some((object) => object.href === task.object.href),
+    false,
+  );
+});
+
 test('a visibility refresh does not discard another principal\'s snapshot href', () => {
   const created = store.writeObject(userId, calendarKey(), eventIcs({
     summary: '私密事件',
