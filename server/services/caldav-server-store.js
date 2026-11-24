@@ -269,6 +269,11 @@ function objectFromPath(userId, principal, path) {
 }
 
 function collectionInfo(database, userId, key) {
+  const collectionReadOnly = (createdBy) => {
+    if (createdBy == null) return false;
+    const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
+    return Number(createdBy) !== Number(userId) && role !== 'admin';
+  };
   if (key === 'tasks:local') {
     return {
       key,
@@ -296,7 +301,7 @@ function collectionInfo(database, userId, key) {
       description: 'Yuvomi reminders',
       tag: 'VCALENDAR',
       component: 'VTODO',
-      readOnly: false,
+      readOnly: collectionReadOnly(row.created_by),
       taskListId,
       createdBy: row.created_by,
     };
@@ -313,7 +318,7 @@ function collectionInfo(database, userId, key) {
     description: 'Yuvomi calendar',
     tag: 'VCALENDAR',
     component: 'VEVENT',
-    readOnly: false,
+    readOnly: collectionReadOnly(row.created_by),
     calendarId,
     createdBy: row.created_by,
   };
@@ -1316,6 +1321,7 @@ export function writeObject(userId, key, rawInput, {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  assertCollectionOwner(database, userId, info);
   const raw = normalizeIcs(rawInput);
   const existing = database.prepare(
     'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
@@ -1496,6 +1502,8 @@ export function moveObject(
   if (!targetInfo) {
     throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
   }
+  assertCollectionOwner(database, userId, sourceInfo);
+  assertCollectionOwner(database, userId, targetInfo);
   if (sourceInfo.component !== targetInfo.component) {
     throw new CaldavStoreError(
       403,
@@ -1505,7 +1513,6 @@ export function moveObject(
   }
   ensureIfMatch(source, ifMatch, null);
   assertWritableOwner(database, userId, source.entity_type, source.entity_id);
-  if (targetInfo.taskListId != null) assertTaskListOwner(database, userId, targetInfo);
 
   const destinationHref = objectHref(targetHref, source.uid);
   if (sourceKey === targetKey && source.href === destinationHref) {
@@ -1630,7 +1637,9 @@ export function moveObject(
 
 export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
   const database = db.get();
-  const existing = getObject(userId, key, href).object;
+  const found = getObject(userId, key, href);
+  const existing = found.object;
+  assertCollectionOwner(database, userId, found.info);
   ensureIfMatch(existing, ifMatch, null);
   database.transaction(() => {
     assertWritableOwner(database, userId, existing.entity_type, existing.entity_id);
@@ -2031,6 +2040,7 @@ export function setCollectionMeta(userId, key, props = {}) {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  assertCollectionOwner(database, userId, info);
   const calendarId = calendarIdForKey(key);
   const taskListId = taskListIdForKey(key);
   if (!calendarId && !taskListId) return info;
@@ -2052,11 +2062,6 @@ export function setCollectionMeta(userId, key, props = {}) {
     color = result.value;
   }
   if (taskListId) {
-    const ownerId = info.createdBy == null ? null : Number(info.createdBy);
-    const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
-    if (ownerId !== null && ownerId !== Number(userId) && role !== 'admin') {
-      throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
-    }
     if (displayName !== null) {
       database.prepare(`
         UPDATE task_lists
@@ -2165,7 +2170,7 @@ function deleteCollectionSnapshots(database, key) {
   database.prepare('DELETE FROM caldav_server_journal WHERE collection_key = ?').run(key);
 }
 
-function assertTaskListOwner(database, userId, info) {
+function assertCollectionOwner(database, userId, info) {
   const ownerId = info.createdBy == null ? null : Number(info.createdBy);
   const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
   if (ownerId !== null && ownerId !== Number(userId) && role !== 'admin') {
@@ -2182,6 +2187,7 @@ export function deleteCollection(userId, key) {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  assertCollectionOwner(database, userId, info);
   if (key === 'tasks:local') {
     throw new CaldavStoreError(403, 'The default task collection cannot be deleted.', 'caldav_collection_protected');
   }
@@ -2209,7 +2215,6 @@ export function deleteCollection(userId, key) {
         "SELECT id FROM task_lists WHERE id = ? AND provider = 'local'"
       ).get(taskListId);
       if (!list) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
-      assertTaskListOwner(database, userId, info);
       const tasks = database.prepare(`
         WITH RECURSIVE task_tree(id) AS (
           SELECT id FROM tasks WHERE task_list_id = ?

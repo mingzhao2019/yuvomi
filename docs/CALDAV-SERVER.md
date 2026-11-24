@@ -70,6 +70,9 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
 `MKCALENDAR` 只接受直接位于 principal 下、且明确支持单一 `VEVENT` 或 `VTODO` 的集合。
 VEVENT 集合会创建本地日历，VTODO 集合会创建本地提醒列表；集合显示名和日历颜色可通过
 PROPPATCH 写回，集合路径和数据库 ID 分离保存。
+客户端创建的集合由创建者或管理员管理；其他家庭成员仍按 Yuvomi 行可见性读取，但不能通过
+CalDAV 改集合元数据、写入、移动或删除其中的对象。默认集合保持家庭共享写入语义；更细的
+逐成员读写授权矩阵尚未替换这条安全默认值。
 原生 `MOVE` 已接入：Radicale 负责目标集合、`Overwrite`、UID 冲突和组件类型的协议校验，
 Node 存储层在一个事务内更新事件/任务的集合归属、对象快照和 sync journal，并保留原 UID、
 原始 ICS 与 ETag；目标同名对象按 Radicale 的覆盖语义替换，VEVENT 和 VTODO 不允许跨组件

@@ -29,6 +29,7 @@ const { ensureDefaultCalendar } = await import('../server/services/local-calenda
 const { hashPassword } = await import('../server/utils/password.js');
 
 let userId;
+let memberId;
 let calendarId;
 
 before(async () => {
@@ -37,6 +38,11 @@ before(async () => {
     VALUES ('caldav-admin', 'CalDAV Admin', 'unused', 'admin')
   `).run();
   userId = Number(user.lastInsertRowid);
+  const member = database.prepare(`
+    INSERT INTO users (username, display_name, password_hash, role)
+    VALUES ('caldav-member', 'CalDAV Member', 'unused', 'member')
+  `).run();
+  memberId = Number(member.lastInsertRowid);
   calendarId = Number(ensureDefaultCalendar(database).id);
 });
 
@@ -222,6 +228,36 @@ test('lists native collections for the application management surface', () => {
   assert.equal(reminders.object_count, 0);
   assert.equal(calendar.can_manage, true);
   assert.equal(Object.hasOwn(calendar, 'key'), false);
+});
+
+test('keeps client-created collections read-only for other household members', () => {
+  const principal = auth.principalForUser(userId);
+  const calendar = store.createCollection(userId, principal, `/${principal}/owned-permission-calendar`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '仅创建者可写',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  const memberInfo = store.collectionInfo(database, memberId, calendar.info.key);
+  assert.equal(memberInfo.readOnly, true);
+  assert.equal(
+    store.listCollectionMetadata(memberId).find((row) => row.href === 'owned-permission-calendar').can_manage,
+    false,
+  );
+  assert.throws(
+    () => store.setCollectionMeta(memberId, calendar.info.key, { 'D:displayname': '不应改名' }),
+    (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
+  assert.throws(
+    () => store.writeObject(memberId, calendar.info.key, eventIcs({ uid: 'member-write@test' }), {
+      href: 'member-write.ics',
+      ifNoneMatch: '*',
+    }),
+    (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
+  assert.throws(
+    () => store.deleteCollection(memberId, calendar.info.key),
+    (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
 });
 
 test('creates client-requested VEVENT and VTODO collections without exposing database ids', () => {
@@ -1117,11 +1153,6 @@ test('deleting a server object removes its local task/event and records sync sta
 });
 
 test('a visibility refresh does not discard another principal\'s snapshot href', () => {
-  const member = database.prepare(`
-    INSERT INTO users (username, display_name, password_hash, role)
-    VALUES ('caldav-member', 'CalDAV Member', 'unused', 'member')
-  `).run();
-  const memberId = Number(member.lastInsertRowid);
   const created = store.writeObject(userId, calendarKey(), eventIcs({
     summary: '私密事件',
     uid: 'private-event@test',
