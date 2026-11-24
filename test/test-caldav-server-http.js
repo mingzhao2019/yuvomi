@@ -102,6 +102,7 @@ if (!python) {
           <D:current-user-privilege-set/>
           <C:supported-calendar-component-set/>
           <C:calendar-description/>
+          <C:calendar-timezone/>
           <ICAL:calendar-color/>
           <C:calendar-data/>
         </D:prop>
@@ -282,6 +283,7 @@ if (!python) {
     assert.equal(principal.status, 207, principal.body);
     assert.match(principal.body, new RegExp(`cal-${calendarId}`));
     assert.match(principal.body, /<[^>]*supported-calendar-component-set[^>]*>[\s\S]*VEVENT/);
+    assert.match(principal.body, /TZID:Europe\/Berlin/);
     assert.match(principal.body, /tasks/);
     assert.match(principal.body, /VTODO/);
   });

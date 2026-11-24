@@ -134,6 +134,7 @@ class Collection(BaseCollection):
             "tag": self.data.get("tag"),
             "D:displayname": self.data.get("displayName"),
             "C:calendar-description": self.data.get("description"),
+            "C:calendar-timezone": self.data.get("calendarTimezone"),
             "C:supported-calendar-component-set": self.data.get("component"),
             "ICAL:calendar-color": self.data.get("color"),
         }

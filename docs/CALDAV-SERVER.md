@@ -18,6 +18,10 @@
    只调用 loopback Node adapter。Radicale 的 GPLv3 许可见
    [`THIRD-PARTY-SERVER-NOTICES.md`](THIRD-PARTY-SERVER-NOTICES.md)。
 
+集合 PROPFIND 会按 household timezone 提供标准 `CALDAV:calendar-timezone`，内容是缓存的
+`VCALENDAR/VTIMEZONE`，因此 Apple/Thunderbird/DAVx⁵ 可以在没有逐对象猜测的情况下获得
+同一默认时区；对象自身携带的 TZID 仍是 wire truth。
+
 数据库迁移 295 追加了开关、凭据、对象快照和同步日志；迁移 296 追加了 VEVENT
 显式 RDATE occurrence 的持久化；迁移 297 追加了客户端集合路径映射；迁移 298 追加了
 VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史；迁移 300 追加了
@@ -158,7 +162,8 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
 ## 已加入的协议级验证
 
 `test/test-caldav-server-http.js` 通过生产镜像中的 Radicale 3.9.2 运行真实
-`/.well-known/caldav` 到 `/dav/` 的发现重定向，以及真实 `/dav/` HTTP 链路，覆盖
+`/.well-known/caldav` 到 `/dav/` 的发现重定向、集合级 `calendar-timezone`，以及真实
+`/dav/` HTTP 链路，覆盖
 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
 冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖客户端创建 VEVENT 集合、集合描述与
 颜色的 PROPFIND/PROPPATCH、通过公网代理改写同源绝对 `Destination` 的 MOVE，以及

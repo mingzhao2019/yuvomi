@@ -52,6 +52,7 @@ import { syncTaskCompletion } from './task-completions.js';
 
 const ROOT_PRODID = '-//Yuvomi//CalDAV Server//EN';
 const MAX_ICS_BYTES = 2 * 1024 * 1024;
+const calendarTimezoneCache = new Map();
 
 class CaldavStoreError extends Error {
   constructor(status, message, code = 'caldav_store_error') {
@@ -80,6 +81,24 @@ function normalizeIcs(text) {
 
 function etagFor(raw) {
   return `"${createHash('sha256').update(raw, 'utf8').digest('hex')}"`;
+}
+
+function calendarTimezoneFor(database) {
+  const tzid = householdTimeZone(database);
+  const year = new Date().getUTCFullYear();
+  const key = `${tzid}|${year}`;
+  const cached = calendarTimezoneCache.get(key);
+  if (cached) return cached;
+  const value = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    `PRODID:${ROOT_PRODID}`,
+    ...vtimezoneFor(tzid, year),
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+  calendarTimezoneCache.set(key, value);
+  return value;
 }
 
 function collectionKeyForCalendar(id) {
@@ -561,6 +580,7 @@ export function permissionsForPath(userId, principal, path) {
 }
 
 function collectionInfo(database, userId, key) {
+  const calendarTimezone = calendarTimezoneFor(database);
   const collectionState = (createdBy) => {
     const access = collectionAccess(database, userId, key, createdBy);
     return {
@@ -577,6 +597,7 @@ function collectionInfo(database, userId, key) {
       description: 'Yuvomi reminders',
       tag: 'VCALENDAR',
       component: 'VTODO',
+      calendarTimezone,
       readOnly: false,
       access: 'write',
       canRead: true,
@@ -600,6 +621,7 @@ function collectionInfo(database, userId, key) {
       description: 'Yuvomi reminders',
       tag: 'VCALENDAR',
       component: 'VTODO',
+      calendarTimezone,
       ...state,
       taskListId,
       createdBy: row.created_by,
@@ -618,6 +640,7 @@ function collectionInfo(database, userId, key) {
     description: 'Yuvomi calendar',
     tag: 'VCALENDAR',
     component: 'VEVENT',
+    calendarTimezone,
     ...state,
     isDefault: Boolean(row.is_default),
     calendarId,
