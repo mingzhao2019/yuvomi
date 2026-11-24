@@ -368,6 +368,37 @@ test('patchICSTodo tauscht nur die verwalteten Properties', () => {
   assert.strictEqual(out.match(/BEGIN:VTODO/g).length, 1);
 });
 
+test('Ein Master-Alarm-Patch laesst VTODO-RECURRENCE-ID-Ausnahmen unangetastet', () => {
+  const out = patchICSTodo(serverTodo({
+    after: [
+      'BEGIN:VTODO',
+      'UID:todo-1@test',
+      'RECURRENCE-ID:20260804T080000Z',
+      'SUMMARY:Ausnahme',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT45M',
+      'END:VALARM',
+      'END:VTODO',
+    ],
+  }), 'todo-1@test', {
+    VALARMS: [
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT5M',
+      'END:VALARM',
+    ],
+  }, { touch: false });
+
+  const components = out.split('BEGIN:VTODO').slice(1);
+  assert.equal(components.length, 2);
+  assert.match(components[0], /TRIGGER:-PT5M/);
+  assert.doesNotMatch(components[0], /TRIGGER:-PT45M/);
+  assert.match(components[1], /RECURRENCE-ID:20260804T080000Z/);
+  assert.match(components[1], /TRIGGER:-PT45M/);
+  assert.doesNotMatch(components[1], /TRIGGER:-PT5M/);
+});
+
 // ── Tags ⇄ CATEGORIES (#586) ────────────────────────────────────────────────────
 
 test('CATEGORIES kommt als Tag-Liste an: mehrfach, kommasepariert, escapt', () => {
