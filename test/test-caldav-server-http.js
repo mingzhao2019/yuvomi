@@ -394,6 +394,14 @@ if (!python) {
     assert.equal(deleted.status, 200, deleted.body);
     const deletedObject = await request(`${collection}moved-event.ics`);
     assert.equal(deletedObject.status, 404, deletedObject.body);
+
+    const deletedCollection = await request(collection, {
+      method: 'DELETE',
+      headers: { 'User-Agent': 'Thunderbird/145.0' },
+    });
+    assert.ok([200, 204].includes(deletedCollection.status), deletedCollection.body);
+    const missingCollection = await request(collection, propfind('0'));
+    assert.equal(missingCollection.status, 404, missingCollection.body);
   });
 
   test('round-trips a native VTODO through the public collection', async () => {
@@ -435,6 +443,49 @@ if (!python) {
     assert.match(fetched.body, /EXDATE:20301124T170000Z/);
     assert.match(fetched.body, /BEGIN:VALARM/);
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
+  });
+
+  test('merges a partial VTODO exception PUT without dropping the series', async () => {
+    const href = `/dav/user-${userId}/tasks/http-todo-interval-two.ics`;
+    const current = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
+    assert.equal(current.status, 200, current.body);
+    const etag = current.headers.get('etag');
+    assert.ok(etag);
+
+    const exception = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+      'BEGIN:VTODO',
+      'UID:http-todo-interval-two@yuvomi.test',
+      'RECURRENCE-ID:20271124T170000Z',
+      'DUE:20271124T180000Z',
+      'SUMMARY:已调整的重复提醒例外',
+      'STATUS:COMPLETED',
+      'COMPLETED:20271124T180000Z',
+      'END:VTODO',
+      'END:VCALENDAR',
+    ].join('\r\n') + '\r\n';
+    const updated = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-Match': etag,
+        'User-Agent': 'Tasks.org/4.9 DAVx5',
+      },
+      body: exception,
+    });
+    assert.ok([200, 204].includes(updated.status), updated.body);
+
+    const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3/);
+    assert.match(fetched.body, /RDATE:20271124T170000Z/);
+    assert.match(fetched.body, /EXDATE:20301124T170000Z/);
+    assert.match(fetched.body, /SUMMARY:已调整的重复提醒例外/);
+    assert.match(fetched.body, /RECURRENCE-ID:20271124T170000Z/);
+    assert.match(fetched.body, /STATUS:COMPLETED/);
+    assert.match(fetched.body, /BEGIN:VALARM/);
   });
 
   test('preserves隔两年 recurrence, exceptions and VALARM through time-range REPORT', async () => {
