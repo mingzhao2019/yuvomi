@@ -825,7 +825,7 @@ function completionOccurrenceExists(event, occurrenceKey) {
 // Persönliche Abschlussmarkierung einer einzelnen Termininstanz.
 // Body: { completed: boolean, occurrence_key: 'single'|'YYYY-MM-DD' }
 // --------------------------------------------------------
-router.patch('/:id/completion', (req, res) => {
+router.patch('/:id/completion', validateRequest(), (req, res) => {
   try {
     const userId = getUserId(req);
     if (!userId) return res.status(401).json({ error: 'Not authenticated.', code: 401 });

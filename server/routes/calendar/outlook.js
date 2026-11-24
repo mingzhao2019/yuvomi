@@ -260,7 +260,7 @@ router.patch('/outlook/accounts/:id/calendars', requireAdmin, validateRequest(),
  * Admin only. Liefert ungeklärte Zwei-Wege-Konflikte inklusive lokaler und
  * Outlook-Version, damit die Settings-Seite eine Auswahl anbieten kann.
  */
-router.get('/outlook/conflicts', requireAdmin, (req, res) => {
+router.get('/outlook/conflicts', requireAdmin, validateRequest(), (req, res) => {
   try {
     const status = req.query.status || 'pending';
     if (!['pending', 'resolved'].includes(status)) {
@@ -277,7 +277,7 @@ router.get('/outlook/conflicts', requireAdmin, (req, res) => {
  * POST /api/v1/calendar/outlook/conflicts/:id/resolve
  * Admin only. Resolution is deliberately explicit: local or remote wins.
  */
-router.post('/outlook/conflicts/:id/resolve', requireAdmin, async (req, res) => {
+router.post('/outlook/conflicts/:id/resolve', requireAdmin, validateRequest(), async (req, res) => {
   try {
     const conflictId = parseInt(req.params.id, 10);
     if (!Number.isInteger(conflictId) || conflictId < 1) {
@@ -299,10 +299,11 @@ router.post('/outlook/conflicts/:id/resolve', requireAdmin, async (req, res) => 
  * Admin only. Lists are materialized as Yuvomi Task Lists; refresh=true
  * discovers new Microsoft To Do lists while retaining enabled state.
  */
-router.get('/outlook/accounts/:id/todo-lists', requireAdmin, refuseWhileRestoring, async (req, res) => {
+router.get('/outlook/accounts/:id/todo-lists', requireAdmin, refuseWhileRestoring, validateRequest(), async (req, res) => {
   try {
     outlookCalendar.assertConfigured();
     const accountId = parseInt(req.params.id, 10);
+    if (refuseUnknownAccount(res, accountId)) return;
     const lists = await microsoftTodo.listTaskLists(accountId, {
       refresh: req.query.refresh === 'true',
     });
@@ -318,7 +319,7 @@ router.get('/outlook/accounts/:id/todo-lists', requireAdmin, refuseWhileRestorin
  * Admin only. Enable or disable one discovered remote list.
  * Body: { listId: string, enabled: boolean }
  */
-router.patch('/outlook/accounts/:id/todo-lists', requireAdmin, (req, res) => {
+router.patch('/outlook/accounts/:id/todo-lists', requireAdmin, validateRequest(), (req, res) => {
   try {
     const accountId = parseInt(req.params.id, 10);
     const { listId, enabled } = req.body;
@@ -328,6 +329,7 @@ router.patch('/outlook/accounts/:id/todo-lists', requireAdmin, (req, res) => {
     if (typeof enabled !== 'boolean') {
       return res.status(400).json({ error: 'enabled must be a boolean.', code: 400 });
     }
+    if (refuseUnknownAccount(res, accountId)) return;
     const result = microsoftTodo.setTaskListEnabled(accountId, listId, enabled);
     res.json({ data: result });
   } catch (err) {
@@ -341,7 +343,7 @@ router.patch('/outlook/accounts/:id/todo-lists', requireAdmin, (req, res) => {
  * Admin only. Replace the complete calendar and To Do selection atomically.
  * Body: { calendarIds: string[], todoListIds: string[] }
  */
-router.put('/outlook/accounts/:id/selections', requireAdmin, (req, res) => {
+router.put('/outlook/accounts/:id/selections', requireAdmin, validateRequest(), (req, res) => {
   try {
     const accountId = parseInt(req.params.id, 10);
     const { calendarIds, todoListIds } = req.body || {};
@@ -353,6 +355,7 @@ router.put('/outlook/accounts/:id/selections', requireAdmin, (req, res) => {
         code: 400,
       });
     }
+    if (refuseUnknownAccount(res, accountId)) return;
 
     // Both services use the same SQLite connection. Validate all identifiers
     // before changing either table, then commit both selections together.
@@ -372,7 +375,7 @@ router.put('/outlook/accounts/:id/selections', requireAdmin, (req, res) => {
 });
 
 /** POST /api/v1/calendar/outlook/todo/sync - manual Microsoft To Do sync. */
-router.post('/outlook/todo/sync', requireAdmin, async (req, res) => {
+router.post('/outlook/todo/sync', requireAdmin, validateRequest(), async (req, res) => {
   try {
     outlookCalendar.assertConfigured();
     // A user-triggered check must repair missing remote deletions immediately;
@@ -387,7 +390,7 @@ router.post('/outlook/todo/sync', requireAdmin, async (req, res) => {
 });
 
 /** GET /api/v1/calendar/outlook/todo/status - non-secret To Do status. */
-router.get('/outlook/todo/status', (req, res) => {
+router.get('/outlook/todo/status', validateRequest(), (req, res) => {
   try {
     res.json({ data: microsoftTodo.getStatus() });
   } catch (err) {

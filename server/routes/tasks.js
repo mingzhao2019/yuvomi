@@ -891,7 +891,7 @@ router.get('/categories', validateRequest(), (_req, res) => {
 // First-class Task List identities. A null id is the compatibility bucket for
 // existing local tasks that predate Task Lists.
 // --------------------------------------------------------
-router.get('/lists', (req, res) => {
+router.get('/lists', validateRequest(), (req, res) => {
   try {
     if (!taskListsTableExists()) return res.json({ data: [] });
 
@@ -976,7 +976,7 @@ router.get('/lists', (req, res) => {
 // Store the user's source order or the list order within one source. The
 // provider data itself is never changed; this is only navigation preference.
 // --------------------------------------------------------
-router.patch('/lists/reorder', (req, res) => {
+router.patch('/lists/reorder', validateRequest(), (req, res) => {
   const userId = req.authUserId || req.session?.userId;
   if (!userId) return res.status(401).json({ error: 'Authentication required.', code: 401 });
 
@@ -1053,7 +1053,7 @@ router.patch('/lists/reorder', (req, res) => {
 // Remove one concrete list and all of its local tasks. The provider data is
 // deliberately left alone so a later sync can rediscover and import it.
 // --------------------------------------------------------
-router.delete('/lists/:id', (req, res) => {
+router.delete('/lists/:id', validateRequest(), (req, res) => {
   const listId = Number(req.params.id);
   if (!Number.isInteger(listId) || listId <= 0) {
     return res.status(400).json({ error: 'Task list id must be a positive integer.', code: 400 });

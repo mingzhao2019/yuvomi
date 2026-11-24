@@ -697,6 +697,38 @@ export const schemas = {
             syncStartDate: { type: ['string', 'null'], format: 'date', description: 'Optional absolute import-window start (`YYYY-MM-DD`); `null` restores the default window.' },
           },
         },
+        CalendarSourceDisplayInput: {
+          type: 'object',
+          required: ['key'],
+          properties: {
+            key: { type: 'string', pattern: '^(cal|sub|outlook):[1-9][0-9]{0,14}$', description: 'A synced source key from `GET /calendar/calendars`.' },
+            name: { type: ['string', 'null'], maxLength: CALENDAR_NAME_MAX, description: 'A local display name; `null` restores the provider name.' },
+            color: { type: ['string', 'null'], pattern: '^#[0-9A-Fa-f]{6}$', description: 'A local six-digit HEX color; `null` restores the provider color.' },
+          },
+        },
+        OutlookConflictResolutionInput: {
+          type: 'object',
+          required: ['resolution'],
+          properties: {
+            resolution: { type: 'string', enum: ['local', 'remote'], description: 'Keep the local or Microsoft version of the conflicted event.' },
+          },
+        },
+        OutlookTodoListSelectionInput: {
+          type: 'object',
+          required: ['listId', 'enabled'],
+          properties: {
+            listId: { type: 'string', minLength: 1, description: 'The Microsoft To Do list ID.' },
+            enabled: { type: 'boolean' },
+          },
+        },
+        OutlookSelectionsInput: {
+          type: 'object',
+          required: ['calendarIds', 'todoListIds'],
+          properties: {
+            calendarIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'The selected Outlook calendar IDs.' },
+            todoListIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'The selected Microsoft To Do list IDs.' },
+          },
+        },
         CalendarExceptionInput: {
           type: 'object',
           description: 'The occurrence to exclude: `recurrence_id` as the calendar reads return it, or the former `date` (`YYYY-MM-DD`). Whether the value is an occurrence key is the route\'s check: otherwise 400 with `reason: malformed_recurrence_id`, also when both are missing.',
@@ -1587,6 +1619,33 @@ export const schemas = {
           required: ['ids'],
           properties: {
             ids: { ...bulkTaskIds('The tasks whose rank is cleared, each once.'), uniqueItems: true },
+          },
+        },
+        TaskListReorderInput: {
+          type: 'object',
+          required: ['provider', 'order'],
+          properties: {
+            provider: {
+              type: 'string',
+              pattern: '^[a-z][a-z0-9_-]{0,63}$',
+              description: 'The provider key, or `sources` to order provider groups.',
+            },
+            order: {
+              type: 'array',
+              maxItems: 500,
+              items: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+              description: 'Provider keys when `provider` is `sources`; otherwise Task List IDs. The route validates provider-specific values and duplicates.',
+            },
+            alphabetical: {
+              type: 'boolean',
+              description: 'For one concrete provider, retain alphabetical mode and optionally store `manualOrder` as its tie-breaking order.',
+            },
+            manualOrder: {
+              type: 'array',
+              maxItems: 500,
+              items: { type: 'integer' },
+              description: 'Manual Task List IDs used when `alphabetical` is true.',
+            },
           },
         },
         // Group 11b (#2810): the preferences and push bodies.

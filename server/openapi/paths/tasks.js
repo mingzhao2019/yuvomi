@@ -117,7 +117,7 @@ export function tasksPaths() {
         summary: 'Save the current user’s Task List navigation order',
         tag: 'Tasks',
         stateChanging: true,
-        requestBody: jsonBody(null),
+        requestBody: jsonBody('#/components/schemas/TaskListReorderInput'),
         description: 'Body: `{ provider: "sources", order: ["caldav", ...] }` stores source order, or `{ provider: "caldav", order: [12, ...] }` stores the order of concrete lists within one provider. This changes only the signed-in user’s navigation preference, not a remote list or its tasks.',
       }),
     },

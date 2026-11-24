@@ -3,7 +3,7 @@
  *       group 11a)
  * Purpose: server/routes/tasks.js checks every request against the schema of
  *          its operation in the OpenAPI document (`validateRequest()` in every
- *          route, 32) before the handler runs. Held here against the real
+ *          route, 35) before the handler runs. Held here against the real
  *          router at its real prefix (test/tasks-app.js):
  *            - THE OWN CALLERS: the requests public/pages/tasks.js,
  *              public/components/task-detail.js, the category and tag
@@ -597,12 +597,12 @@ test('the own caller: the PUT of tasks.js sends every required field of TaskDocu
   }
 });
 
-test('the document: 32 task operations, each with input answering the 400', () => {
+test('the document: 35 task operations, each with input answering the 400', () => {
   const spec = /** @type {any} */ (buildOpenApiSpec(null, '0.0.0-test'));
   const ops = Object.entries(spec.paths)
     .filter(([path]) => path === '/api/v1/tasks' || path.startsWith('/api/v1/tasks/'))
     .flatMap(([path, item]) => Object.entries(/** @type {Record<string, any>} */ (item)).map(([method, op]) => ({ path, method, op })));
-  assert.equal(ops.length, 32);
+  assert.equal(ops.length, 35);
   for (const { path, method, op } of ops) {
     const where = `${method.toUpperCase()} ${path}`;
     const input = (op.parameters ?? []).some((/** @type {any} */ p) => p.in !== 'header') || op.requestBody;
@@ -623,6 +623,8 @@ test('the document: 32 task operations, each with input answering the 400', () =
   assert.doesNotMatch(spec.components.schemas.TaskDocumentsInput.properties.document_ids.description, /Omitting/);
   assert.equal(spec.paths['/api/v1/tasks/categories'].post.responses[201] !== undefined, true);
   assert.equal(spec.paths['/api/v1/tasks/categories/{key}'].delete.responses[204] !== undefined, true);
+  assert.equal(spec.paths['/api/v1/tasks/lists/reorder'].patch.requestBody.content['application/json'].schema.$ref,
+    '#/components/schemas/TaskListReorderInput');
   assert.equal(spec.paths['/api/v1/tasks/{id}/comments'].post.responses[201] !== undefined, true);
 });
 

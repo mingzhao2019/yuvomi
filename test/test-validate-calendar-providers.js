@@ -4,7 +4,8 @@
  * Purpose: the four provider route files under server/routes/calendar/
  *          (google 12, apple 5, caldav 12, outlook 9) check every request
  *          against the schema of its operation in the OpenAPI document
- *          (`validateRequest()` in every route, 38) before the handler runs.
+ *          (`validateRequest()` in every route, 45 including the custom
+ *          Outlook conflict and Microsoft To Do operations) before the handler runs.
  *          Held here against the real routers at their real prefix, in the
  *          order of server/index.js (test/calendar-app.js):
  *            - THE OWN CALLERS: the requests public/settings/pages/
@@ -331,6 +332,9 @@ test('unknown account: 404 with its reason, before the service (decision 11)', a
     ['DELETE', `/calendar/outlook/accounts/${UNKNOWN}`, undefined, 'outlook_account_not_found'],
     ['GET', `/calendar/outlook/accounts/${UNKNOWN}/calendars?refresh=true`, undefined, 'outlook_account_not_found'],
     ['PATCH', `/calendar/outlook/accounts/${UNKNOWN}/calendars`, { calendarId: 'cal-A', enabled: true }, 'outlook_account_not_found'],
+    ['GET', `/calendar/outlook/accounts/${UNKNOWN}/todo-lists?refresh=false`, undefined, 'outlook_account_not_found'],
+    ['PATCH', `/calendar/outlook/accounts/${UNKNOWN}/todo-lists`, { listId: 'list-A', enabled: true }, 'outlook_account_not_found'],
+    ['PUT', `/calendar/outlook/accounts/${UNKNOWN}/selections`, { calendarIds: [], todoListIds: [] }, 'outlook_account_not_found'],
   ];
   for (const [method, route, json, reason] of cases) {
     const res = await call(method, route, { json });
@@ -359,6 +363,8 @@ test('order: admin before the check, the check before the account lookup', async
   // A malformed request to an unknown account is the 400, not the 404.
   assertRefused(await call('PUT', '/calendar/caldav/accounts/999999', { json: { name: 5 } }), 'body/name', 'caldav 400 before 404');
   assertRefused(await call('PATCH', '/calendar/outlook/accounts/999999/calendars', { json: { calendarId: 'c', enabled: 'x' } }), 'body/enabled', 'outlook 400 before 404');
+  assertRefused(await call('PATCH', '/calendar/outlook/accounts/999999/todo-lists', { json: { listId: 'l', enabled: 'x' } }), 'body/enabled', 'outlook To Do 400 before 404');
+  assertRefused(await call('PUT', '/calendar/outlook/accounts/999999/selections', { json: { calendarIds: 'c', todoListIds: [] } }), 'body/calendarIds', 'outlook selections 400 before 404');
 });
 
 test('the OAuth callbacks declare no query: what the provider sends goes on to the redirect', async () => {
@@ -544,17 +550,20 @@ test('the own caller: the PATCH of sync-calendar.js sends a field of every anyOf
   }
 });
 
-test('the document: 38 provider operations, each with its answers', () => {
+test('the document: 45 provider operations, each with its answers', () => {
   const spec = /** @type {any} */ (buildOpenApiSpec(null, '0.0.0-test'));
   const ops = Object.entries(/** @type {Record<string, any>} */ (spec.paths))
     .filter(([path]) => /^\/api\/v1\/calendar\/(google|apple|caldav|outlook|external-calendars)(\/|$)/.test(path))
     .flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op: /** @type {any} */ (op) })));
-  assert.equal(ops.length, 38);
+  assert.equal(ops.length, 45);
   for (const { path, method, op } of ops) {
     const input = (op.parameters ?? []).some((/** @type {any} */ p) => p.in === 'path' || p.in === 'query') || op.requestBody;
     if (input) assert.ok(op.responses[400], `${method} ${path} documents the 400 of the check`);
-    if (op.requestBody) assert.ok(op.requestBody.content['application/json'].schema.$ref, `${method} ${path} has a body schema`);
-    if ((op.parameters ?? []).some((/** @type {any} */ p) => p.in === 'path' && p.name === 'id') && /caldav|outlook/.test(path)) {
+    if (op.requestBody) {
+      const schema = op.requestBody.content['application/json'].schema;
+      assert.ok(schema.$ref || schema.type === 'object', `${method} ${path} has a body schema`);
+    }
+    if ((op.parameters ?? []).some((/** @type {any} */ p) => p.in === 'path' && p.name === 'id') && /\/accounts\//.test(path)) {
       assert.ok(op.responses[404], `${method} ${path} documents the 404 of an unknown account`);
     }
   }
@@ -599,7 +608,9 @@ test('only guard: the types, lists and bounds the provider handlers no longer ch
   assert.equal(caldav.properties.deleteEvents.type, 'boolean');
   // PATCH /outlook/accounts/{id}/calendars: the type half of `calendarId is missing or invalid.` and `enabled must be a boolean.`
   const outlook = schemas.OutlookCalendarSelectionInput;
-  assert.deepEqual(outlook.required, ['calendarId', 'enabled']);
+  // The custom Outlook controls also accept a syncStartDate-only patch: the
+  // UI can change the import window without changing enabled state.
+  assert.deepEqual(outlook.required, ['calendarId']);
   assert.deepEqual(outlook.properties.enabled, BOOL);
   assert.equal(outlook.properties.calendarId.type, 'string');
   // The value lists: the constants, and the constants as they stand.
@@ -616,6 +627,7 @@ test('only guard: the types, lists and bounds the provider handlers no longer ch
     ['/api/v1/calendar/caldav/accounts/{id}/calendars', 'get', 'refresh'],
     ['/api/v1/calendar/caldav/accounts/{id}/reminder-lists', 'get', 'refresh'],
     ['/api/v1/calendar/outlook/accounts/{id}/calendars', 'get', 'refresh'],
+    ['/api/v1/calendar/outlook/accounts/{id}/todo-lists', 'get', 'refresh'],
   ]) {
     const param = spec.paths[path][method].parameters.find((/** @type {any} */ p) => p.name === name && p.in === 'query');
     assert.deepEqual(param.schema, SWITCH, `${method} ${path} ${name}`);
@@ -628,6 +640,8 @@ test('only guard: the types, lists and bounds the provider handlers no longer ch
     ['/api/v1/calendar/caldav/accounts/{id}/reminder-lists', 'get'], ['/api/v1/calendar/caldav/accounts/{id}/reminder-lists', 'patch'],
     ['/api/v1/calendar/outlook/accounts/{id}', 'put'], ['/api/v1/calendar/outlook/accounts/{id}', 'delete'],
     ['/api/v1/calendar/outlook/accounts/{id}/calendars', 'get'], ['/api/v1/calendar/outlook/accounts/{id}/calendars', 'patch'],
+    ['/api/v1/calendar/outlook/accounts/{id}/todo-lists', 'get'], ['/api/v1/calendar/outlook/accounts/{id}/todo-lists', 'patch'],
+    ['/api/v1/calendar/outlook/accounts/{id}/selections', 'put'],
   ]) {
     const param = spec.paths[path][method].parameters.find((/** @type {any} */ p) => p.name === 'id' && p.in === 'path');
     assert.deepEqual(param.schema, ID, `${method} ${path} id`);

@@ -108,7 +108,7 @@ router.get('/calendars', validateRequest(), (req, res) => {
   });
 });
 
-router.put('/source-display', requireAdmin, (req, res) => {
+router.put('/source-display', requireAdmin, validateRequest(), (req, res) => {
   if (!mayWriteModule(req, 'calendar')) {
     return res.status(403).json({ error: 'Write access to the calendar is required.', code: 403, reason: 'cross_module_access' });
   }

@@ -202,7 +202,7 @@ export function calendarPaths() {
       })),
     },
     '/api/v1/calendar/source-display': {
-      put: op({ summary: 'Customize a synced calendar locally', tag: 'Calendar', admin: true, stateChanging: true, requestBody: jsonBody(null), description: 'Requires calendar write access. Body: { key, name?, color? }, with a source key from GET /calendar/calendars (cal:N, sub:N or outlook:N). Name is at most 80 characters, color is six-digit HEX; null restores the provider value. Changes only Yuvomi presentation and never writes to a provider.' }),
+      put: withValidationRefusal(op({ summary: 'Customize a synced calendar locally', tag: 'Calendar', admin: true, stateChanging: true, requestBody: jsonBody('#/components/schemas/CalendarSourceDisplayInput'), description: 'Requires calendar write access. Body: { key, name?, color? }, with a source key from GET /calendar/calendars (cal:N, sub:N or outlook:N). Name is at most 80 characters, color is six-digit HEX; null restores the provider value. Changes only Yuvomi presentation and never writes to a provider.' })),
     },
     '/api/v1/calendar/google/auth': { get: op({ summary: 'Start Google Calendar OAuth', tag: 'Calendar', admin: true, responses: plain({ ...REDIRECT_TO_PROVIDER, 503: apiError('Google Calendar is not configured, a backup is being restored, or the sign-in could not be started.') }) }) },
     '/api/v1/calendar/google/callback': { get: op({ summary: 'Google Calendar OAuth callback', tag: 'Calendar', description: 'Where Google sends the browser back after the consent screen.' + CALLBACK_QUERY, responses: plain({ ...CALLBACK_REDIRECT, 400: NO_AUTHORIZATION_CODE, 503: RESTORING }) }) },
@@ -455,14 +455,14 @@ export function calendarPaths() {
       get: op({ summary: 'List Outlook calendar sync conflicts', tag: 'Calendar', admin: true }),
     },
     '/api/v1/calendar/outlook/conflicts/{id}/resolve': {
-      post: op({ summary: 'Resolve an Outlook calendar sync conflict', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody(null) }),
+      post: withValidationRefusal(op({ summary: 'Resolve an Outlook calendar sync conflict', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody('#/components/schemas/OutlookConflictResolutionInput') })),
     },
     '/api/v1/calendar/outlook/accounts/{id}/todo-lists': {
-      get: op({ summary: 'List Microsoft To Do lists for an Outlook account', tag: 'Calendar', admin: true, params: [idParam()] }),
-      patch: op({ summary: 'Enable or disable a Microsoft To Do list', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody(null) }),
+      get: withValidationRefusal(op({ summary: 'List Microsoft To Do lists for an Outlook account', tag: 'Calendar', admin: true, params: [idParam(), REFRESH_PARAM], responses: answers({ ...OK, 404: OUTLOOK_ACCOUNT_NOT_FOUND, 409: PROVIDER_CONFLICT, 502: REMOTE_REFUSED, 503: OUTLOOK_NOT_SET_UP }) })),
+      patch: withValidationRefusal(op({ summary: 'Enable or disable a Microsoft To Do list', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody('#/components/schemas/OutlookTodoListSelectionInput'), responses: answers({ ...OK, 404: OUTLOOK_ACCOUNT_NOT_FOUND }) })),
     },
     '/api/v1/calendar/outlook/accounts/{id}/selections': {
-      put: op({ summary: 'Replace Outlook calendar and To Do selections', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody(null) }),
+      put: withValidationRefusal(op({ summary: 'Replace Outlook calendar and To Do selections', tag: 'Calendar', admin: true, params: [idParam()], stateChanging: true, requestBody: jsonBody('#/components/schemas/OutlookSelectionsInput'), responses: answers({ ...OK, 404: OUTLOOK_ACCOUNT_NOT_FOUND }) })),
     },
     '/api/v1/calendar/outlook/sync': {
       post: op({ summary: 'Run bidirectional Outlook calendar sync', tag: 'Calendar', admin: true, stateChanging: true }),
@@ -826,6 +826,11 @@ const CASE_REASONS = {
     patch: `${OUTLOOK_ACCOUNT_GONE}, ${OUTLOOK_OVERRIDES}`,
     get: `${OUTLOOK_NOT_CONFIGURED}, ${OUTLOOK_ACCOUNT_GONE}, ${OUTLOOK_REAUTH}; ${REMOTE_FAILURE}`,
   },
+  '/api/v1/calendar/outlook/accounts/{id}/todo-lists': {
+    get: `${OUTLOOK_ACCOUNT_GONE}; ${OUTLOOK_NOT_CONFIGURED}, ${OUTLOOK_REAUTH}; ${REMOTE_FAILURE}`,
+    patch: OUTLOOK_ACCOUNT_GONE,
+  },
+  '/api/v1/calendar/outlook/accounts/{id}/selections': { put: OUTLOOK_ACCOUNT_GONE },
   '/api/v1/calendar/caldav/accounts/{id}': {
     put: `${CALDAV_ACCOUNT_GONE}; ${REMOTE_FAILURE}`,
     delete: CALDAV_ACCOUNT_GONE,
