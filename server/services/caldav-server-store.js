@@ -1165,6 +1165,53 @@ export function listCollectionMetadata(userId) {
 }
 
 /**
+ * Resolve a client-facing collection path without exposing the internal key
+ * to management callers. `href` is globally unique in the path mapping;
+ * `component` is an optional guard for clients that cached an older inventory.
+ */
+export function collectionKeyForHref(userId, href, component = null) {
+  const normalizedHref = collectionHref(href);
+  const expectedComponent = component == null ? null : String(component).trim().toUpperCase();
+  if (expectedComponent !== null && !['VEVENT', 'VTODO'].includes(expectedComponent)) {
+    throw new CaldavStoreError(
+      400,
+      'The CalDAV collection component is invalid.',
+      'caldav_invalid_collection_component',
+    );
+  }
+  const info = allCollections(db.get(), userId).find((candidate) => (
+    candidate.href === normalizedHref
+    && (expectedComponent === null || candidate.component === expectedComponent)
+  ));
+  if (!info) {
+    throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  }
+  return info.key;
+}
+
+export function updateCollectionMetadata(userId, href, props = {}) {
+  const key = collectionKeyForHref(userId, href, props.component);
+  const normalizedProps = { ...props };
+  if (Object.hasOwn(props, 'display_name')) normalizedProps['D:displayname'] = props.display_name;
+  if (Object.hasOwn(props, 'color')) normalizedProps['ICAL:calendar-color'] = props.color;
+  const info = collectionInfo(db.get(), userId, key);
+  if (Object.hasOwn(normalizedProps, 'ICAL:calendar-color') && info?.component !== 'VEVENT') {
+    throw new CaldavStoreError(
+      400,
+      'Only VEVENT collections support a calendar color.',
+      'caldav_collection_color_unsupported',
+    );
+  }
+  const next = setCollectionMeta(userId, key, normalizedProps);
+  return listCollectionMetadata(userId).find((row) => row.href === next.href) || next;
+}
+
+export function deleteCollectionByHref(userId, href, component = null) {
+  const key = collectionKeyForHref(userId, href, component);
+  return deleteCollection(userId, key);
+}
+
+/**
  * Create a client-requested local collection while keeping its DAV path
  * separate from Yuvomi's numeric ids.  Radicale has already validated the
  * WebDAV parent and collection tag; this layer still validates the component

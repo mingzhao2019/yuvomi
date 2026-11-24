@@ -23,6 +23,7 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
 - `GET /api/v1/caldav-server/collections`（当前账户可见的 VEVENT/VTODO 集合、客户端路径、归属和可见对象数）
+- `PATCH/DELETE /api/v1/caldav-server/collections/{href}`（不暴露内部 key 的集合显示元数据管理和删除）
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
 - `DELETE /api/v1/caldav-server/credentials/:id`
 
@@ -73,6 +74,8 @@ PROPPATCH 写回，集合路径和数据库 ID 分离保存。
 客户端创建的集合由创建者或管理员管理；其他家庭成员仍按 Yuvomi 行可见性读取，但不能通过
 CalDAV 改集合元数据、写入、移动或删除其中的对象。默认集合保持家庭共享写入语义；更细的
 逐成员读写授权矩阵尚未替换这条安全默认值。
+设置页的管理入口复用同一条权限边界；删除集合的结果会返回给界面，日历删除仍将事件迁回默认日历，
+提醒列表删除仍清理其中的任务和提醒。
 原生 `MOVE` 已接入：Radicale 负责目标集合、`Overwrite`、UID 冲突和组件类型的协议校验，
 Node 存储层在一个事务内更新事件/任务的集合归属、对象快照和 sync journal，并保留原 UID、
 原始 ICS 与 ETag；目标同名对象按 Radicale 的覆盖语义替换，VEVENT 和 VTODO 不允许跨组件

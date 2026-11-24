@@ -29,6 +29,18 @@ function serializeCredential(row) {
   };
 }
 
+function handleStoreError(res, next, error) {
+  const status = Number(error?.status);
+  if (status >= 400 && status < 500) {
+    return res.status(status).json({
+      error: error.message || 'CalDAV request rejected.',
+      code: status,
+      reason: error.code || 'caldav_store_error',
+    });
+  }
+  return next(error);
+}
+
 router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
   const row = db.get().prepare('SELECT enabled, updated_at FROM caldav_server_settings WHERE id = 1').get();
   res.json({
@@ -44,7 +56,46 @@ router.get('/collections', requireAuth, (req, res, next) => {
   try {
     return res.json({ data: store.listCollectionMetadata(actorId(req)) });
   } catch (error) {
-    return next(error);
+    return handleStoreError(res, next, error);
+  }
+});
+
+router.patch('/collections/:href', requireAuth, csrfMiddleware, (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const props = { component: body.component };
+    if (Object.hasOwn(body, 'display_name')) {
+      if (typeof body.display_name !== 'string') {
+        return res.status(400).json({ error: 'display_name must be a string.', code: 400, reason: 'caldav_display_name_invalid' });
+      }
+      props['D:displayname'] = body.display_name;
+    }
+    if (Object.hasOwn(body, 'color')) {
+      if (typeof body.color !== 'string') {
+        return res.status(400).json({ error: 'color must be a string.', code: 400, reason: 'caldav_calendar_color_invalid' });
+      }
+      props['ICAL:calendar-color'] = body.color;
+    }
+    if (!Object.hasOwn(props, 'D:displayname') && !Object.hasOwn(props, 'ICAL:calendar-color')) {
+      return res.status(400).json({
+        error: 'At least one collection metadata field is required.',
+        code: 400,
+        reason: 'caldav_collection_meta_empty',
+      });
+    }
+    const row = store.updateCollectionMetadata(actorId(req), req.params.href, props);
+    return res.json({ data: row });
+  } catch (error) {
+    return handleStoreError(res, next, error);
+  }
+});
+
+router.delete('/collections/:href', requireAuth, csrfMiddleware, (req, res, next) => {
+  try {
+    const result = store.deleteCollectionByHref(actorId(req), req.params.href, req.body?.component);
+    return res.json({ data: result });
+  } catch (error) {
+    return handleStoreError(res, next, error);
   }
 });
 

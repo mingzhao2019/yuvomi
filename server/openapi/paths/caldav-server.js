@@ -1,6 +1,10 @@
-import { op, jsonBody, idParam, withCaseReasons } from '../helpers.js';
+import { op, jsonBody, idParam, stringPathParam, withCaseReasons } from '../helpers.js';
 
 const CASE_REASONS = {
+  '/api/v1/caldav-server/collections/{href}': {
+    patch: '`caldav_collection_meta_empty` when no supported metadata field is supplied; `caldav_display_name_invalid`, `caldav_calendar_color_invalid`, `caldav_invalid_collection_component`, `caldav_collection_color_unsupported`, `caldav_collection_not_found`, and `caldav_collection_read_only` identify the other collection refusals',
+    delete: '`caldav_invalid_collection_href`, `caldav_invalid_collection_component`, `caldav_collection_not_found`, `caldav_collection_protected`, and `caldav_collection_read_only` identify collection validation, protected-default, and ownership refusals',
+  },
   '/api/v1/caldav-server/settings': {
     patch: '`caldav_enabled_invalid` when `enabled` is not a boolean',
   },
@@ -16,6 +20,38 @@ export function caldavServerPaths() {
         summary: 'List native CalDAV collections',
         tag: 'CalDAV Server',
         description: 'Lists the native VEVENT and VTODO collections visible to the current account. The response exposes client-facing paths, display metadata, ownership and a visibility-aware object count; it does not expose internal collection keys or credentials.',
+      }),
+    },
+    '/api/v1/caldav-server/collections/{href}': {
+      patch: op({
+        summary: 'Update a native CalDAV collection display',
+        tag: 'CalDAV Server',
+        params: [stringPathParam('href', 'Client-facing collection path segment.')],
+        stateChanging: true,
+        requestBody: jsonBody(null, 'Body: { display_name?: string, color?: string, component?: "VEVENT"|"VTODO" }. At least one of display_name or color is required; color applies to VEVENT collections.'),
+        responses: {
+          200: { description: 'Updated collection metadata' },
+          400: { $ref: '#/components/responses/BadRequest' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: { description: 'CalDAV collection not found' },
+          500: { $ref: '#/components/responses/InternalServerError' },
+        },
+      }),
+      delete: op({
+        summary: 'Delete a native CalDAV collection',
+        tag: 'CalDAV Server',
+        params: [stringPathParam('href', 'Client-facing collection path segment.')],
+        stateChanging: true,
+        requestBody: jsonBody(null, 'Optional body: { component?: "VEVENT"|"VTODO" } to guard against a stale collection inventory.'),
+        responses: {
+          200: { description: 'Collection deleted' },
+          400: { $ref: '#/components/responses/BadRequest' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: { description: 'CalDAV collection not found' },
+          500: { $ref: '#/components/responses/InternalServerError' },
+        },
       }),
     },
     '/api/v1/caldav-server/settings': {

@@ -272,6 +272,19 @@ test('creates client-requested VEVENT and VTODO collections without exposing dat
   assert.equal(calendar.info.component, 'VEVENT');
   assert.equal(calendar.info.displayName, '手机日历');
   assert.equal(calendar.info.color, '#102030');
+  assert.equal(store.collectionKeyForHref(userId, 'phone-calendar', 'VEVENT'), calendar.info.key);
+  assert.equal(
+    store.updateCollectionMetadata(userId, 'phone-calendar', {
+      component: 'VEVENT',
+      display_name: '手机日历（本地别名）',
+      'ICAL:calendar-color': '#203040',
+    }).display_name,
+    '手机日历（本地别名）',
+  );
+  assert.throws(
+    () => store.collectionKeyForHref(userId, 'phone-calendar', 'VTODO'),
+    (error) => error.status === 404 && error.code === 'caldav_collection_not_found',
+  );
   assert.equal(store.discover(userId, principal, `/${principal}/phone-calendar`, '0').kind, 'collection');
 
   const taskCollection = store.createCollection(userId, principal, `/${principal}/phone-reminders`, {
@@ -281,6 +294,13 @@ test('creates client-requested VEVENT and VTODO collections without exposing dat
   });
   assert.equal(taskCollection.info.href, 'phone-reminders');
   assert.equal(taskCollection.info.component, 'VTODO');
+  assert.throws(
+    () => store.updateCollectionMetadata(userId, 'phone-reminders', {
+      component: 'VTODO',
+      color: '#203040',
+    }),
+    (error) => error.status === 400 && error.code === 'caldav_collection_color_unsupported',
+  );
   const task = store.writeObject(userId, taskCollection.info.key, todoIcs({
     uid: 'phone-reminder@test',
     summary: '手机创建的提醒',
@@ -490,7 +510,7 @@ test('deletes native collections while protecting defaults and preserving calend
   }), { href: 'deletable-reminder.ics', ifNoneMatch: '*' });
   const taskListId = taskCollection.info.taskListId;
   assert.equal(
-    store.deleteCollection(userId, taskCollection.info.key).href,
+    store.deleteCollectionByHref(userId, 'deletable-reminders', 'VTODO').href,
     'deletable-reminders',
   );
   assert.equal(database.prepare('SELECT 1 FROM task_lists WHERE id = ?').get(taskListId), undefined);
