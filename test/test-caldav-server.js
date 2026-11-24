@@ -245,7 +245,7 @@ test('keeps client-created collections read-only for other household members', (
   const memberInfo = store.collectionInfo(database, memberId, calendar.info.key);
   assert.equal(memberInfo.readOnly, true);
   assert.equal(
-    store.listCollectionMetadata(memberId).find((row) => row.href === 'owned-permission-calendar').can_manage,
+    store.listCollectionMetadata(memberId).some((row) => row.href === 'owned-permission-calendar'),
     false,
   );
   assert.throws(
@@ -262,6 +262,130 @@ test('keeps client-created collections read-only for other household members', (
   assert.throws(
     () => store.deleteCollection(memberId, calendar.info.key),
     (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
+});
+
+test('preserves visibility for application-created non-default calendars', () => {
+  const inserted = database.prepare(`
+    INSERT INTO local_calendars (name, color, is_default, sort_order, created_by)
+    VALUES ('应用创建日历', '#123456', 0, 99, ?)
+  `).run(userId);
+  const applicationCalendarId = Number(inserted.lastInsertRowid);
+  const href = `cal-${applicationCalendarId}`;
+  database.prepare(`
+    INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by)
+    VALUES (?, ?, ?)
+  `).run(href, applicationCalendarId, userId);
+  const key = `calendar:${applicationCalendarId}`;
+
+  try {
+    const memberInfo = store.collectionInfo(database, memberId, key);
+    assert.equal(memberInfo.access, 'read');
+    assert.equal(memberInfo.readOnly, true);
+    assert.equal(
+      store.listCollectionMetadata(memberId).some((row) => row.href === href),
+      true,
+    );
+    assert.equal(
+      store.discover(memberId, auth.principalForUser(memberId), `/${auth.principalForUser(memberId)}/${href}`, '0').kind,
+      'collection',
+    );
+    assert.throws(
+      () => store.getCollectionAccessByHref(userId, href),
+      (error) => error.status === 403 && error.code === 'caldav_collection_protected',
+    );
+  } finally {
+    store.deleteCollection(userId, key);
+  }
+});
+
+test('supports explicit read and write grants for client-created collections', () => {
+  const principal = auth.principalForUser(userId);
+  const calendar = store.createCollection(userId, principal, `/${principal}/shared-permission-calendar`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '成员共享日历',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  const ownedEvent = store.writeObject(userId, calendar.info.key, eventIcs({
+    uid: 'shared-permission-owner@test',
+    summary: '只读共享事件',
+  }), {
+    href: 'shared-permission-owner.ics',
+    ifNoneMatch: '*',
+  });
+
+  assert.deepEqual(
+    store.getCollectionAccessByHref(userId, 'shared-permission-calendar').grants,
+    [],
+  );
+  const readGrant = store.replaceCollectionAccessByHref(userId, 'shared-permission-calendar', [
+    { user_id: memberId, access: 'read' },
+  ]);
+  assert.deepEqual(readGrant.grants.map(({ user_id, access }) => ({ user_id, access })), [
+    { user_id: memberId, access: 'read' },
+  ]);
+  const readMetadata = store.listCollectionMetadata(memberId)
+    .find((row) => row.href === 'shared-permission-calendar');
+  assert.equal(readMetadata.access, 'read');
+  assert.equal(readMetadata.read_only, true);
+  assert.equal(readMetadata.can_manage, false);
+  assert.equal(
+    store.getObject(memberId, calendar.info.key, ownedEvent.object.href).object.uid,
+    'shared-permission-owner@test',
+  );
+  assert.throws(
+    () => store.writeObject(memberId, calendar.info.key, eventIcs({ uid: 'shared-permission-read@test' }), {
+      href: 'shared-permission-read.ics',
+      ifNoneMatch: '*',
+    }),
+    (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
+  assert.throws(
+    () => store.getCollectionAccessByHref(memberId, 'shared-permission-calendar'),
+    (error) => error.status === 403 && error.code === 'caldav_collection_read_only',
+  );
+
+  store.replaceCollectionAccessByHref(userId, 'shared-permission-calendar', [
+    { user_id: memberId, access: 'write' },
+  ]);
+  const writeMetadata = store.listCollectionMetadata(memberId)
+    .find((row) => row.href === 'shared-permission-calendar');
+  assert.equal(writeMetadata.access, 'write');
+  assert.equal(writeMetadata.read_only, false);
+  const memberEvent = store.writeObject(memberId, calendar.info.key, eventIcs({
+    uid: 'shared-permission-member@test',
+    summary: '成员可写事件',
+  }), {
+    href: 'shared-permission-member.ics',
+    ifNoneMatch: '*',
+  });
+  assert.equal(memberEvent.object.uid, 'shared-permission-member@test');
+
+  assert.throws(
+    () => store.replaceCollectionAccessByHref(userId, 'shared-permission-calendar', [
+      { user_id: 999999, access: 'read' },
+    ]),
+    (error) => error.status === 400 && error.code === 'caldav_collection_member_invalid',
+  );
+  assert.throws(
+    () => store.replaceCollectionAccessByHref(userId, 'shared-permission-calendar', [
+      { user_id: userId, access: 'read' },
+    ]),
+    (error) => error.status === 400 && error.code === 'caldav_collection_owner_grant',
+  );
+  assert.throws(
+    () => store.getCollectionAccessByHref(userId, `cal-${calendarId}`),
+    (error) => error.status === 403 && error.code === 'caldav_collection_protected',
+  );
+
+  store.replaceCollectionAccessByHref(userId, 'shared-permission-calendar', []);
+  assert.equal(
+    store.listCollectionMetadata(memberId).some((row) => row.href === 'shared-permission-calendar'),
+    false,
+  );
+  assert.throws(
+    () => store.listObjects(memberId, calendar.info.key),
+    (error) => error.status === 404 && error.code === 'caldav_collection_not_found',
   );
 });
 

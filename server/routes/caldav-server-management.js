@@ -61,6 +61,35 @@ router.get('/collections', requireAuth, (req, res, next) => {
   }
 });
 
+router.get('/collections/:href/access', requireAuth, (req, res, next) => {
+  try {
+    return res.json({
+      data: store.getCollectionAccessByHref(
+        actorId(req),
+        req.params.href,
+        req.query.component,
+      ),
+    });
+  } catch (error) {
+    return handleStoreError(res, next, error);
+  }
+});
+
+router.put('/collections/:href/access', requireAuth, csrfMiddleware, (req, res, next) => {
+  try {
+    return res.json({
+      data: store.replaceCollectionAccessByHref(
+        actorId(req),
+        req.params.href,
+        req.body?.grants,
+        req.body?.component,
+      ),
+    });
+  } catch (error) {
+    return handleStoreError(res, next, error);
+  }
+});
+
 router.patch('/collections/:href', requireAuth, csrfMiddleware, (req, res, next) => {
   try {
     const body = req.body || {};

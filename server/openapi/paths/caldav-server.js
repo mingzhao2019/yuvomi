@@ -1,6 +1,10 @@
 import { op, jsonBody, idParam, stringPathParam, withCaseReasons } from '../helpers.js';
 
 const CASE_REASONS = {
+  '/api/v1/caldav-server/collections/{href}/access': {
+    get: '`caldav_collection_not_found`, `caldav_invalid_collection_component`, `caldav_collection_protected`, and `caldav_collection_read_only` identify access-list lookup refusals',
+    put: '`caldav_collection_access_invalid`, `caldav_collection_owner_grant`, `caldav_collection_member_invalid`, `caldav_collection_not_found`, `caldav_invalid_collection_component`, `caldav_collection_protected`, and `caldav_collection_read_only` identify access-list validation and ownership refusals',
+  },
   '/api/v1/caldav-server/collections/{href}': {
     patch: '`caldav_collection_meta_empty` when no supported metadata field is supplied; `caldav_display_name_invalid`, `caldav_calendar_color_invalid`, `caldav_invalid_collection_component`, `caldav_collection_color_unsupported`, `caldav_collection_not_found`, and `caldav_collection_read_only` identify the other collection refusals',
     delete: '`caldav_invalid_collection_href`, `caldav_invalid_collection_component`, `caldav_collection_not_found`, `caldav_collection_protected`, and `caldav_collection_read_only` identify collection validation, protected-default, and ownership refusals',
@@ -20,6 +24,36 @@ export function caldavServerPaths() {
         summary: 'List native CalDAV collections',
         tag: 'CalDAV Server',
         description: 'Lists the native VEVENT and VTODO collections visible to the current account. The response exposes client-facing paths, display metadata, ownership and a visibility-aware object count; it does not expose internal collection keys or credentials.',
+      }),
+    },
+    '/api/v1/caldav-server/collections/{href}/access': {
+      get: op({
+        summary: 'Get native CalDAV collection access',
+        tag: 'CalDAV Server',
+        params: [stringPathParam('href', 'Client-facing collection path segment.')],
+        description: 'Returns the explicit member grants for a client-created collection. The collection owner or an administrator can manage this list; default Yuvomi collections use the application permission model instead.',
+        responses: {
+          200: { description: 'Collection access grants' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: { description: 'CalDAV collection not found' },
+          500: { $ref: '#/components/responses/InternalServerError' },
+        },
+      }),
+      put: op({
+        summary: 'Replace native CalDAV collection access',
+        tag: 'CalDAV Server',
+        params: [stringPathParam('href', 'Client-facing collection path segment.')],
+        stateChanging: true,
+        requestBody: jsonBody(null, 'Body: { grants: [{ user_id: number, access: "read"|"write" }], component?: "VEVENT"|"VTODO" }. Replaces the complete explicit grant list; only active household members may be listed. Object visibility still follows Yuvomi row permissions.'),
+        responses: {
+          200: { description: 'Collection access grants replaced' },
+          400: { $ref: '#/components/responses/BadRequest' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: { description: 'CalDAV collection not found' },
+          500: { $ref: '#/components/responses/InternalServerError' },
+        },
       }),
     },
     '/api/v1/caldav-server/collections/{href}': {

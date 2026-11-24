@@ -143,9 +143,10 @@ internal.get('/discover', (req, res) => {
 
 internal.get('/collection', (req, res) => {
   try {
-    const info = store.collectionInfo(db.get(), req.caldavInternalUserId, req.query.collection);
-    if (!info) return res.status(404).json({ error: 'CalDAV collection not found.', code: 404 });
-    return res.json(info);
+    return res.json(store.readableCollectionInfo(
+      req.caldavInternalUserId,
+      req.query.collection,
+    ));
   } catch (error) {
     return errorResponse(res, error);
   }

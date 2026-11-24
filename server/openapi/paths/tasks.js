@@ -127,7 +127,7 @@ export function tasksPaths() {
         tag: 'Tasks',
         params: [idParam()],
         stateChanging: true,
-        description: 'The list must be disconnected from synchronization first. A client-created local list can be deleted only by its creator or an administrator; shared provider-backed lists keep their existing task-level deletion rules. The endpoint checks the existing visibility and locked-task deletion rules for every task and descendant; if any task is not deletable, no task or list is removed. It deletes local tasks, subtasks, reminders, and task links, but never deletes the remote provider list or tasks, so a later sync may import them again.',
+        description: 'The list must be disconnected from synchronization first. A client-created local list can be deleted only by its creator or an administrator; shared provider-backed lists keep their existing task-level deletion rules. A read-only list answers 403 with `task_list_read_only`. The endpoint checks the existing visibility and locked-task deletion rules for every task and descendant; if any task is not deletable, no task or list is removed. It deletes local tasks, subtasks, reminders, and task links, but never deletes the remote provider list or tasks, so a later sync may import them again.',
       }),
     },
     '/api/v1/tasks/completions': {
@@ -309,6 +309,7 @@ const CAT_GONE = '`tasks_category_not_found` (404, the category does not exist -
 const CAT_DELETE = '`category_in_use` (409, tasks still use the category; `count` carries how many), `category_last` (409, the last category cannot be deleted)';
 const TAG_GONE = '`tasks_tag_not_found` (404, renamed or removed in the meantime)';
 const FOREIGN_SERIES = '`task_foreign_series` (409, the task repeats in another app with a rule Yuvomi cannot follow - it is in `external_rrule` - and is ticked off there, #2506)';
+const TASK_LIST_READ_ONLY = '`task_list_read_only` (403, the caller cannot delete a read-only task list)';
 
 const CASE_REASONS = {
   '/api/v1/tasks/tags/{tag}': { put: TAG_GONE, delete: TAG_GONE },
@@ -316,6 +317,7 @@ const CASE_REASONS = {
   '/api/v1/tasks/reorder': { patch: `${TASK_GONE}, ${REORDER_DENIED}` },
   '/api/v1/tasks/reorder/reset': { post: `${TASK_GONE}, ${REORDER_DENIED}` },
   '/api/v1/tasks/{id}': { get: TASK_GONE, put: `${TASK_GONE}, ${TODO_RECURRENCE_MANAGED}, ${FOREIGN_SERIES}`, delete: TASK_GONE },
+  '/api/v1/tasks/lists/{id}': { delete: TASK_LIST_READ_ONLY },
   '/api/v1/tasks/{id}/occurrences': { get: TASK_GONE },
   '/api/v1/tasks/{id}/occurrences/{recurrenceId}': { patch: `${TASK_GONE}, \`caldav_occurrence_not_found\` (404, the requested identity is neither an explicit exception nor a generated RRULE/RDATE occurrence), \`caldav_object_read_only\` (403, only the native task creator or an administrator may edit the wire object)` },
   '/api/v1/tasks/{id}/status': { patch: `${TASK_GONE}, \`display_action\` (403, a paired display can only tick a task off), ${FOREIGN_SERIES}` },

@@ -23,6 +23,7 @@ import {
   taskVisibleWhere,
   userHasCapability,
 } from '../authorize/index.ts';
+import { householdMemberSql } from './household-members.js';
 import { resolveProjectedEventRows } from './calendar-event-reader.js';
 import { isLinkedOccurrence, upsertOccurrenceOverride } from './calendar-occurrence-overrides.js';
 import { occurrenceSlotOf } from './calendar-events.js';
@@ -149,6 +150,154 @@ function objectHref(rawHref, uid) {
   return href;
 }
 
+function collectionPathRow(database, key) {
+  const taskListId = taskListIdForKey(key);
+  if (taskListId) {
+    return database.prepare(`
+      SELECT id, created_by, created_via
+        FROM caldav_server_collection_paths
+       WHERE task_list_id = ?
+    `).get(taskListId);
+  }
+  const calendarId = calendarIdForKey(key);
+  if (calendarId) {
+    return database.prepare(`
+      SELECT id, created_by, created_via
+        FROM caldav_server_collection_paths
+       WHERE calendar_id = ?
+    `).get(calendarId);
+  }
+  return null;
+}
+
+function isAdminUser(database, userId) {
+  return database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role === 'admin';
+}
+
+function isDefaultCollectionKey(database, key) {
+  if (key === 'tasks:local') return true;
+  const calendarId = calendarIdForKey(key);
+  return Boolean(calendarId && database.prepare(
+    'SELECT is_default FROM local_calendars WHERE id = ?'
+  ).get(calendarId)?.is_default);
+}
+
+/**
+ * Collection ACL is deliberately a boundary around the native collection.
+ * It never replaces the event/task row reader: a granted member can discover
+ * the collection, but still only receives rows allowed by Yuvomi visibility.
+ */
+function collectionAccess(database, userId, key, createdBy = null) {
+  if (isDefaultCollectionKey(database, key)) return 'write';
+  if (isAdminUser(database, userId) || Number(createdBy) === Number(userId)) return 'write';
+  const path = collectionPathRow(database, key);
+  if (!path) return null;
+  if (path.created_via !== 'caldav') return 'read';
+  return database.prepare(`
+    SELECT access
+      FROM caldav_server_collection_access
+     WHERE collection_id = ? AND user_id = ?
+  `).get(path.id, userId)?.access || null;
+}
+
+function collectionCanRead(database, userId, key, createdBy = null) {
+  return collectionAccess(database, userId, key, createdBy) !== null;
+}
+
+function collectionCanWrite(database, userId, key, createdBy = null) {
+  return collectionAccess(database, userId, key, createdBy) === 'write';
+}
+
+function assertCollectionReadable(database, userId, info) {
+  if (!info || !collectionCanRead(database, userId, info.key, info.createdBy)) {
+    throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  }
+}
+
+function assertCollectionWritable(database, userId, info) {
+  if (!info || !collectionCanWrite(database, userId, info.key, info.createdBy)) {
+    throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
+  }
+}
+
+function assertCollectionManager(database, userId, info) {
+  const ownerId = info?.createdBy == null ? null : Number(info.createdBy);
+  if (!info || (ownerId !== null && ownerId !== Number(userId) && !isAdminUser(database, userId))) {
+    throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
+  }
+}
+
+function normalizeCollectionAccessGrants(grants) {
+  if (!Array.isArray(grants) || grants.length > 100) {
+    throw new CaldavStoreError(
+      400,
+      'grants must be an array with at most 100 entries.',
+      'caldav_collection_access_invalid',
+    );
+  }
+  const seen = new Set();
+  return grants.map((grant) => {
+    const userId = Number(grant?.user_id);
+    const access = String(grant?.access || '').trim().toLowerCase();
+    if (!Number.isSafeInteger(userId) || userId <= 0
+      || !['read', 'write'].includes(access) || seen.has(userId)) {
+      throw new CaldavStoreError(
+        400,
+        'Each grant must contain a unique positive user_id and read or write access.',
+        'caldav_collection_access_invalid',
+      );
+    }
+    seen.add(userId);
+    return { userId, access };
+  });
+}
+
+function managedCollection(database, userId, key) {
+  const info = collectionInfo(database, userId, key);
+  if (!info) {
+    throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  }
+  const path = collectionPathRow(database, key);
+  if (isDefaultCollection(info)) {
+    throw new CaldavStoreError(
+      403,
+      'Default CalDAV collections use Yuvomi permissions and cannot have a separate access list.',
+      'caldav_collection_protected',
+    );
+  }
+  if (!path || path.created_via !== 'caldav') {
+    throw new CaldavStoreError(
+      403,
+      'Application-created collections use Yuvomi permissions and cannot have a separate access list.',
+      'caldav_collection_protected',
+    );
+  }
+  assertCollectionManager(database, userId, info);
+  return { info, path };
+}
+
+function collectionAccessPayload(database, info, path) {
+  const grants = database.prepare(`
+    SELECT ca.user_id, ca.access, u.display_name, u.username
+      FROM caldav_server_collection_access ca
+      JOIN users u ON u.id = ca.user_id
+     WHERE ca.collection_id = ?
+     ORDER BY u.display_name COLLATE NOCASE, u.id
+  `).all(path.id).map((row) => ({
+    user_id: Number(row.user_id),
+    access: row.access,
+    display_name: row.display_name,
+    username: row.username,
+  }));
+  return {
+    href: info.href,
+    component: info.component,
+    display_name: info.displayName,
+    created_by: info.createdBy == null ? null : Number(info.createdBy),
+    grants,
+  };
+}
+
 function componentCount(raw, component) {
   return (String(raw).match(new RegExp(`^BEGIN:${component}\\s*$`, 'gim')) || []).length;
 }
@@ -246,24 +395,30 @@ function collectionFromPath(userId, principal, path) {
   if (segments[0] !== principal) return null;
   if (segments.length === 1) return { kind: 'principal' };
   if (segments.length !== 2) return null;
-  if (segments[1] === 'tasks') return { kind: 'collection', key: 'tasks:local' };
+  const readable = (key) => collectionCanRead(
+    database,
+    userId,
+    key,
+    collectionInfo(database, userId, key)?.createdBy,
+  ) ? { kind: 'collection', key } : null;
+  if (segments[1] === 'tasks') return readable('tasks:local');
   const mapped = database.prepare(`
     SELECT calendar_id, task_list_id
       FROM caldav_server_collection_paths
      WHERE href = ?
   `).get(segments[1]);
   if (mapped?.calendar_id) {
-    return { kind: 'collection', key: collectionKeyForCalendar(mapped.calendar_id) };
+    return readable(collectionKeyForCalendar(mapped.calendar_id));
   }
   if (mapped?.task_list_id) {
-    return { kind: 'collection', key: collectionKeyForTaskList(mapped.task_list_id) };
+    return readable(collectionKeyForTaskList(mapped.task_list_id));
   }
   const match = /^cal-(\d+)$/.exec(segments[1]);
   if (!match) return null;
   const id = Number(match[1]);
   if (!Number.isInteger(id) || id < 1) return null;
   if (!database.prepare('SELECT 1 FROM local_calendars WHERE id = ?').get(id)) return null;
-  return { kind: 'collection', key: collectionKeyForCalendar(id) };
+  return readable(collectionKeyForCalendar(id));
 }
 
 function objectFromPath(userId, principal, path) {
@@ -275,10 +430,13 @@ function objectFromPath(userId, principal, path) {
 }
 
 function collectionInfo(database, userId, key) {
-  const collectionReadOnly = (createdBy) => {
-    if (createdBy == null) return false;
-    const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
-    return Number(createdBy) !== Number(userId) && role !== 'admin';
+  const collectionState = (createdBy) => {
+    const access = collectionAccess(database, userId, key, createdBy);
+    return {
+      access: access || 'none',
+      canRead: access !== null,
+      readOnly: access !== 'write',
+    };
   };
   if (key === 'tasks:local') {
     return {
@@ -289,6 +447,8 @@ function collectionInfo(database, userId, key) {
       tag: 'VCALENDAR',
       component: 'VTODO',
       readOnly: false,
+      access: 'write',
+      canRead: true,
       isDefault: true,
     };
   }
@@ -301,6 +461,7 @@ function collectionInfo(database, userId, key) {
        WHERE tl.id = ? AND tl.provider = 'local'
     `).get(taskListId);
     if (!row) return null;
+    const state = collectionState(row.created_by);
     return {
       key,
       href: row.href,
@@ -308,7 +469,7 @@ function collectionInfo(database, userId, key) {
       description: 'Yuvomi reminders',
       tag: 'VCALENDAR',
       component: 'VTODO',
-      readOnly: collectionReadOnly(row.created_by),
+      ...state,
       taskListId,
       createdBy: row.created_by,
     };
@@ -317,6 +478,7 @@ function collectionInfo(database, userId, key) {
   if (!calendarId) return null;
   const row = database.prepare('SELECT * FROM local_calendars WHERE id = ?').get(calendarId);
   if (!row) return null;
+  const state = collectionState(row.created_by);
   return {
     key,
     href: collectionSegmentForKey(database, key),
@@ -325,7 +487,7 @@ function collectionInfo(database, userId, key) {
     description: 'Yuvomi calendar',
     tag: 'VCALENDAR',
     component: 'VEVENT',
-    readOnly: collectionReadOnly(row.created_by),
+    ...state,
     isDefault: Boolean(row.is_default),
     calendarId,
     createdBy: row.created_by,
@@ -348,7 +510,7 @@ function allCollections(database, userId) {
     ...calendars.map(({ id }) => collectionInfo(database, userId, collectionKeyForCalendar(id))),
     collectionInfo(database, userId, 'tasks:local'),
     ...taskLists.map(({ id }) => collectionInfo(database, userId, collectionKeyForTaskList(id))),
-  ];
+  ].filter((info) => info && info.canRead !== false);
 }
 
 function visibleEventRows(database, userId, calendarId) {
@@ -778,7 +940,7 @@ function upsertSnapshot(database, collectionKey, source, info) {
 
 function snapshotCollection(database, userId, key) {
   const info = collectionInfo(database, userId, key);
-  if (!info) throw new CaldavStoreError(404, 'Calendar collection not found.', 'caldav_collection_not_found');
+  assertCollectionReadable(database, userId, info);
   if (key === 'tasks:local') reconcileTaskRelations(database);
   const sources = sourceRows(database, userId, key);
   const activeHrefs = new Set(sources.map((source) => source.href));
@@ -821,18 +983,17 @@ function assertWritableOwner(database, userId, entityType, entityId, info = null
       WHERE id = ?`
   ).get(entityId);
   if (!row) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
-  const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
-  if (role === 'admin') return;
+  if (isAdminUser(database, userId)) return;
   const own = Number(row.created_by) === Number(userId);
 
-  // Client-created collections are intentionally owner-scoped.  The default
-  // collections are different: they are the same household-wide collections
-  // that the JSON calendar/task routes expose, so their object writes must use
-  // the existing row permissions instead of a second CalDAV-only owner rule.
+  // The default collections use Yuvomi's row permissions. A client-created
+  // collection may additionally grant write access to a member, but a grant
+  // never bypasses the row visibility check performed by sourceRows().
+  if (!isDefaultCollection(info) && !own
+      && !collectionCanWrite(database, userId, info?.key, info?.createdBy)) {
+    throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
+  }
   if (!isDefaultCollection(info)) {
-    if (!own) {
-      throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
-    }
     return;
   }
 
@@ -1225,9 +1386,24 @@ export function listCollectionMetadata(userId) {
       // reminder destination; it has no task_lists row to rename. Keep it
       // visible, but do not advertise a no-op metadata editor to clients.
       can_manage: canManage && info.key !== 'tasks:local',
+      access: info.access,
+      read_only: info.readOnly,
       object_count: sourceRows(database, userId, info.key).length,
     };
   });
+}
+
+/**
+ * Return collection metadata only after applying the same collection boundary
+ * used by the DAV adapter.  The raw collectionInfo export remains useful to
+ * the adapter's internal write path, but must not be used as a discovery
+ * response for a member who has not been granted access.
+ */
+export function readableCollectionInfo(userId, key) {
+  const database = db.get();
+  const info = collectionInfo(database, userId, key);
+  assertCollectionReadable(database, userId, info);
+  return info;
 }
 
 /**
@@ -1284,6 +1460,61 @@ export function deleteCollectionByHref(userId, href, component = null) {
   return deleteCollection(userId, key);
 }
 
+export function getCollectionAccessByHref(userId, href, component = null) {
+  const key = collectionKeyForHref(userId, href, component);
+  const database = db.get();
+  const { info, path } = managedCollection(database, userId, key);
+  return collectionAccessPayload(database, info, path);
+}
+
+export function replaceCollectionAccessByHref(userId, href, grants, component = null) {
+  const key = collectionKeyForHref(userId, href, component);
+  const database = db.get();
+  const { info, path } = managedCollection(database, userId, key);
+  const normalized = normalizeCollectionAccessGrants(grants);
+  const ownerId = info.createdBy == null ? null : Number(info.createdBy);
+  if (ownerId !== null && normalized.some((grant) => grant.userId === ownerId)) {
+    throw new CaldavStoreError(
+      400,
+      'The collection owner already has access and must not be listed as a grant.',
+      'caldav_collection_owner_grant',
+    );
+  }
+
+  if (normalized.length) {
+    const placeholders = normalized.map(() => '?').join(', ');
+    const validIds = new Set(database.prepare(`
+      SELECT u.id
+        FROM users u
+       WHERE u.id IN (${placeholders})
+         AND ${householdMemberSql('u')}
+    `).all(...normalized.map((grant) => grant.userId)).map((row) => Number(row.id)));
+    if (normalized.some((grant) => !validIds.has(grant.userId))) {
+      throw new CaldavStoreError(
+        400,
+        'Collection access can only be granted to active household members.',
+        'caldav_collection_member_invalid',
+      );
+    }
+  }
+
+  database.transaction(() => {
+    database.prepare(
+      'DELETE FROM caldav_server_collection_access WHERE collection_id = ?',
+    ).run(path.id);
+    const insert = database.prepare(`
+      INSERT INTO caldav_server_collection_access
+        (collection_id, user_id, access, granted_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    `);
+    for (const grant of normalized) {
+      insert.run(path.id, grant.userId, grant.access, userId);
+    }
+  })();
+
+  return collectionAccessPayload(database, info, path);
+}
+
 /**
  * Create a client-requested local collection while keeping its DAV path
  * separate from Yuvomi's numeric ids.  Radicale has already validated the
@@ -1336,8 +1567,8 @@ export function createCollection(userId, principal, path, props = {}) {
       `).run(displayName.value, color.value, sortOrder, userId);
       const calendarId = Number(inserted.lastInsertRowid);
       database.prepare(`
-        INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by)
-        VALUES (?, ?, ?)
+        INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by, created_via)
+        VALUES (?, ?, ?, 'caldav')
       `).run(href, calendarId, userId);
       return collectionInfo(database, userId, collectionKeyForCalendar(calendarId));
     }
@@ -1348,8 +1579,8 @@ export function createCollection(userId, principal, path, props = {}) {
     `).run(displayName.value, userId);
     const taskListId = Number(inserted.lastInsertRowid);
     database.prepare(`
-      INSERT INTO caldav_server_collection_paths (href, task_list_id, created_by)
-      VALUES (?, ?, ?)
+      INSERT INTO caldav_server_collection_paths (href, task_list_id, created_by, created_via)
+      VALUES (?, ?, ?, 'caldav')
     `).run(href, taskListId, userId);
     return collectionInfo(database, userId, collectionKeyForTaskList(taskListId));
   })();
@@ -1441,7 +1672,7 @@ export function writeObject(userId, key, rawInput, {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
-  assertCollectionOwner(database, userId, info);
+  assertCollectionWritable(database, userId, info);
   const raw = normalizeIcs(rawInput);
   const existingSnapshot = database.prepare(
     'SELECT * FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
@@ -1640,8 +1871,8 @@ export function moveObject(
   if (!targetInfo) {
     throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
   }
-  assertCollectionOwner(database, userId, sourceInfo);
-  assertCollectionOwner(database, userId, targetInfo);
+  assertCollectionWritable(database, userId, sourceInfo);
+  assertCollectionWritable(database, userId, targetInfo);
   if (sourceInfo.component !== targetInfo.component) {
     throw new CaldavStoreError(
       403,
@@ -1781,7 +2012,7 @@ export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
   const database = db.get();
   const found = getObject(userId, key, href);
   const existing = found.object;
-  assertCollectionOwner(database, userId, found.info);
+  assertCollectionWritable(database, userId, found.info);
   ensureIfMatch(existing, ifMatch, null);
   database.transaction(() => {
     assertWritableOwner(database, userId, existing.entity_type, existing.entity_id, found.info);
@@ -2313,11 +2544,7 @@ function deleteCollectionSnapshots(database, key) {
 }
 
 function assertCollectionOwner(database, userId, info) {
-  const ownerId = info.createdBy == null ? null : Number(info.createdBy);
-  const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
-  if (ownerId !== null && ownerId !== Number(userId) && role !== 'admin') {
-    throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
-  }
+  assertCollectionManager(database, userId, info);
 }
 
 /**
