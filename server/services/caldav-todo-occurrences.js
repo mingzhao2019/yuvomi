@@ -73,6 +73,28 @@ function recurrenceDateValues(block, property) {
   return values;
 }
 
+function wireDateTimeOf(block, property) {
+  const match = new RegExp(`^${property}((?:;[^:\n]*)*):(.*)$`, 'im').exec(unfoldLines(block));
+  if (!match) return null;
+  const value = match[2].trim();
+  const dateTime = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:Z)?$/i.exec(value);
+  if (!dateTime) {
+    const date = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
+    return date ? { date: `${date[1]}-${date[2]}-${date[3]}`, time: null } : null;
+  }
+  return {
+    date: `${dateTime[1]}-${dateTime[2]}-${dateTime[3]}`,
+    time: `${dateTime[4]}:${dateTime[5]}:${dateTime[6]}`,
+  };
+}
+
+function shiftDateKey(value, days) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 function recurrenceIdFromComponent(block) {
   const match = /^RECURRENCE-ID((?:;[^:\n]*)*):(.*)$/im.exec(block);
   if (!match) return null;
@@ -250,6 +272,7 @@ function generatedTodoOccurrences(database, raw, window) {
 
   const zone = householdTimeZone(database);
   const allDay = !String(master.due).includes('T');
+  const wireDue = wireDateTimeOf(masterBlock, 'DUE');
   const exdates = recurrenceDateValues(masterBlock, 'EXDATE');
   const rdates = recurrenceDateValues(masterBlock, 'RDATE');
   const explicitIds = new Set(blocks.map(recurrenceIdFromComponent).filter(Boolean));
@@ -259,10 +282,10 @@ function generatedTodoOccurrences(database, raw, window) {
 
   const append = (due, source) => {
     const normalized = String(due || '').trim();
-    const day = dateKey(normalized);
+    const split = splitDue(normalized, zone);
+    const day = split.date || dateKey(normalized);
     if (!normalized || !day || day < window.from || day > window.to
       || excluded.has(normalized) || explicitIds.has(normalized) || seen.has(normalized)) return;
-    const split = splitDue(normalized, zone);
     generated.push({
       recurrence_id: normalized,
       title: master.summary,
@@ -287,9 +310,11 @@ function generatedTodoOccurrences(database, raw, window) {
       rrule: master.rrule,
       allDay,
       tzid: master.dueZone,
+      wireStartDate: wireDue?.date || null,
+      wireStartTime: wireDue?.time || null,
       exdateRaws: exdates,
       exdates: exdates.map((entry) => entry.normalized),
-    }, window.from, window.to);
+    }, shiftDateKey(window.from, -2), shiftDateKey(window.to, 2));
     for (const occurrence of expanded) append(occurrence.dtstart, 'rrule');
   }
   for (const entry of rdates) append(entry.normalized, 'rdate');

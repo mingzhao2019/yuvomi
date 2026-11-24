@@ -1438,6 +1438,49 @@ test('expands VTODO TZID RDATE and EXDATE without changing the wire rule', () =>
   assert.equal(result.occurrences[0].generated_from, 'rdate');
 });
 
+test('expands VTODO recurrence from the TZID wall date across a UTC midnight', () => {
+  const rule = 'FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=24';
+  const raw = recurringTodoIcs({
+    uid: 'todo-generated-midnight-tzid@test',
+    includeExceptions: false,
+    rule,
+  })
+    .replace('DUE:20261124T170000Z', 'DUE;TZID=Europe/Berlin:20261124T003000')
+    .replace(
+      `RRULE:${rule}\r\n`,
+      [
+        `RRULE:${rule}`,
+        'EXDATE;TZID=Europe/Berlin:20301124T003000',
+        'RDATE;TZID=Europe/Berlin:20281126T003000',
+      ].join('\r\n') + '\r\n',
+    );
+  const created = store.writeObject(userId, 'tasks:local', raw, {
+    href: 'todo-generated-midnight-tzid.ics',
+    ifNoneMatch: '*',
+  });
+
+  const inWindow = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2028-11-24',
+    to: '2028-11-26',
+  });
+  assert.deepEqual(
+    inWindow.occurrences.map((row) => row.recurrence_id),
+    ['2028-11-23T23:30:00Z', '2028-11-25T23:30:00Z'],
+  );
+  assert.deepEqual(
+    inWindow.occurrences.map((row) => [row.due_date, row.due_time]),
+    [['2028-11-24', '00:30'], ['2028-11-26', '00:30']],
+  );
+
+  const excluded = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2030-11-24',
+    to: '2030-11-24',
+  });
+  assert.equal(excluded.occurrences.length, 0);
+});
+
 test('rejects malformed VTODO recurrence exception sets explicitly', () => {
   const key = 'tasks:local';
   const noMasterRule = recurringTodoIcs()

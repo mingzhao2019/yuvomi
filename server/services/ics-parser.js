@@ -560,7 +560,11 @@ function applyDuration(dtstart, dur, allDay) {
 function expandRRULE(vevent, windowStart, windowEnd) {
   if (!vevent.rrule) return [];
   const results    = [];
-  const startDate  = vevent.dtstart.slice(0, 10);
+  // A TZID DTSTART/DUE is normalized to UTC by the parser, but recurrence
+  // rules are anchored in the client's wall-calendar date. Callers that have
+  // the original wire value can provide that date/time explicitly; otherwise
+  // retain the historical normalized representation.
+  const startDate  = vevent.wireStartDate || vevent.dtstart.slice(0, 10);
   const timeSuffix = vevent.allDay ? '' : (vevent.dtstart.slice(10) || '');
   let durationMs = null;
   if (vevent.dtend) {
@@ -574,7 +578,11 @@ function expandRRULE(vevent, windowStart, windowEnd) {
   // des Masters neu nach UTC rechnen, statt den festen UTC-Suffix zu wiederholen
   // (sonst driftet die Uhrzeit über die Sommer-/Winterzeit, #549). Nur für
   // Tagtermine, deren lokales Datum == UTC-Datum ist (kein Mitternachts-Überlauf).
-  const wall = vevent.tzid ? utcToWall(vevent.dtstart, vevent.tzid) : null;
+  const wall = vevent.tzid
+    ? (vevent.wireStartDate && vevent.wireStartTime
+      ? { date: vevent.wireStartDate, time: vevent.wireStartTime }
+      : utcToWall(vevent.dtstart, vevent.tzid))
+    : null;
   const tzAware = wall && wall.date === startDate;
   const zonenUnsicher = !!vevent.tzid && !tzAware;
   // EXDATE zählt für COUNT mit (RFC 5545: COUNT vor Exclusion), erzeugt aber
