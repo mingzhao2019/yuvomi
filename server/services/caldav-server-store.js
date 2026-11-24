@@ -482,15 +482,24 @@ function objectFromPath(userId, principal, path) {
   return { ...collection, href: segments[2] };
 }
 
+function sourceVisibleForSnapshot(database, userId, key, snapshot) {
+  return sourceRows(database, userId, key).some((source) => (
+    source.entityType === snapshot.entity_type
+    && Number(source.entityId) === Number(snapshot.entity_id)
+    && source.href === snapshot.href
+  ));
+}
+
 /**
  * Translate Yuvomi's collection boundary to Radicale's rights vocabulary.
  *
  * Radicale asks the rights backend before it calls the storage adapter. The
  * embedded server keeps every principal's collections below that principal,
- * so the adapter only needs to reflect collection discovery and collection
- * read/write access here. Object-level Yuvomi rules remain enforced by
- * writeObject/deleteObject; this function must never grant access to an
- * otherwise hidden collection.
+ * so the adapter reflects collection discovery plus the row-level write
+ * boundary for already-known objects. Unknown children of a writable
+ * collection stay writable because that is the path used by PUT to create a
+ * new object. This function must never grant access to an otherwise hidden
+ * collection or object.
  */
 export function permissionsForPath(userId, principal, path) {
   const database = db.get();
@@ -525,7 +534,25 @@ export function permissionsForPath(userId, principal, path) {
 
   const info = collectionInfo(database, userId, collection.key);
   if (!info || !collectionCanRead(database, userId, info.key, info.createdBy)) return '';
-  return collectionCanWrite(database, userId, info.key, info.createdBy) ? 'rw' : 'r';
+  const collectionPermissions = collectionCanWrite(database, userId, info.key, info.createdBy)
+    ? 'rw'
+    : 'r';
+  if (segments.length !== 3 || collectionPermissions !== 'rw') return collectionPermissions;
+
+  const snapshot = database.prepare(`
+    SELECT href, entity_type, entity_id
+      FROM caldav_server_objects
+     WHERE collection_key = ? AND href = ?
+  `).get(info.key, segments[2]);
+  if (!snapshot) return collectionPermissions;
+
+  // A snapshot can outlive a principal's visibility (for example after a
+  // private event is reassigned). Keep the object readable only through the
+  // normal storage path, and never advertise write access to that stale path.
+  if (!sourceVisibleForSnapshot(database, userId, info.key, snapshot)) return 'r';
+  return objectCanWrite(database, userId, snapshot.entity_type, snapshot.entity_id, info)
+    ? collectionPermissions
+    : 'r';
 }
 
 function collectionInfo(database, userId, key) {
@@ -1072,6 +1099,52 @@ function isDefaultCollection(info) {
   return info?.isDefault === true || info?.key === 'tasks:local';
 }
 
+function objectCanWrite(database, userId, entityType, entityId, info = null, row = null) {
+  const columns = entityType === 'event'
+    ? 'created_by, assigned_to'
+    : 'created_by, locked, parent_task_id';
+  const current = row || database.prepare(
+    `SELECT ${columns}
+       FROM ${entityType === 'event' ? 'calendar_events' : 'tasks'}
+      WHERE id = ?`
+  ).get(entityId);
+  if (!current) return false;
+  if (isAdminUser(database, userId)) return true;
+  const own = Number(current.created_by) === Number(userId);
+
+  // The default collections use Yuvomi's row permissions. A client-created
+  // collection may additionally grant write access to a member, but a grant
+  // never bypasses the row visibility check performed by sourceRows().
+  if (!isDefaultCollection(info) && !own
+      && !collectionCanWrite(database, userId, info?.key, info?.createdBy)) {
+    return false;
+  }
+  if (!isDefaultCollection(info)) return true;
+
+  if (entityType === 'event' && own) return true;
+
+  if (entityType === 'task') {
+    // Match tasks.js: a locked task (including a child of a locked task) is
+    // definition-writable only by the lock owner or an administrator.  An
+    // unlocked visible task remains household-editable.
+    let lock = current.locked ? current : null;
+    if (!lock && current.parent_task_id) {
+      lock = database.prepare('SELECT locked, created_by FROM tasks WHERE id = ?')
+        .get(current.parent_task_id);
+    }
+    if (lock?.locked) {
+      return Number(lock.created_by) === Number(userId);
+    }
+    return true;
+  }
+
+  const assigned = Number(current.assigned_to) === Number(userId)
+    || !!database.prepare(
+      'SELECT 1 FROM event_assignments WHERE event_id = ? AND user_id = ?',
+    ).get(entityId, userId);
+  return assigned || userHasCapability(database, userId, 'calendar_edit_others');
+}
+
 function assertWritableOwner(database, userId, entityType, entityId, info = null) {
   const columns = entityType === 'event'
     ? 'created_by, assigned_to'
@@ -1082,45 +1155,7 @@ function assertWritableOwner(database, userId, entityType, entityId, info = null
       WHERE id = ?`
   ).get(entityId);
   if (!row) throw new CaldavStoreError(404, 'Calendar object not found.', 'caldav_object_not_found');
-  if (isAdminUser(database, userId)) return;
-  const own = Number(row.created_by) === Number(userId);
-
-  // The default collections use Yuvomi's row permissions. A client-created
-  // collection may additionally grant write access to a member, but a grant
-  // never bypasses the row visibility check performed by sourceRows().
-  if (!isDefaultCollection(info) && !own
-      && !collectionCanWrite(database, userId, info?.key, info?.createdBy)) {
-    throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
-  }
-  if (!isDefaultCollection(info)) {
-    return;
-  }
-
-  if (entityType === 'event' && own) return;
-
-  if (entityType === 'task') {
-    // Match tasks.js: a locked task (including a child of a locked task) is
-    // definition-writable only by the lock owner or an administrator.  An
-    // unlocked visible task remains household-editable.
-    let lock = row.locked ? row : null;
-    if (!lock && row.parent_task_id) {
-      lock = database.prepare('SELECT locked, created_by FROM tasks WHERE id = ?')
-        .get(row.parent_task_id);
-    }
-    if (lock?.locked) {
-      if (Number(lock.created_by) !== Number(userId)) {
-        throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
-      }
-      return;
-    }
-    return;
-  }
-
-  const assigned = Number(row.assigned_to) === Number(userId)
-    || !!database.prepare(
-      'SELECT 1 FROM event_assignments WHERE event_id = ? AND user_id = ?',
-    ).get(entityId, userId);
-  if (!assigned && !userHasCapability(database, userId, 'calendar_edit_others')) {
+  if (!objectCanWrite(database, userId, entityType, entityId, info, row)) {
     throw new CaldavStoreError(403, 'This calendar object is read-only for this account.', 'caldav_object_read_only');
   }
 }

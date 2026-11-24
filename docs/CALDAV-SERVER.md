@@ -100,10 +100,10 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
   校验和常见客户端的协议容错。
 - Yuvomi 负责权限、数据模型、提醒和重复规则的语义。任何客户端分叉只能修复表示层
   或已确认的客户端错误，不能让同一条 RFC RRULE 在不同客户端得到不同业务含义。
-- `yuvomi_rights.py` 会把 Yuvomi 的集合可见性、只读/可写 ACL 映射成 Radicale 的
-  `R/rw` 权限，因此共享只读集合在 PROPFIND/current-user-privilege-set 中不会被误报为可写。
-  这是集合级权限；对象行可见性和锁定规则仍由 Node storage adapter 二次校验，不能因为
-  Radicale 看到 `rw` 就绕过 Yuvomi 的对象权限。
+- `yuvomi_rights.py` 会把 Yuvomi 的集合可见性、只读/可写 ACL 以及已知对象的行级写权限映射成
+  Radicale 的 `R/rw`、`r` 权限，因此共享只读集合、锁定提醒和未分配事件不会在
+  PROPFIND/current-user-privilege-set 或对象写入前被误报为可写。未知对象路径仍继承可写集合权限，
+  因为它是 PUT 创建新对象的合法路径；Node storage adapter 会对所有路径再次校验对象可见性和写入权限。
 - 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile；profile
   及注册表版本会经 Radicale 认证插件传入 Node 适配器。当前 profile 只做观测和路由提示，
   不改变权限、重复规则或完成语义。

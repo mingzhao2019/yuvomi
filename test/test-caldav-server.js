@@ -471,6 +471,14 @@ test('uses Yuvomi shared-write permissions for the default collections', () => {
     ifNoneMatch: '*',
   });
   const memberEvent = store.getObject(memberId, calendarKey(), sharedEvent.object.href).object;
+  assert.equal(
+    store.permissionsForPath(
+      memberId,
+      auth.principalForUser(memberId),
+      `/${auth.principalForUser(memberId)}/cal-${calendarId}/${memberEvent.href}`,
+    ),
+    'rw',
+  );
   const updatedEvent = store.writeObject(memberId, calendarKey(), eventIcs({
     uid: 'shared-default-event@test',
     summary: '成员更新的共享事件',
@@ -496,6 +504,14 @@ test('uses Yuvomi shared-write permissions for the default collections', () => {
       ifNoneMatch: '*',
     });
     const visibleProtected = store.getObject(memberId, calendarKey(), protectedEvent.object.href).object;
+    assert.equal(
+      store.permissionsForPath(
+        memberId,
+        auth.principalForUser(memberId),
+        `/${auth.principalForUser(memberId)}/cal-${calendarId}/${visibleProtected.href}`,
+      ),
+      'r',
+    );
     assert.throws(
       () => store.writeObject(memberId, calendarKey(), eventIcs({
         uid: 'shared-default-event-protected@test',
@@ -533,6 +549,14 @@ test('uses Yuvomi shared-write permissions for the default collections', () => {
 
   database.prepare('UPDATE tasks SET locked = 1 WHERE id = ?').run(sharedTask.object.entity_id);
   const lockedTask = store.getObject(memberId, 'tasks:local', sharedTask.object.href).object;
+  assert.equal(
+    store.permissionsForPath(
+      memberId,
+      auth.principalForUser(memberId),
+      `/${auth.principalForUser(memberId)}/tasks/${lockedTask.href}`,
+    ),
+    'r',
+  );
   assert.throws(
     () => store.writeObject(memberId, 'tasks:local', todoIcs({
       uid: 'shared-default-task@test',
