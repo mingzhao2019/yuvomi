@@ -26,6 +26,7 @@ import { SOURCE_CALENDAR_JOIN, SOURCE_CALENDAR_KEY_SQL } from './calendar-events
 import { localCalendarIdSql } from './local-calendars.js';
 import { personReader, readerVisibleWhere } from '../authorize/index.ts';
 import { calendarDisplaySettings } from './calendar-display.js';
+import { sqlInList } from '../utils/sql-in-list.ts';
 
 const KEY_RE = /^(local|cal|sub|outlook):([1-9]\d{0,14})$/;
 const MAX_SELECTION = 50;
@@ -168,9 +169,10 @@ export function resolveCalendarSelection(d, raw, viewerId) {
 export function calendarSelectionSql(keys) {
   if (!Array.isArray(keys) || !keys.length) return { sql: '', params: [] };
   const key = `COALESCE(${SOURCE_CALENDAR_KEY_SQL}, 'local:' || ${localCalendarIdSql('e')})`;
+  const keyList = sqlInList(keys);
   return {
     sql: `
-    AND (${key} IS NULL OR ${key} IN (${keys.map(() => '?').join(', ')}))`,
-    params: [...keys],
+    AND (${key} IS NULL OR ${key} IN (${keyList.sql}))`,
+    params: [keyList.param],
   };
 }
