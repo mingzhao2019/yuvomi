@@ -60,10 +60,12 @@ if (!python) {
   const { hashPassword } = await import('../server/utils/password.js');
   const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
   const {
+    caldavWellKnownRouter,
     caldavDavRouter,
     caldavServerInternalRouter,
   } = await import('../server/routes/caldav-server.js');
   const { startRadicale, stopRadicale } = await import('../server/services/caldav-radicale.js');
+  const { createCalDAVClient } = await import('../server/utils/caldav-client.js');
 
   let server;
   let base;
@@ -252,6 +254,7 @@ if (!python) {
 
     const app = express();
     // Keep both routers before any JSON parser, matching server/index.js.
+    app.use('/.well-known/caldav', caldavWellKnownRouter);
     app.use('/dav', caldavDavRouter);
     app.use('/__internal/caldav', caldavServerInternalRouter);
     server = await listen(app);
@@ -611,5 +614,69 @@ if (!python) {
       headers: { 'User-Agent': 'DAVx5/4.4' },
     });
     assert.equal(deleted.status, 200, deleted.body);
+  });
+
+  test('works through Yuvomi\'s tsdav client for VEVENT and VTODO discovery', async () => {
+    const homeProperties = await request(`/dav/user-${userId}/`, {
+      method: 'PROPFIND',
+      headers: {
+        Depth: '0',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'tsdav/2.5.0',
+      },
+      body: `<?xml version="1.0" encoding="utf-8"?>
+        <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:prop><C:calendar-home-set/></D:prop>
+        </D:propfind>`,
+    });
+    assert.equal(homeProperties.status, 207, homeProperties.body);
+    assert.match(homeProperties.body, /calendar-home-set/i, homeProperties.body);
+    assert.match(homeProperties.body, new RegExp(`/dav/user-${userId}/`), homeProperties.body);
+
+    const eventPut = await request(`/dav/user-${userId}/cal-${calendarId}/tsdav-event.ics`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'tsdav/2.5.0',
+      },
+      body: eventIcs.replace('http-event-smoke@yuvomi.test', 'tsdav-event@yuvomi.test'),
+    });
+    assert.ok([201, 204].includes(eventPut.status), eventPut.body);
+    const todoPut = await request(`/dav/user-${userId}/tasks/tsdav-todo.ics`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'tsdav/2.5.0',
+      },
+      body: todoIcs.replace('http-todo-smoke@yuvomi.test', 'tsdav-todo@yuvomi.test'),
+    });
+    assert.ok([201, 204].includes(todoPut.status), todoPut.body);
+
+    const client = await createCalDAVClient({
+      caldav_url: `${base}/`,
+      username,
+      password,
+    });
+    const calendars = await client.fetchCalendars();
+    const eventCalendar = calendars.find((calendar) => calendar.url.endsWith(`/cal-${calendarId}/`));
+    const todoCalendar = calendars.find((calendar) => calendar.url.endsWith('/tasks/'));
+    assert.ok(eventCalendar, `tsdav did not discover the native VEVENT calendar: ${JSON.stringify(calendars)}`);
+    assert.ok(todoCalendar, `tsdav did not discover the native VTODO calendar: ${JSON.stringify(calendars)}`);
+
+    const events = await client.fetchCalendarObjects({ calendar: eventCalendar });
+    assert.ok(events.some((object) => object.data?.includes('UID:tsdav-event@yuvomi.test')));
+
+    const todos = await client.fetchCalendarObjects({
+      calendar: todoCalendar,
+      filters: [{
+        'comp-filter': {
+          _attributes: { name: 'VCALENDAR' },
+          'comp-filter': { _attributes: { name: 'VTODO' } },
+        },
+      }],
+    });
+    assert.ok(todos.some((object) => object.data?.includes('UID:tsdav-todo@yuvomi.test')));
   });
 }

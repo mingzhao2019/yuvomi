@@ -5,7 +5,8 @@
 `custom` 定制分支的实现位于 `feat/caldav-server`，分为四层：
 
 1. `server/routes/caldav-server.js` 在 JSON body parser 前接收 DAV 请求，并把公网
-   `/dav/` 代理到回环 Radicale；`/.well-known/caldav` 提供发现重定向。
+   `/dav/` 代理到回环 Radicale；代理只改写 DAV XML 中的 `href`（响应恢复公网
+   `/dav/`，请求移除公网前缀），不改写 ICS/VTODO 内容；`/.well-known/caldav` 提供发现重定向。
 2. `server/services/caldav-server-auth.js` 使用独立 app password 做 Basic 认证，交给
    `server/services/caldav-client-profiles.js` 的版本化注册表识别兼容性 profile，但
    profile 不改变标准语义。
@@ -165,7 +166,10 @@ MOVE 后的 GET/DELETE 生命周期和客户端创建集合的 DELETE；重复�
 时间窗口的 REPORT；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
 回归，并验证 VTODO 的 `calendar-query REPORT` 以及只提交单个 `RECURRENCE-ID` VTODO
 例外时不会丢失主系列或未知提醒属性。
-它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
+测试还通过项目自身的 `createCalDAVClient`（tsdav）走完整的公网代理，验证
+principal/calendar-home-set 的 href 能被客户端继续跟随，并验证 VEVENT 与 VTODO 的
+collection-query；这同时锁定了请求 REPORT XML 中公网 href 的反向改写。它使用
+Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
 请求头，并验证 MOVE 后 `sync-collection` 增量同时报告源对象删除和目标对象新增；
 目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
 

@@ -37,11 +37,101 @@ function sendAuthFailure(res, result) {
   });
 }
 
-function copyResponseHeaders(upstream, res) {
+function copyResponseHeaders(upstream, res, { omitContentLength = false } = {}) {
   for (const [name, value] of Object.entries(upstream.headers)) {
     if (HOP_BY_HOP.has(name.toLowerCase()) || value == null) continue;
+    if (omitContentLength && name.toLowerCase() === 'content-length') continue;
     res.setHeader(name, value);
   }
+}
+
+function rewriteDavHref(req, target, value) {
+  const raw = String(value || '').trim();
+  if (!raw) return raw;
+  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
+  const publicOrigin = `${req.protocol || 'http'}://${String(req.headers.host || 'localhost')}`;
+  const backendOrigin = `http://${target.host}:${target.port}`;
+  let path = raw;
+  let absolute = false;
+  let query = '';
+  let hash = '';
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      if (parsed.origin !== backendOrigin && parsed.origin !== publicOrigin) return raw;
+      absolute = true;
+      path = parsed.pathname || '/';
+      query = parsed.search;
+      hash = parsed.hash;
+    } else if (!raw.startsWith('/')) {
+      path = `/${raw}`;
+    }
+  } catch {
+    return raw;
+  }
+  if (path === mount || path.startsWith(`${mount}/`)) return raw;
+  const publicPath = `${mount}${path === '/' ? '/' : path.startsWith('/') ? path : `/${path}`}`;
+  return absolute ? `${publicOrigin}${publicPath}${query}${hash}` : `${publicPath}${query}${hash}`;
+}
+
+/**
+ * Radicale is mounted on loopback at `/`, while the public proxy is mounted at
+ * `/dav`.  Its absolute DAV hrefs therefore need the public mount restored so
+ * CalDAV clients can follow principal/home/collection links.  Restrict this
+ * rewrite to XML DAV responses; calendar-data and other object bodies must
+ * remain byte-for-byte untouched.
+ */
+function rewriteDavXmlHrefs(req, target, body) {
+  return String(body).replace(
+    /(<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>)([\s\S]*?)(<\/(?:[A-Za-z_][\w.-]*:)?href>)/gi,
+    (_match, open, value, close) => `${open}${rewriteDavHref(req, target, value)}${close}`,
+  );
+}
+
+function rewriteDavHrefForBackend(req, value) {
+  const raw = String(value || '').trim();
+  if (!raw) return raw;
+  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
+  const publicOrigin = `${req.protocol || 'http'}://${String(req.headers.host || 'localhost')}`;
+  let path = raw;
+  let absolute = false;
+  let query = '';
+  let hash = '';
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      if (parsed.origin !== publicOrigin) return raw;
+      absolute = true;
+      path = parsed.pathname || '/';
+      query = parsed.search;
+      hash = parsed.hash;
+    } else if (!raw.startsWith('/')) {
+      return raw;
+    }
+  } catch {
+    return raw;
+  }
+  if (path === mount) path = '/';
+  else if (path.startsWith(`${mount}/`)) path = path.slice(mount.length) || '/';
+  else if (absolute) return raw;
+  return `${path}${query}${hash}`;
+}
+
+function rewriteDavXmlHrefsForBackend(req, body) {
+  return String(body).replace(
+    /(<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>)([\s\S]*?)(<\/(?:[A-Za-z_][\w.-]*:)?href>)/gi,
+    (_match, open, value, close) => `${open}${rewriteDavHrefForBackend(req, value)}${close}`,
+  );
+}
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    req.once('end', () => resolve(Buffer.concat(chunks)));
+    req.once('error', reject);
+    req.once('aborted', () => reject(new Error('CalDAV client aborted the request.')));
+  });
 }
 
 function rewriteDavDestination(req, value) {
@@ -84,12 +174,23 @@ async function publicDavProxy(req, res) {
     if (value !== undefined) headers[name] = value;
   }
   headers.host = `127.0.0.1:${target.port}`;
+  // DAV XML hrefs may need the public `/dav` mount restored below.  Ask the
+  // loopback backend for an uncompressed representation so the proxy can
+  // rewrite XML without copying a stale Content-Encoding header.
+  headers['accept-encoding'] = 'identity';
   if (headers.destination) headers.destination = rewriteDavDestination(req, headers.destination);
   headers['x-remote-user'] = auth.principal;
   headers['x-yuvomi-client-profile'] = auth.profile;
   headers['x-yuvomi-client-profile-version'] = String(auth.profileVersion);
-  // Node's proxy receives the original content length.  Keep it when present;
-  // otherwise http.request will use chunked encoding, which Radicale accepts.
+  const contentType = String(req.headers['content-type'] || '');
+  const rewritesRequestBody = /xml/i.test(contentType)
+    && ['ACL', 'MKCALENDAR', 'PROPFIND', 'PROPPATCH', 'REPORT'].includes(String(req.method || '').toUpperCase());
+  let requestBody;
+  if (rewritesRequestBody) {
+    const originalBody = await readRequestBody(req);
+    requestBody = Buffer.from(rewriteDavXmlHrefsForBackend(req, originalBody.toString('utf8')));
+    headers['content-length'] = String(requestBody.length);
+  }
 
   const upstream = http.request({
     host: '127.0.0.1',
@@ -98,16 +199,29 @@ async function publicDavProxy(req, res) {
     path: req.url,
     headers,
   }, (response) => {
-    res.status(response.statusCode || 502);
-    copyResponseHeaders(response, res);
-    response.pipe(res);
+    const contentType = String(response.headers['content-type'] || '');
+    if (!/xml/i.test(contentType)) {
+      res.status(response.statusCode || 502);
+      copyResponseHeaders(response, res);
+      response.pipe(res);
+      return;
+    }
+    const chunks = [];
+    response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    response.once('end', () => {
+      const body = rewriteDavXmlHrefs(req, target, Buffer.concat(chunks).toString('utf8'));
+      res.status(response.statusCode || 502);
+      copyResponseHeaders(response, res, { omitContentLength: true });
+      res.end(body);
+    });
   });
   upstream.once('error', (error) => {
     if (!res.headersSent) return res.status(502).json({ error: 'CalDAV backend unavailable.', code: 502, reason: error.code || 'caldav_proxy_error' });
     res.destroy(error);
   });
   req.once('aborted', () => upstream.destroy());
-  req.pipe(upstream);
+  if (requestBody !== undefined) upstream.end(requestBody);
+  else req.pipe(upstream);
 }
 
 // Safari/Apple's well-known discovery request is normally unauthenticated.
