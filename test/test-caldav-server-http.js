@@ -1,0 +1,272 @@
+/**
+ * Protocol-level smoke tests for the embedded Radicale/Yuvomi server.
+ *
+ * `test-caldav-server.js` deliberately tests the Node-owned storage adapter
+ * without a Python runtime.  This file exercises the real public HTTP path so
+ * regressions in Radicale discovery, collection properties, ETag handling or
+ * VTODO transport cannot hide behind a green storage-only suite.
+ *
+ * The pinned Radicale virtualenv is present in the production image, but is
+ * intentionally optional in a normal Node checkout.  When it is unavailable
+ * the test is reported as skipped rather than installing anything or making
+ * the ordinary focused test suite depend on Python.
+ *
+ * Run in the production-style image (or with YUVOMI_CALDAV_PYTHON set):
+ *   npm run test:caldav-server-http
+ */
+
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret';
+process.env.DB_PATH = ':memory:';
+process.env.CALDAV_SERVER_ENABLED = 'true';
+
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+
+function radicalePython() {
+  const candidates = [
+    process.env.YUVOMI_CALDAV_PYTHON,
+    '/opt/yuvomi-radicale/bin/python',
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    try {
+      execFileSync(candidate, ['-c', 'import radicale'], { stdio: 'ignore' });
+      return candidate;
+    } catch {
+      // Try the next explicitly configured/default runtime.
+    }
+  }
+  return null;
+}
+
+const python = radicalePython();
+
+if (!python) {
+  console.warn(
+    '# SKIP native CalDAV public HTTP smoke: no Python runtime containing radicale==3.9.2; '
+    + 'set YUVOMI_CALDAV_PYTHON in a production-style environment to run it.',
+  );
+  test('native CalDAV public HTTP smoke (Radicale runtime unavailable)', {
+    skip: 'set YUVOMI_CALDAV_PYTHON to a Python runtime containing radicale==3.9.2',
+  }, () => {});
+} else {
+  process.env.YUVOMI_CALDAV_PYTHON = python;
+
+  const { default: express } = await import('express');
+  const dbmod = await import('../server/db.js');
+  const database = dbmod.get();
+  const { hashPassword } = await import('../server/utils/password.js');
+  const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
+  const {
+    caldavDavRouter,
+    caldavServerInternalRouter,
+  } = await import('../server/routes/caldav-server.js');
+  const { startRadicale, stopRadicale } = await import('../server/services/caldav-radicale.js');
+
+  let server;
+  let base;
+  let userId;
+  let username;
+  let password;
+  let calendarId;
+  let authHeader;
+
+  const listen = (app) => new Promise((resolve) => {
+    const handle = app.listen(0, '127.0.0.1', () => resolve(handle));
+  });
+
+  const close = (handle) => new Promise((resolve, reject) => {
+    if (!handle) return resolve();
+    handle.close((error) => error ? reject(error) : resolve());
+  });
+
+  const propfind = (depth = '0') => ({
+    method: 'PROPFIND',
+    headers: {
+      Authorization: authHeader,
+      Depth: depth,
+      'Content-Type': 'application/xml; charset=utf-8',
+      'User-Agent': 'CalendarAgent/1.0',
+    },
+    body: `<?xml version="1.0" encoding="utf-8"?>
+      <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+        <D:prop>
+          <D:displayname/>
+          <D:resourcetype/>
+          <D:getetag/>
+          <D:current-user-privilege-set/>
+          <C:supported-calendar-component-set/>
+          <C:calendar-data/>
+        </D:prop>
+      </D:propfind>`,
+  });
+
+  const eventIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+    'BEGIN:VEVENT',
+    'UID:http-event-smoke@yuvomi.test',
+    'DTSTAMP:20261124T080000Z',
+    'DTSTART:20261201T090000Z',
+    'DTEND:20261201T100000Z',
+    'SUMMARY:HTTP smoke event',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n') + '\r\n';
+
+  const todoIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+    'BEGIN:VTODO',
+    'UID:http-todo-smoke@yuvomi.test',
+    'DTSTAMP:20261124T080000Z',
+    'DUE:20261202T170000Z',
+    'SUMMARY:HTTP smoke reminder',
+    'STATUS:NEEDS-ACTION',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n') + '\r\n';
+
+  const calendarQuery = `<?xml version="1.0" encoding="utf-8"?>
+    <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:prop><D:getetag/><C:calendar-data/></D:prop>
+      <C:filter>
+        <C:comp-filter name="VCALENDAR">
+          <C:comp-filter name="VEVENT"/>
+        </C:comp-filter>
+      </C:filter>
+    </C:calendar-query>`;
+
+  async function request(path, init = {}) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has('Authorization')) headers.set('Authorization', authHeader);
+    const response = await fetch(`${base}${path}`, { ...init, headers });
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: await response.text(),
+    };
+  }
+
+  before(async () => {
+    const user = database.prepare(`
+      INSERT INTO users (username, display_name, password_hash, role)
+      VALUES ('caldav-http-smoke', 'CalDAV HTTP Smoke', 'unused', 'admin')
+    `).run();
+    userId = Number(user.lastInsertRowid);
+    calendarId = Number(ensureDefaultCalendar(database).id);
+    username = 'caldav-http-smoke-client';
+    password = 'caldav-http-smoke-password';
+    database.prepare(`
+      INSERT INTO caldav_server_credentials (user_id, username, name, password_hash)
+      VALUES (?, ?, 'HTTP smoke client', ?)
+    `).run(userId, username, await hashPassword(password));
+    authHeader = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+
+    const app = express();
+    // Keep both routers before any JSON parser, matching server/index.js.
+    app.use('/dav', caldavDavRouter);
+    app.use('/__internal/caldav', caldavServerInternalRouter);
+    server = await listen(app);
+    base = `http://127.0.0.1:${server.address().port}`;
+    await startRadicale({ internalPort: server.address().port });
+  });
+
+  after(async () => {
+    await stopRadicale();
+    await close(server);
+  });
+
+  test('discovers principal and both native collection component types', async () => {
+    const root = await request('/dav/', propfind('1'));
+    assert.equal(root.status, 207, root.body);
+    assert.match(root.body, new RegExp(`user-${userId}`));
+
+    const principal = await request(`/dav/user-${userId}/`, propfind('1'));
+    assert.equal(principal.status, 207, principal.body);
+    assert.match(principal.body, new RegExp(`cal-${calendarId}`));
+    assert.match(principal.body, /<[^>]*supported-calendar-component-set[^>]*>[\s\S]*VEVENT/);
+    assert.match(principal.body, /tasks/);
+    assert.match(principal.body, /VTODO/);
+  });
+
+  test('round-trips VEVENT over PUT, GET, REPORT and ETag conflict handling', async () => {
+    const collection = `/dav/user-${userId}/cal-${calendarId}/`;
+    const href = `${collection}http-event-smoke.ics`;
+    const put = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: eventIcs,
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+    assert.ok(put.headers.get('etag'), 'PUT must return an ETag');
+
+    const fetched = await request(href, { headers: { 'User-Agent': 'CalendarAgent/1.0' } });
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /UID:http-event-smoke@yuvomi\.test/);
+    const etag = fetched.headers.get('etag');
+    assert.ok(etag);
+
+    const report = await request(collection, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: calendarQuery,
+    });
+    assert.equal(report.status, 207, report.body);
+    assert.match(report.body, /http-event-smoke\.ics/);
+    assert.match(report.body, /UID:http-event-smoke@yuvomi\.test/);
+
+    const conflict = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-Match': '"stale-etag"',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: eventIcs.replace('HTTP smoke event', 'stale update'),
+    });
+    assert.equal(conflict.status, 412, conflict.body);
+
+    const update = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-Match': etag,
+        'User-Agent': 'Thunderbird/145.0',
+      },
+      body: eventIcs.replace('HTTP smoke event', 'updated event'),
+    });
+    assert.ok([200, 204].includes(update.status), update.body);
+  });
+
+  test('round-trips a native VTODO through the public collection', async () => {
+    const href = `/dav/user-${userId}/tasks/http-todo-smoke.ics`;
+    const put = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'Tasks.org/4.9 DAVx5',
+      },
+      body: todoIcs,
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+
+    const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /UID:http-todo-smoke@yuvomi\.test/);
+    assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
+  });
+}

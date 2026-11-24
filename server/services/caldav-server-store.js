@@ -482,6 +482,52 @@ function objectFromPath(userId, principal, path) {
   return { ...collection, href: segments[2] };
 }
 
+/**
+ * Translate Yuvomi's collection boundary to Radicale's rights vocabulary.
+ *
+ * Radicale asks the rights backend before it calls the storage adapter. The
+ * embedded server keeps every principal's collections below that principal,
+ * so the adapter only needs to reflect collection discovery and collection
+ * read/write access here. Object-level Yuvomi rules remain enforced by
+ * writeObject/deleteObject; this function must never grant access to an
+ * otherwise hidden collection.
+ */
+export function permissionsForPath(userId, principal, path) {
+  const database = db.get();
+  const segments = pathSegments(path);
+  if (!segments.length) return 'R';
+  if (segments[0] !== principal) return '';
+  if (segments.length === 1) return 'RW';
+  if (segments.length > 3) return '';
+
+  const collectionSegment = segments[1];
+  const collection = collectionFromPath(
+    userId,
+    principal,
+    `/${principal}/${collectionSegment}/`,
+  );
+  if (!collection || collection.kind !== 'collection') {
+    // A direct child that is not mapped yet is the only shape Radicale may
+    // send to MKCALENDAR. Existing but unreadable collections must remain
+    // denied rather than being mistaken for a new path.
+    const mapped = database.prepare(`
+      SELECT 1
+        FROM caldav_server_collection_paths
+       WHERE href = ?
+    `).get(collectionSegment);
+    const builtInCalendar = /^cal-(\d+)$/.exec(collectionSegment);
+    const knownCalendar = builtInCalendar && database.prepare(
+      'SELECT 1 FROM local_calendars WHERE id = ?'
+    ).get(Number(builtInCalendar[1]));
+    if (collectionSegment === 'tasks' || mapped || knownCalendar) return '';
+    return segments.length === 2 ? 'rw' : '';
+  }
+
+  const info = collectionInfo(database, userId, collection.key);
+  if (!info || !collectionCanRead(database, userId, info.key, info.createdBy)) return '';
+  return collectionCanWrite(database, userId, info.key, info.createdBy) ? 'rw' : 'r';
+}
+
 function collectionInfo(database, userId, key) {
   const collectionState = (createdBy) => {
     const access = collectionAccess(database, userId, key, createdBy);
@@ -2786,4 +2832,11 @@ export function deleteCollection(userId, key) {
   })();
 }
 
-export { CaldavStoreError, MAX_ICS_BYTES, collectionFromPath, collectionInfo, etagFor, normalizeIcs };
+export {
+  CaldavStoreError,
+  MAX_ICS_BYTES,
+  collectionFromPath,
+  collectionInfo,
+  etagFor,
+  normalizeIcs,
+};

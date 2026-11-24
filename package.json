@@ -474,6 +474,7 @@
     "test:calendar-outbound-migration": "node --test test/test-calendar-outbound-migration.js",
     "test:caldav-outbound": "node --test test/test-caldav-outbound.js",
     "test:caldav-server": "node scripts/with-env.mjs TZ=Europe/Berlin DB_PATH=:memory: node --test test/test-caldav-server.js",
+    "test:caldav-server-http": "node scripts/with-env.mjs TZ=Europe/Berlin DB_PATH=:memory: node --test test/test-caldav-server-http.js",
     "test:caldav-todo-outbound": "node scripts/with-env.mjs TZ=Europe/Berlin node --test test/test-caldav-todo-outbound.js",
     "test:caldav-todo-origin": "node --test test/test-caldav-todo-origin.js",
     "test:caldav-foreign-series": "node --test test/test-caldav-foreign-series.js",

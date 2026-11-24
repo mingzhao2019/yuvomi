@@ -80,7 +80,7 @@ function configText(port) {
     'type = yuvomi_auth',
     '',
     '[rights]',
-    'type = owner_only',
+    'type = yuvomi_rights',
     '',
     '[storage]',
     'type = yuvomi_storage',

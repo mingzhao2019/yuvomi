@@ -12,7 +12,8 @@
 3. `server/services/caldav-server-store.js` 负责 Yuvomi 日历/任务权限、ICS 翻译、ETag、
    sync journal 和原始 ICS 快照。未知属性通过 patch 方式保留；快照跨用户共享但按
    每个 principal 重新应用行可见性，避免私有对象刷新时丢失客户端 href。
-4. `server/caldav/yuvomi_storage.py` 是 Radicale 3.9.2 的存储插件；它不打开数据库，
+4. `server/caldav/yuvomi_storage.py` 是 Radicale 3.9.2 的存储插件，
+   `server/caldav/yuvomi_rights.py` 是集合权限插件；它们都不打开数据库，
    只调用 loopback Node adapter。Radicale 的 GPLv3 许可见
    [`THIRD-PARTY-SERVER-NOTICES.md`](THIRD-PARTY-SERVER-NOTICES.md)。
 
@@ -99,6 +100,10 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
   校验和常见客户端的协议容错。
 - Yuvomi 负责权限、数据模型、提醒和重复规则的语义。任何客户端分叉只能修复表示层
   或已确认的客户端错误，不能让同一条 RFC RRULE 在不同客户端得到不同业务含义。
+- `yuvomi_rights.py` 会把 Yuvomi 的集合可见性、只读/可写 ACL 映射成 Radicale 的
+  `R/rw` 权限，因此共享只读集合在 PROPFIND/current-user-privilege-set 中不会被误报为可写。
+  这是集合级权限；对象行可见性和锁定规则仍由 Node storage adapter 二次校验，不能因为
+  Radicale 看到 `rw` 就绕过 Yuvomi 的对象权限。
 - 公网请求的 User-Agent 以及少数常见客户端标识头只用于归一化 client profile；profile
   及注册表版本会经 Radicale 认证插件传入 Node 适配器。当前 profile 只做观测和路由提示，
   不改变权限、重复规则或完成语义。
@@ -145,11 +150,29 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 分叉。新增兼容分支前，先保存脱敏的请求方法/路径/头、DAV XML、原始 ICS、响应状态/头和
 客户端版本，再添加可重放的 focused test；缺少其中任一项时，继续走通用 RFC 路径。
 
+## 已加入的协议级验证
+
+`test/test-caldav-server-http.js` 通过生产镜像中的 Radicale 3.9.2 运行真实
+`/dav/` HTTP 链路，覆盖 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
+冲突、更新，以及 VTODO 的 PUT/GET。它使用 Apple Calendar、Thunderbird 和
+Tasks.org/DAVx⁵ 风格的请求头，但目前只验证通用 RFC 语义，不把客户端名称当成
+业务分叉条件。
+
+专项 Node 测试还会验证权限桥接：根、principal、可写集合、只读集合和未知
+`MKCALENDAR` 目标分别返回预期的 Radicale 权限字符串；权限查询失败时 Python 插件闭合拒绝。
+
+本地没有 `/opt/yuvomi-radicale` 时，该专项测试会明确跳过；它不会自动下载或安装
+Python 依赖。镜像或手工环境中设置 `YUVOMI_CALDAV_PYTHON` 后运行：
+
+```text
+npm run test:caldav-server-http
+```
+
 ## 后续阶段
 
 1. 在现有默认集合权限对齐、客户端创建集合 ACL 和元数据审计的基础上，把集合删除结果接入
    更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
-2. 以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
+2. 在协议级烟测基础上，以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
    wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。

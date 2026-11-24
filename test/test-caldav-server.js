@@ -214,6 +214,19 @@ test('discovers local calendar and VTODO collections with the correct component'
   assert.equal(principal.children.find((child) => child.href === `cal-${calendarId}`)?.component, 'VEVENT');
 });
 
+test('maps native collection visibility to Radicale rights without widening it', () => {
+  const principal = auth.principalForUser(userId);
+  assert.equal(store.permissionsForPath(userId, principal, '/'), 'R');
+  assert.equal(store.permissionsForPath(userId, principal, `/${principal}/`), 'RW');
+  assert.equal(store.permissionsForPath(userId, principal, `/${principal}/cal-${calendarId}/`), 'rw');
+  assert.equal(
+    store.permissionsForPath(userId, principal, `/${principal}/cal-${calendarId}/event.ics`),
+    'rw',
+  );
+  assert.equal(store.permissionsForPath(userId, principal, `/${principal}/future-calendar/`), 'rw');
+  assert.equal(store.permissionsForPath(userId, principal, '/other-user/cal-1/'), '');
+});
+
 test('lists native collections for the application management surface', () => {
   const rows = store.listCollectionMetadata(userId);
   const calendar = rows.find((row) => row.href === `cal-${calendarId}`);
@@ -330,6 +343,14 @@ test('supports explicit read and write grants for client-created collections', (
   assert.equal(readMetadata.read_only, true);
   assert.equal(readMetadata.can_manage, false);
   assert.equal(
+    store.permissionsForPath(
+      memberId,
+      auth.principalForUser(memberId),
+      `/${auth.principalForUser(memberId)}/shared-permission-calendar/`,
+    ),
+    'r',
+  );
+  assert.equal(
     store.getObject(memberId, calendar.info.key, ownedEvent.object.href).object.uid,
     'shared-permission-owner@test',
   );
@@ -352,6 +373,14 @@ test('supports explicit read and write grants for client-created collections', (
     .find((row) => row.href === 'shared-permission-calendar');
   assert.equal(writeMetadata.access, 'write');
   assert.equal(writeMetadata.read_only, false);
+  assert.equal(
+    store.permissionsForPath(
+      memberId,
+      auth.principalForUser(memberId),
+      `/${auth.principalForUser(memberId)}/shared-permission-calendar/`,
+    ),
+    'rw',
+  );
   const memberEvent = store.writeObject(memberId, calendar.info.key, eventIcs({
     uid: 'shared-permission-member@test',
     summary: '成员可写事件',

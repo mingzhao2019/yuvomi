@@ -128,6 +128,20 @@ internal.use(internalRequest);
 
 internal.get('/health', (_req, res) => res.json({ ok: true }));
 
+internal.get('/rights', (req, res) => {
+  try {
+    return res.json({
+      permissions: store.permissionsForPath(
+        req.caldavInternalUserId,
+        req.caldavInternalPrincipal,
+        req.query.path || '/',
+      ),
+    });
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
 internal.get('/discover', (req, res) => {
   try {
     return res.json(store.discover(
