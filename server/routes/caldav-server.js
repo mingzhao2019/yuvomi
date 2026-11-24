@@ -218,6 +218,22 @@ internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES })
   }
 });
 
+internal.post('/move', express.json({ limit: '32kb' }), (req, res) => {
+  try {
+    const result = store.moveObject(
+      req.caldavInternalUserId,
+      req.body?.source_collection,
+      req.body?.source_href,
+      req.body?.target_collection,
+      req.body?.target_href,
+      { ifMatch: req.headers['x-yuvomi-if-match'] || null },
+    );
+    return res.json(result);
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+});
+
 internal.delete('/object', (req, res) => {
   try {
     return res.json(store.deleteObject(

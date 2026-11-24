@@ -260,6 +260,139 @@ test('creates client-requested VEVENT and VTODO collections without exposing dat
   );
 });
 
+test('moves native VEVENTs and VTODOs between compatible collections', () => {
+  const principal = auth.principalForUser(userId);
+  const targetCalendar = store.createCollection(userId, principal, `/${principal}/move-calendar`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '移动目标日历',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  const targetReminders = store.createCollection(userId, principal, `/${principal}/move-reminders`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '移动目标提醒',
+    'C:supported-calendar-component-set': 'VTODO',
+  });
+
+  const event = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'move-event@test',
+    summary: '待移动事件',
+  }), { href: 'move-event.ics', ifNoneMatch: '*' });
+  const movedEvent = store.moveObject(
+    userId,
+    calendarKey(),
+    event.object.href,
+    targetCalendar.info.key,
+    'renamed-event.ics',
+    { ifMatch: event.object.etag },
+  );
+  assert.equal(movedEvent.object.href, 'renamed-event.ics');
+  assert.equal(movedEvent.object.uid, event.object.uid);
+  assert.equal(movedEvent.object.entity_id, event.object.entity_id);
+  assert.throws(
+    () => store.getObject(userId, calendarKey(), event.object.href),
+    (error) => error.status === 404,
+  );
+  assert.equal(
+    database.prepare('SELECT local_calendar_id FROM calendar_events WHERE id = ?')
+      .get(event.object.entity_id).local_calendar_id,
+    targetCalendar.info.calendarId,
+  );
+  assert.equal(
+    database.prepare("SELECT COUNT(*) AS count FROM caldav_server_objects WHERE entity_type = 'event' AND entity_id = ?")
+      .get(event.object.entity_id).count,
+    1,
+  );
+  const renamedEvent = store.moveObject(
+    userId,
+    targetCalendar.info.key,
+    movedEvent.object.href,
+    targetCalendar.info.key,
+    'renamed-event-again.ics',
+    { ifMatch: movedEvent.object.etag },
+  );
+  assert.equal(renamedEvent.object.href, 'renamed-event-again.ics');
+  assert.equal(
+    store.getObject(userId, targetCalendar.info.key, 'renamed-event-again.ics').object.uid,
+    event.object.uid,
+  );
+  assert.throws(
+    () => store.getObject(userId, targetCalendar.info.key, movedEvent.object.href),
+    (error) => error.status === 404,
+  );
+  assert.throws(
+    () => store.moveObject(
+      userId,
+      targetCalendar.info.key,
+      renamedEvent.object.href,
+      targetReminders.info.key,
+      'wrong-component.ics',
+      { ifMatch: renamedEvent.object.etag },
+    ),
+    (error) => error.status === 403 && error.code === 'caldav_component_mismatch',
+  );
+
+  const overwriteSource = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'overwrite-event@test',
+    summary: '移动后的事件',
+  }), { href: 'overwrite-source.ics', ifNoneMatch: '*' });
+  const overwriteTarget = store.writeObject(userId, targetCalendar.info.key, eventIcs({
+    uid: 'overwrite-event@test',
+    summary: '即将被覆盖的事件',
+  }), { href: 'overwrite-target.ics', ifNoneMatch: '*' });
+  const overwritten = store.moveObject(
+    userId,
+    calendarKey(),
+    overwriteSource.object.href,
+    targetCalendar.info.key,
+    overwriteTarget.object.href,
+    { ifMatch: overwriteSource.object.etag },
+  );
+  assert.equal(overwritten.object.entity_id, overwriteSource.object.entity_id);
+  assert.equal(
+    database.prepare('SELECT 1 FROM calendar_events WHERE id = ?').get(overwriteTarget.object.entity_id),
+    undefined,
+  );
+  assert.equal(
+    store.getObject(userId, targetCalendar.info.key, overwriteTarget.object.href).object.entity_id,
+    overwriteSource.object.entity_id,
+  );
+
+  const task = store.writeObject(userId, 'tasks:local', todoIcs({
+    uid: 'move-task@test',
+    summary: '待移动提醒',
+  }), { href: 'move-task.ics', ifNoneMatch: '*' });
+  const movedTask = store.moveObject(
+    userId,
+    'tasks:local',
+    task.object.href,
+    targetReminders.info.key,
+    'renamed-task.ics',
+    { ifMatch: task.object.etag },
+  );
+  assert.equal(movedTask.object.href, 'renamed-task.ics');
+  assert.equal(movedTask.object.uid, task.object.uid);
+  assert.equal(movedTask.object.entity_id, task.object.entity_id);
+  assert.equal(
+    database.prepare('SELECT task_list_id FROM tasks WHERE id = ?').get(task.object.entity_id).task_list_id,
+    targetReminders.info.taskListId,
+  );
+  assert.equal(
+    store.getObject(userId, targetReminders.info.key, 'renamed-task.ics').object.uid,
+    task.object.uid,
+  );
+  assert.throws(
+    () => store.moveObject(
+      userId,
+      targetReminders.info.key,
+      'renamed-task.ics',
+      'tasks:local',
+      'stale-task.ics',
+      { ifMatch: '"stale-etag"' },
+    ),
+    (error) => error.status === 412 && error.code === 'caldav_etag_mismatch',
+  );
+});
+
 test('deletes native collections while protecting defaults and preserving calendar deletion semantics', () => {
   const principal = auth.principalForUser(userId);
   const calendar = store.createCollection(userId, principal, `/${principal}/deletable-calendar`, {

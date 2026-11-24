@@ -1435,6 +1435,160 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
   return { info, object: result };
 }
 
+/**
+ * Move one CalDAV object without round-tripping it through a second local
+ * entity.  Radicale has already checked the WebDAV destination, overwrite
+ * flag, UID collision and collection tag before calling its storage plugin;
+ * this transaction keeps the Yuvomi row, snapshot and sync journals aligned.
+ */
+export function moveObject(
+  userId,
+  sourceKey,
+  sourceHref,
+  targetKey,
+  targetHref,
+  { ifMatch = null } = {},
+) {
+  const database = db.get();
+  const sourceResult = getObject(userId, sourceKey, sourceHref);
+  const sourceInfo = sourceResult.info;
+  const source = sourceResult.object;
+  const targetInfo = collectionInfo(database, userId, targetKey);
+  if (!targetInfo) {
+    throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
+  }
+  if (sourceInfo.component !== targetInfo.component) {
+    throw new CaldavStoreError(
+      403,
+      'Objects cannot move between VEVENT and VTODO collections.',
+      'caldav_component_mismatch',
+    );
+  }
+  ensureIfMatch(source, ifMatch, null);
+  assertWritableOwner(database, userId, source.entity_type, source.entity_id);
+  if (targetInfo.taskListId != null) assertTaskListOwner(database, userId, targetInfo);
+
+  const destinationHref = objectHref(targetHref, source.uid);
+  if (sourceKey === targetKey && source.href === destinationHref) {
+    return { info: targetInfo, object: source };
+  }
+
+  // Query the shared snapshot table after refreshing the target collection so
+  // an inaccessible private target is not silently overwritten as if it did
+  // not exist. Radicale has already applied its Overwrite/UID checks, but the
+  // Node boundary remains defensive for direct adapter calls and tests.
+  snapshotCollection(database, userId, targetKey);
+  const target = database.prepare(`
+    SELECT * FROM caldav_server_objects
+     WHERE collection_key = ? AND href = ?
+  `).get(targetKey, destinationHref);
+  if (target && target.uid !== source.uid) {
+    throw new CaldavStoreError(
+      409,
+      'A different object already uses the destination href.',
+      'caldav_uid_conflict',
+    );
+  }
+  const uidCollision = database.prepare(`
+    SELECT href FROM caldav_server_objects
+     WHERE collection_key = ? AND uid = ? AND href <> ?
+       AND NOT (
+         collection_key = ? AND href = ? AND entity_type = ? AND entity_id = ?
+       )
+     LIMIT 1
+  `).get(
+    targetKey,
+    source.uid,
+    destinationHref,
+    sourceKey,
+    source.href,
+    source.entity_type,
+    source.entity_id,
+  );
+  if (uidCollision) {
+    throw new CaldavStoreError(
+      409,
+      'A different object already uses this UID in the destination collection.',
+      'caldav_uid_conflict',
+    );
+  }
+  if (target && (target.entity_type !== source.entity_type
+      || Number(target.entity_id) !== Number(source.entity_id))) {
+    assertWritableOwner(database, userId, target.entity_type, target.entity_id);
+  }
+
+  const result = database.transaction(() => {
+    if (target && (target.entity_type !== source.entity_type
+        || Number(target.entity_id) !== Number(source.entity_id))) {
+      database.prepare(
+        `DELETE FROM ${target.entity_type === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`,
+      ).run(target.entity_id);
+      database.prepare(
+        'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?',
+      ).run(targetKey, destinationHref);
+      journal(database, targetKey, destinationHref, 'delete', null);
+    } else if (target) {
+      database.prepare(
+        'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?',
+      ).run(targetKey, destinationHref);
+      journal(database, targetKey, destinationHref, 'delete', null);
+    }
+
+    if (source.entity_type === 'event') {
+      if (!targetInfo.calendarId) {
+        throw new CaldavStoreError(403, 'VEVENT objects require a calendar collection.', 'caldav_component_mismatch');
+      }
+      database.prepare(`
+        UPDATE calendar_events
+           SET local_calendar_id = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ? OR recurrence_parent_id = ?
+      `).run(targetInfo.calendarId, source.entity_id, source.entity_id);
+    } else {
+      const taskListId = targetInfo.taskListId ?? null;
+      database.prepare(`
+        UPDATE tasks
+           SET task_list_id = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?
+      `).run(taskListId, source.entity_id);
+    }
+
+    database.prepare(
+      'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?',
+    ).run(sourceKey, source.href);
+    journal(database, sourceKey, source.href, 'delete', null);
+
+    const lastModified = httpDate();
+    database.prepare(`
+      INSERT INTO caldav_server_objects
+        (collection_key, href, entity_type, entity_id, uid, raw_ics, etag, last_modified)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      targetKey,
+      destinationHref,
+      source.entity_type,
+      source.entity_id,
+      source.uid,
+      source.raw_ics,
+      source.etag,
+      lastModified,
+    );
+    journal(database, targetKey, destinationHref, 'upsert', source.etag);
+    return {
+      href: destinationHref,
+      uid: source.uid,
+      raw_ics: source.raw_ics,
+      etag: source.etag,
+      last_modified: lastModified,
+      entity_type: source.entity_type,
+      entity_id: source.entity_id,
+    };
+  })();
+
+  return { info: targetInfo, object: result };
+}
+
 export function deleteObject(userId, key, href, { ifMatch = null } = {}) {
   const database = db.get();
   const existing = getObject(userId, key, href).object;

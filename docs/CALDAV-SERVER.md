@@ -66,6 +66,11 @@ RDATE-only 的单个 occurrence 可以通过 CalDAV 写入例外或删除；日�
 `MKCALENDAR` 只接受直接位于 principal 下、且明确支持单一 `VEVENT` 或 `VTODO` 的集合。
 VEVENT 集合会创建本地日历，VTODO 集合会创建本地提醒列表；集合显示名和日历颜色可通过
 PROPPATCH 写回，集合路径和数据库 ID 分离保存。
+原生 `MOVE` 已接入：Radicale 负责目标集合、`Overwrite`、UID 冲突和组件类型的协议校验，
+Node 存储层在一个事务内更新事件/任务的集合归属、对象快照和 sync journal，并保留原 UID、
+原始 ICS 与 ETag；目标同名对象按 Radicale 的覆盖语义替换，VEVENT 和 VTODO 不允许跨组件
+移动。事件的关联 occurrence override 会随主事件迁移，VTODO 仍只迁移当前对象，不会把其
+父子任务关系伪造成另一条对象。
 
 ## 兼容性策略
 
@@ -80,8 +85,10 @@ PROPPATCH 写回，集合路径和数据库 ID 分离保存。
 - 先覆盖 Apple Calendar/Reminders、Thunderbird、eM Client、DAVx⁵、Tasks.org、jtx Board、
   Android 常用 CalDAV 客户端、Dida/TickTick 和飞书的实际请求。每个 profile 都记录请求头
   观察结果、兼容字段、回归用例和是否只读。
-- 重点测试：VEVENT/VTODO、VALARM、TZID/VTIMEZONE、EXDATE/RECURRENCE-ID、COUNT/UNTIL、
-  `FREQ=YEARLY;INTERVAL=2` 等隔年规则、完成后重复任务、ETag 冲突和删除重同步。
+- 重点测试：VEVENT/VTODO、VALARM、TZID/VTIMEZONE、EXDATE/RECURRENCE-ID/RDATE、
+  COUNT/UNTIL、`FREQ=YEARLY;INTERVAL=2` 等隔年规则、完成后重复任务、ETag 冲突和删除重同步。
+  `MOVE` 还要覆盖同 UID 改名、目标覆盖、UID 冲突、跨 VEVENT/VTODO 拒绝、集合归属更新和
+  sync-token 中的源删除/目标新增。
 
 ## 后续阶段
 

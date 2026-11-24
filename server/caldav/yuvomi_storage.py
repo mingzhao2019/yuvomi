@@ -219,7 +219,33 @@ class Storage(BaseStorage):
                 yield Collection(self, child.get("path", ""), child)
 
     def move(self, item, to_collection, to_href):
-        raise AdapterError("Moving CalDAV objects is not supported yet")
+        source_collection = getattr(item, "collection", None)
+        source_key = source_collection._key() if isinstance(source_collection, Collection) else None
+        if not source_key:
+            source_path = getattr(item, "_collection_path", "")
+            principal = _principal_from_path(source_path)
+            discovered = _request(
+                "GET", "discover", {"path": "/" + str(source_path).strip("/"), "depth": "0"},
+                principal=principal,
+            )
+            source_key = discovered.get("key")
+        target_key = to_collection._key() if isinstance(to_collection, Collection) else None
+        if not source_key or not target_key:
+            raise AdapterError("CalDAV MOVE collection is unavailable")
+        payload = _request(
+            "POST",
+            "move",
+            body={
+                "source_collection": source_key,
+                "source_href": item.href,
+                "target_collection": target_key,
+                "target_href": to_href,
+            },
+            extra_headers={"X-Yuvomi-If-Match": item.etag} if item.etag else None,
+            principal=_principal_from_path(getattr(item, "_collection_path", "")),
+        )
+        if not payload.get("object"):
+            raise AdapterError("Yuvomi CalDAV MOVE returned no object")
 
     def create_collection(self, href, items=None, props=None):
         # Radicale has already checked the empty parent and collection tag.
