@@ -149,7 +149,9 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
   管理器，VTODO 需要 [Tasks.org、jtx Board 等兼容任务提供者](https://manual.davx5.com/tasks_notes.html)。
   [Tasks.org 通过 DAVx⁵ 的说明](https://tasks.org/docs/sync_davx5/)还明确列出：通过 DAVx⁵
   时任务客户端不能管理列表的创建、改名、颜色和删除。因此集合元数据必须由服务端/管理页
-  保持稳定，不能假设 Android 任务客户端会回写它。
+  保持稳定，不能假设 Android 任务客户端会回写它。[DAVx⁵ 的同步技术说明](https://github.com/bitfireAT/davx5-manual/blob/main/technical_information.rst)
+  还明确其任务同步使用 `calendar-query`，并依赖 `If-None-Match`/`If-Match` 和批量对象读取；因此
+  本分支的 HTTP 回归同时覆盖这些路径，以及无日期 VTODO 的 RFC 时间范围语义。
 - [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html) 定义的重复集合仍是
   `DTSTART + RRULE + RDATE - EXDATE`；`FREQ=YEARLY;INTERVAL=2`、TZID、DATE/DATE-TIME
   和例外都必须由同一套服务端语义计算。客户端 profile 只能选择已证实的表示兼容处理，
@@ -165,11 +167,12 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
 `/.well-known/caldav` 到 `/dav/` 的发现重定向、集合级 `calendar-timezone`，以及真实
 `/dav/` HTTP 链路，覆盖
 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
-冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖客户端创建 VEVENT 集合、集合描述与
+冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖 VEVENT/VTODO 的 `calendar-multiget`，客户端创建 VEVENT 集合、集合描述与
 颜色的 PROPFIND/PROPPATCH、通过公网代理改写同源绝对 `Destination` 的 MOVE，以及
 MOVE 后的 GET/DELETE 生命周期和客户端创建集合的 DELETE；重复规则 fixture 覆盖
 `FREQ=YEARLY;INTERVAL=2`、`RDATE`、`EXDATE`、`VALARM` 和跨 2027/2028/2030
-时间窗口的 REPORT；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
+时间窗口的 REPORT；无 DTSTART/DUE/CREATED/COMPLETED 的无日期 VTODO 也会在任意
+`time-range` 查询中返回（RFC 4791 的 TRUE 分支），避免 Android 任务同步漏掉收件箱项目；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
 回归，并验证 VTODO 的 `calendar-query REPORT` 以及只提交单个 `RECURRENCE-ID` VTODO
 例外时不会丢失主系列或未知提醒属性。
 测试还通过项目自身的 `createCalDAVClient`（tsdav）走完整的公网代理，验证

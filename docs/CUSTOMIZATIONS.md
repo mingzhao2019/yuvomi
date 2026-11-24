@@ -210,7 +210,8 @@
   的现有权限：日历遵循创建者/分配关系与 `calendar_edit_others`，提醒遵循行可见性和锁定规则；
   客户端创建集合已经支持逐成员 `read`/`write` 授权；集合创建、显示元数据修改、ACL 替换和删除
   会进入管理员可读的元数据审计，审计不保存凭据、原始 ICS 或任务正文。native 重复任务的本地完成接管、逐 occurrence 完成历史、VTODO 例外的协议 round-trip、服务端 occurrence
-  投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入和移动。VEVENT RDATE 的客户端差异、共享权限、Feishu
+  投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入和移动；HTTP focused compatibility test 还覆盖
+  VEVENT/VTODO 的 `calendar-multiget`、无日期 VTODO 的 `time-range` 查询、ETag 条件写入和公网 href 重写。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。
 - 应用层现提供 `GET /api/v1/caldav-server/collections`，返回当前账户可见的本地

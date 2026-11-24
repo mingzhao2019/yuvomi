@@ -137,6 +137,19 @@ if (!python) {
     'END:VCALENDAR',
   ].join('\r\n') + '\r\n';
 
+  const untimedTodoIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+    'BEGIN:VTODO',
+    'UID:http-untimed-todo@yuvomi.test',
+    'DTSTAMP:20261124T080000Z',
+    'SUMMARY:没有日期的提醒事项',
+    'STATUS:NEEDS-ACTION',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n') + '\r\n';
+
   const intervalTwoIcs = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -201,6 +214,18 @@ if (!python) {
       </C:filter>
     </C:calendar-query>`;
 
+  const todoCalendarQueryForRange = (start, end) => `<?xml version="1.0" encoding="utf-8"?>
+    <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:prop><D:getetag/><C:calendar-data/></D:prop>
+      <C:filter>
+        <C:comp-filter name="VCALENDAR">
+          <C:comp-filter name="VTODO">
+            <C:time-range start="${start}" end="${end}"/>
+          </C:comp-filter>
+        </C:comp-filter>
+      </C:filter>
+    </C:calendar-query>`;
+
   const calendarQueryForRange = (start, end) => `<?xml version="1.0" encoding="utf-8"?>
     <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
       <D:prop><D:getetag/><C:calendar-data/></D:prop>
@@ -212,6 +237,12 @@ if (!python) {
         </C:comp-filter>
       </C:filter>
     </C:calendar-query>`;
+
+  const calendarMultiget = (href) => `<?xml version="1.0" encoding="utf-8"?>
+    <C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:prop><D:getetag/><C:calendar-data/></D:prop>
+      <D:href>${href}</D:href>
+    </C:calendar-multiget>`;
 
   const syncReport = (token = '') => ({
     method: 'REPORT',
@@ -321,6 +352,19 @@ if (!python) {
     assert.equal(report.status, 207, report.body);
     assert.match(report.body, /http-event-smoke\.ics/);
     assert.match(report.body, /UID:http-event-smoke@yuvomi\.test/);
+
+    const multiget = await request(collection, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'DAVx5/4.4',
+      },
+      body: calendarMultiget(`${base}${href}`),
+    });
+    assert.equal(multiget.status, 207, multiget.body);
+    assert.match(multiget.body, /\/dav\/user-\d+\/cal-\d+\/http-event-smoke\.ics/);
+    assert.match(multiget.body, /UID:http-event-smoke@yuvomi\.test/);
 
     const conflict = await request(href, {
       method: 'PUT',
@@ -455,6 +499,46 @@ if (!python) {
     assert.equal(report.status, 207, report.body);
     assert.match(report.body, /http-todo-smoke\.ics/);
     assert.match(report.body, /UID:http-todo-smoke@yuvomi\.test/);
+
+    const multiget = await request(`/dav/user-${userId}/tasks/`, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'DAVx5/4.4',
+      },
+      body: calendarMultiget(`${base}${href}`),
+    });
+    assert.equal(multiget.status, 207, multiget.body);
+    assert.match(multiget.body, /\/dav\/user-\d+\/tasks\/http-todo-smoke\.ics/);
+    assert.match(multiget.body, /UID:http-todo-smoke@yuvomi\.test/);
+  });
+
+  test('returns untimed VTODOs from a time-range calendar query', async () => {
+    const href = `/dav/user-${userId}/tasks/http-untimed-todo.ics`;
+    const put = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'Tasks.org/4.9 DAVx5',
+      },
+      body: untimedTodoIcs,
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+
+    const report = await request(`/dav/user-${userId}/tasks/`, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'DAVx5/4.4',
+      },
+      body: todoCalendarQueryForRange('20350101T000000Z', '20350201T000000Z'),
+    });
+    assert.equal(report.status, 207, report.body);
+    assert.match(report.body, /http-untimed-todo\.ics/);
+    assert.match(report.body, /UID:http-untimed-todo@yuvomi\.test/);
   });
 
   test('round-trips biennial VTODO recurrence, exceptions and VALARM', async () => {
