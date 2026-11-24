@@ -34,8 +34,8 @@ import { parseOwnUid } from '../utils/own-uid.js';
 import { loadTags, setTags } from '../utils/task-tags.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
 import {
-  generatedTodoOccurrences, loadTodoOccurrenceProjections, replaceTodoOccurrenceProjections,
-  todoOccurrenceInWindow, todoOccurrenceWindow,
+  generatedTodoOccurrences, loadTodoOccurrenceCompletions, loadTodoOccurrenceProjections,
+  replaceTodoOccurrenceProjections, todoOccurrenceInWindow, todoOccurrenceWindow,
 } from './caldav-todo-occurrences.js';
 import {
   reminderAtsFromIcalAlarms,
@@ -1275,7 +1275,12 @@ export function syncObjects(userId, key, oldToken = '') {
   return { token: String(latest), hrefs };
 }
 
-export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNoneMatch = null } = {}) {
+export function writeObject(userId, key, rawInput, {
+  href,
+  ifMatch = null,
+  ifNoneMatch = null,
+  occurrenceSource = 'caldav',
+} = {}) {
   const database = db.get();
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
@@ -1380,7 +1385,9 @@ export function writeObject(userId, key, rawInput, { href, ifMatch = null, ifNon
         row = insertTask(database, userId, todo, taskParentId, taskListId);
         entityId = Number(row.id);
       }
-      replaceTodoOccurrenceProjections(database, entityId, todo.raw || raw);
+      replaceTodoOccurrenceProjections(database, entityId, todo.raw || raw, {
+        source: occurrenceSource,
+      });
       entityType = 'task';
     }
     const object = database.prepare(
@@ -1643,11 +1650,11 @@ function ensureTodoOccurrenceProjection(database, taskId, raw) {
   if (existing.length || !/BEGIN:VTODO[\s\S]*RECURRENCE-ID/i.test(String(raw || ''))) {
     return existing;
   }
-  return replaceTodoOccurrenceProjections(database, taskId, raw);
+  return replaceTodoOccurrenceProjections(database, taskId, raw, { recordHistory: false });
 }
 
-function publicTodoOccurrence(row) {
-  return {
+function publicTodoOccurrence(row, completionHistory = null) {
+  const result = {
     recurrence_id: row.recurrence_id,
     title: row.title,
     description: row.description,
@@ -1658,6 +1665,10 @@ function publicTodoOccurrence(row) {
     completed_at: row.completed_at,
     updated_at: row.updated_at,
   };
+  if (Object.hasOwn(row, 'generated')) result.generated = row.generated;
+  if (Object.hasOwn(row, 'generated_from')) result.generated_from = row.generated_from;
+  if (completionHistory) result.completion_history = completionHistory;
+  return result;
 }
 
 function validDateKey(value) {
@@ -1780,11 +1791,20 @@ export function listTodoOccurrences(userId, taskId, {
     taskId,
     context.object.raw_ics,
   );
+  const completionHistory = new Map();
+  for (const entry of loadTodoOccurrenceCompletions(context.database, taskId)) {
+    if (!completionHistory.has(entry.recurrence_id)) completionHistory.set(entry.recurrence_id, []);
+    completionHistory.get(entry.recurrence_id).push({
+      completed_at: entry.completed_at,
+      source: entry.source,
+    });
+  }
   const explicit = rows
     .filter((row) => todoOccurrenceInWindow(row, window))
-    .map(publicTodoOccurrence);
+    .map((row) => publicTodoOccurrence(row, completionHistory.get(row.recurrence_id) || []));
   const generated = includeGenerated
     ? generatedTodoOccurrences(context.database, context.object.raw_ics, window)
+      .map((row) => publicTodoOccurrence(row, completionHistory.get(row.recurrence_id) || []))
     : [];
   return {
     task_id: Number(taskId),
@@ -1845,15 +1865,21 @@ export function updateTodoOccurrence(userId, taskId, recurrenceId, changes, { if
   const written = writeObject(userId, context.key, raw, {
     href: context.object.href,
     ifMatch: context.object.etag,
+    occurrenceSource: 'yuvomi',
   });
   const occurrence = loadTodoOccurrenceProjections(context.database, taskId)
     .find((row) => row.recurrence_id === wantedId);
+  const completionHistory = loadTodoOccurrenceCompletions(
+    context.database,
+    taskId,
+    wantedId,
+  ).map(({ completed_at, source }) => ({ completed_at, source }));
   return {
     task_id: Number(taskId),
     href: written.object.href,
     uid: written.object.uid,
     etag: written.object.etag,
-    occurrence: occurrence ? publicTodoOccurrence(occurrence) : null,
+    occurrence: occurrence ? publicTodoOccurrence(occurrence, completionHistory) : null,
   };
 }
 
@@ -1927,6 +1953,16 @@ export function handoffNativeTodoSeries(userId, originId, followupId) {
        SET task_id = ?
      WHERE task_id = ?
   `).run(followupId, originId);
+  database.prepare(`
+    INSERT OR IGNORE INTO caldav_server_todo_occurrence_completions
+      (task_id, recurrence_id, completed_at, source)
+    SELECT ?, recurrence_id, completed_at, source
+      FROM caldav_server_todo_occurrence_completions
+     WHERE task_id = ?
+  `).run(followupId, originId);
+  database.prepare(
+    'DELETE FROM caldav_server_todo_occurrence_completions WHERE task_id = ?',
+  ).run(originId);
 
   const freshFollowup = database.prepare('SELECT * FROM tasks WHERE id = ?').get(followupId);
   for (const { snapshot, info } of infos) {

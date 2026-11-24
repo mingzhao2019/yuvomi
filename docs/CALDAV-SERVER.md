@@ -17,7 +17,9 @@
    [`THIRD-PARTY-SERVER-NOTICES.md`](THIRD-PARTY-SERVER-NOTICES.md)。
 
 数据库迁移 295 追加了开关、凭据、对象快照和同步日志；迁移 296 追加了 VEVENT
-显式 RDATE occurrence 的持久化；迁移 297 追加了客户端集合路径映射。管理接口暂为：
+显式 RDATE occurrence 的持久化；迁移 297 追加了客户端集合路径映射；迁移 298 追加了
+VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史。后续迁移 300–302
+追加集合访问、审计和本地提醒编辑标记。管理接口暂为：
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
@@ -53,8 +55,9 @@ master，任务列表/完成逻辑不会把例外伪造成普通任务。现在�
 带 ETag 的 PATCH 可以先物化该例外再应用修改；不在规则中的 ID 仍不能编辑。这样 Yuvomi 的本地任务 UI 可以读取完整的有限窗口，而
 CalDAV 原始对象仍是 wire truth；这些 occurrence 已接入任务详情。任务详情现在可以对显式
 例外或有效的生成 occurrence 发起带当前 ETag 的单次编辑，生成 occurrence 会先物化为显式
-例外且不会修改 master 的 RRULE/RDATE；界面显示当前状态和完成时间，但逐 occurrence 完成
-历史仍未接入。
+例外且不会修改 master 的 RRULE/RDATE；界面显示当前状态和完成时间，API 还会返回每个
+`RECURRENCE-ID` 的 `completion_history`。重开 occurrence 不会删除历史，也不会把单次完成
+误写成 master 的普通任务完成或生成后续任务。
 Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，会把已完成的
 旧任务行留作本地历史，并把开放的后续任务行接管原来的 UID、href、原始客户端属性和显式例外投影；
 因此后续 PROPFIND/REPORT 仍看到同一个开放系列，而不会把它拆成一个新的本地 UID。RFC PRIORITY 只有三个优先级区间，Yuvomi 的 `urgent`/`high`
@@ -94,8 +97,8 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 
 1. 为客户端新建的本地集合补 UI 管理入口；增加共享日历/任务列表的权限矩阵和管理员审计，
    并把现有集合删除结果接入管理界面和同步提示。
-2. 为已接入任务详情的 VTODO occurrence 补上逐 occurrence 完成历史和更细的权限语义；再逐项
-   对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、
+2. 为已接入任务详情的 VTODO occurrence 补上更细的权限语义；再逐项对照 VEVENT/VTODO
+   `RDATE` 的客户端 wire format、Apple、
    Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。

@@ -782,6 +782,17 @@ test('lists and patches one native VTODO occurrence without losing wire properti
       status: 'done',
     },
   );
+  assert.equal(updated.occurrence.completion_history.length, 1);
+  assert.equal(updated.occurrence.completion_history[0].source, 'yuvomi');
+  assert.match(updated.occurrence.completion_history[0].completed_at, /^2026-/);
+  assert.equal(
+    database.prepare(`
+      SELECT COUNT(*) AS count
+        FROM caldav_server_todo_occurrence_completions
+       WHERE task_id = ? AND recurrence_id = ?
+    `).get(created.object.entity_id, before.occurrences[0].recurrence_id).count,
+    1,
+  );
   assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /X-CLIENT-OVERRIDE:keep-me/);
   assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /SUMMARY:例外已编辑/);
   assert.match(store.getObject(userId, 'tasks:local', 'todo-occurrence-api.ics').object.raw_ics, /DUE:20261203T083000Z/);
@@ -886,6 +897,7 @@ test('materializes a generated VTODO occurrence as an explicit exception on edit
   assert.equal(changed.occurrence.title, '本次已完成');
   assert.equal(changed.occurrence.due_date, '2026-12-01');
   assert.equal(changed.occurrence.status, 'done');
+  assert.equal(changed.occurrence.completion_history.length, 1);
 
   const raw = store.getObject(userId, 'tasks:local', 'todo-generated-edit.ics').object.raw_ics;
   assert.match(raw, /RECURRENCE-ID;TZID=Europe\/Berlin:20261201T180000/);

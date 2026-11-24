@@ -19,6 +19,12 @@ function normalizeComponent(raw) {
   return `${text.split('\n').join('\r\n').replace(/(?:\r\n)+$/, '')}\r\n`;
 }
 
+function completionTimestamp(value) {
+  const parsed = value ? new Date(value) : new Date();
+  if (Number.isNaN(parsed.getTime())) return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return parsed.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 function componentBlocks(raw) {
   return [...normalizeComponent(raw).matchAll(/BEGIN:VTODO[\s\S]*?END:VTODO\r?\n?/gi)]
     .map((match) => normalizeComponent(match[0]));
@@ -94,12 +100,15 @@ function parseOverride(block) {
  * the server-side merge for a partial exception PUT) is authoritative, so
  * exceptions absent from the incoming object are removed here as well.
  */
-export function replaceTodoOccurrenceProjections(database, taskId, raw) {
+export function replaceTodoOccurrenceProjections(database, taskId, raw, {
+  source = 'caldav',
+  recordHistory = true,
+} = {}) {
   const overrides = componentBlocks(raw)
     .map((block) => ({ block, recurrenceId: recurrenceIdFromComponent(block) }))
     .filter((entry) => entry.recurrenceId);
   const existing = database.prepare(`
-    SELECT recurrence_id, priority, status
+    SELECT recurrence_id, priority, status, completed_at
       FROM caldav_server_todo_occurrences
      WHERE task_id = ?
   `).all(taskId);
@@ -126,6 +135,11 @@ export function replaceTodoOccurrenceProjections(database, taskId, raw) {
     if (!todo) continue;
     const { date, time } = splitDue(todo.due, householdTimeZone(database));
     const prior = previous.get(recurrenceId);
+    const status = mapVtodoStatus(todo, prior?.status || null);
+    const enteringDone = status === 'done' && prior?.status !== 'done';
+    const completedAt = status === 'done'
+      ? (todo.completedAt || prior?.completed_at || (enteringDone ? completionTimestamp() : null))
+      : null;
     upsert.run(
       taskId,
       recurrenceId,
@@ -134,10 +148,17 @@ export function replaceTodoOccurrenceProjections(database, taskId, raw) {
       date,
       time,
       mapVtodoPriority(todo.priority, prior?.priority || null),
-      mapVtodoStatus(todo, prior?.status || null),
-      todo.completedAt || null,
+      status,
+      completedAt,
       block,
     );
+    if (recordHistory && status === 'done' && prior?.status !== 'done') {
+      database.prepare(`
+        INSERT OR IGNORE INTO caldav_server_todo_occurrence_completions
+          (task_id, recurrence_id, completed_at, source)
+        VALUES (?, ?, ?, ?)
+      `).run(taskId, recurrenceId, completedAt, String(source || 'caldav'));
+    }
     kept.push(recurrenceId);
   }
 
@@ -161,6 +182,27 @@ export function loadTodoOccurrenceProjections(database, taskId) {
      WHERE task_id = ?
      ORDER BY recurrence_id
   `).all(taskId);
+}
+
+export function loadTodoOccurrenceCompletions(database, taskId, recurrenceId = null) {
+  const rows = recurrenceId == null
+    ? database.prepare(`
+      SELECT recurrence_id, completed_at, source
+        FROM caldav_server_todo_occurrence_completions
+       WHERE task_id = ?
+       ORDER BY recurrence_id, completed_at
+    `).all(taskId)
+    : database.prepare(`
+      SELECT recurrence_id, completed_at, source
+        FROM caldav_server_todo_occurrence_completions
+       WHERE task_id = ? AND recurrence_id = ?
+       ORDER BY completed_at
+    `).all(taskId, recurrenceId);
+  return rows.map((row) => ({
+    recurrence_id: row.recurrence_id,
+    completed_at: row.completed_at,
+    source: row.source,
+  }));
 }
 
 function dateKey(value) {
