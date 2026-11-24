@@ -188,6 +188,16 @@ if (!python) {
       </C:filter>
     </C:calendar-query>`;
 
+  const todoCalendarQuery = `<?xml version="1.0" encoding="utf-8"?>
+    <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:prop><D:getetag/><C:calendar-data/></D:prop>
+      <C:filter>
+        <C:comp-filter name="VCALENDAR">
+          <C:comp-filter name="VTODO"/>
+        </C:comp-filter>
+      </C:filter>
+    </C:calendar-query>`;
+
   const calendarQueryForRange = (start, end) => `<?xml version="1.0" encoding="utf-8"?>
     <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
       <D:prop><D:getetag/><C:calendar-data/></D:prop>
@@ -421,6 +431,19 @@ if (!python) {
     assert.equal(fetched.status, 200, fetched.body);
     assert.match(fetched.body, /UID:http-todo-smoke@yuvomi\.test/);
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
+
+    const report = await request(`/dav/user-${userId}/tasks/`, {
+      method: 'REPORT',
+      headers: {
+        Depth: '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'Tasks.org/4.9 DAVx5',
+      },
+      body: todoCalendarQuery,
+    });
+    assert.equal(report.status, 207, report.body);
+    assert.match(report.body, /http-todo-smoke\.ics/);
+    assert.match(report.body, /UID:http-todo-smoke@yuvomi\.test/);
   });
 
   test('round-trips biennial VTODO recurrence, exceptions and VALARM', async () => {

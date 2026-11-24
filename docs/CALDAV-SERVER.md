@@ -159,7 +159,8 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 MOVE 后的 GET/DELETE 生命周期和客户端创建集合的 DELETE；重复规则 fixture 覆盖
 `FREQ=YEARLY;INTERVAL=2`、`RDATE`、`EXDATE`、`VALARM` 和跨 2027/2028/2030
 时间窗口的 REPORT；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
-回归，并验证只提交单个 `RECURRENCE-ID` VTODO 例外时不会丢失主系列或未知提醒属性。
+回归，并验证 VTODO 的 `calendar-query REPORT` 以及只提交单个 `RECURRENCE-ID` VTODO
+例外时不会丢失主系列或未知提醒属性。
 它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
 请求头，并验证 MOVE 后 `sync-collection` 增量同时报告源对象删除和目标对象新增；
 目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
