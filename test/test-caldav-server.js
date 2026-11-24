@@ -227,6 +227,11 @@ test('lists native collections for the application management surface', () => {
   assert.equal(calendar.object_count, 0);
   assert.equal(reminders.object_count, 0);
   assert.equal(calendar.can_manage, true);
+  assert.equal(reminders.can_manage, false);
+  assert.throws(
+    () => store.updateCollectionMetadata(userId, 'tasks', { display_name: '不应改名' }),
+    (error) => error.status === 403 && error.code === 'caldav_collection_protected',
+  );
   assert.equal(Object.hasOwn(calendar, 'key'), false);
 });
 

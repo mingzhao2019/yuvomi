@@ -497,6 +497,19 @@ export const SETTINGS_SECTIONS = freezeEntries([
     loader: () => import('/settings/pages/sync-calendar.js'),
   },
   {
+    // Native CalDAV collections belong to the account that created them. The
+    // management API applies the creator/admin boundary per collection, so
+    // this section must remain visible to ordinary household members too.
+    id: 'native-caldav',
+    sheetId: 'module-calendar-sync',
+    scope: 'mine',
+    labelKey: 'settings.caldavTitle',
+    descriptionKey: 'settings.caldavDescription',
+    options: ['settings.caldavTitle'],
+    adminOnly: false,
+    loader: () => import('/settings/pages/native-caldav.js'),
+  },
+  {
     // Vorlauf, Ueberstunden und Wochenstunden haengen an der eigenen users-
     // Zeile (server/routes/schedule-preferences.js), die Route traegt keinen
     // Admin-Check. Bis R14 stand das als Karte im Tab "Auswertung"

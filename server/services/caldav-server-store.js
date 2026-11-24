@@ -1158,7 +1158,10 @@ export function listCollectionMetadata(userId) {
       description: info.description,
       is_default: info.key === 'tasks:local' || Boolean(calendar?.is_default),
       created_by: ownerId,
-      can_manage: canManage,
+      // `tasks:local` is the compatibility bucket for Yuvomi's default
+      // reminder destination; it has no task_lists row to rename. Keep it
+      // visible, but do not advertise a no-op metadata editor to clients.
+      can_manage: canManage && info.key !== 'tasks:local',
       object_count: sourceRows(database, userId, info.key).length,
     };
   });
@@ -1192,6 +1195,13 @@ export function collectionKeyForHref(userId, href, component = null) {
 export function updateCollectionMetadata(userId, href, props = {}) {
   const key = collectionKeyForHref(userId, href, props.component);
   const normalizedProps = { ...props };
+  if (key === 'tasks:local') {
+    throw new CaldavStoreError(
+      403,
+      'The default task collection cannot be renamed.',
+      'caldav_collection_protected',
+    );
+  }
   if (Object.hasOwn(props, 'display_name')) normalizedProps['D:displayname'] = props.display_name;
   if (Object.hasOwn(props, 'color')) normalizedProps['ICAL:calendar-color'] = props.color;
   const info = collectionInfo(db.get(), userId, key);

@@ -275,6 +275,11 @@ test('personal settings leaf modules import without browser globals', async () =
   }
 });
 
+test('native CalDAV collection settings import without browser globals', async () => {
+  const module = await import('/settings/pages/native-caldav.js');
+  assert.equal(typeof module.render, 'function');
+});
+
 test('sign out other devices names the rate limit instead of a generic failure (#1354)', async () => {
   // Review zu #1423: ein 429 las sich wie "fehlgeschlagen", obwohl nur zu
   // schnell geklickt wurde - die Seite muss sagen, dass Warten hilft.
@@ -5718,7 +5723,7 @@ test('R23: Kalender-Synchronisation als eigenes Blatt, Prosa hoechstens ein bis 
   const sync = SETTINGS_LEAVES.find((leaf) => leaf.id === 'module-calendar-sync');
   assert.equal(sync?.path, '/settings/modules/calendar-sync');
   assert.equal(sync.moduleStatus, false, 'keine zweite Zeile "Kalender ist eingeschaltet"');
-  assert.deepEqual(settingsSheetSections(sync, admin).map((s) => s.id), ['sync-calendar']);
+  assert.deepEqual(settingsSheetSections(sync, admin).map((s) => s.id), ['native-caldav', 'sync-calendar']);
   const shell = await readFile(new URL('../public/settings/shell.js', import.meta.url), 'utf8');
   assert.match(shell, /if \(leaf\.moduleStatus === false\) return null;/);
   for (const [file, key] of [['modules-active.js', 'activeModulesHint'], ['admin-permissions.js', 'permIntro'], ['sync-calendar.js', 'sync.backfillDescription']]) {

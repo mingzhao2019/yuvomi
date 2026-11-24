@@ -213,8 +213,9 @@
   `docs/CALDAV-SERVER.md`。
 - 应用层现提供 `GET /api/v1/caldav-server/collections`，返回当前账户可见的本地
   VEVENT/VTODO 集合、客户端路径、默认标记、归属、管理能力和按行权限计算的对象数；响应不
-  暴露 Radicale/Node 内部 collection key。它是后续集合管理 UI、共享权限矩阵和管理员审计
-  的稳定读取入口。客户端创建的集合已统一执行创建者/管理员写入边界；其他成员可以按行
+  暴露 Radicale/Node 内部 collection key。它是集合管理 UI、共享权限矩阵和管理员审计
+  的稳定读取入口。设置页的原生 CalDAV 集合区已经使用该入口，按客户端路径展示 VEVENT/VTODO，
+  并提供显示名、日历颜色和集合删除操作。客户端创建的集合已统一执行创建者/管理员写入边界；其他成员可以按行
   权限读取，但不能改集合元数据、写入、移动或删除对象。默认集合仍保持家庭共享写入语义，
  细粒度共享授权尚未完成。`PATCH/DELETE /api/v1/caldav-server/collections/{href}` 已提供
  受同一权限边界保护的显示元数据管理和集合删除，前端可以只依赖客户端路径，不依赖内部 key。

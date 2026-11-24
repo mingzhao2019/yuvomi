@@ -3,6 +3,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { requireAuth, requireAdmin } from '../auth.js';
+import { isAdminRequest } from '../middleware/require-admin.js';
 import { csrfMiddleware } from '../middleware/csrf.js';
 import * as db from '../db.js';
 import { hashPassword } from '../utils/password.js';
@@ -119,7 +120,7 @@ router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, (req, res) 
 
 router.get('/credentials', requireAuth, (req, res) => {
   const userId = actorId(req);
-  const isAdmin = req.authRole === 'admin';
+  const isAdmin = isAdminRequest(req);
   const rows = db.get().prepare(`
     SELECT id, user_id, username, name, expires_at, revoked_at, last_used_at, created_at
       FROM caldav_server_credentials
@@ -156,7 +157,7 @@ router.delete('/credentials/:id', requireAuth, csrfMiddleware, (req, res) => {
   const id = Number(req.params.id);
   const userId = actorId(req);
   const row = db.get().prepare('SELECT id, user_id FROM caldav_server_credentials WHERE id = ?').get(id);
-  if (!row || (Number(row.user_id) !== userId && req.authRole !== 'admin')) {
+  if (!row || (Number(row.user_id) !== userId && !isAdminRequest(req))) {
     return res.status(404).json({ error: 'CalDAV credential not found.', code: 404, reason: 'caldav_credential_not_found' });
   }
   db.get().prepare(`
