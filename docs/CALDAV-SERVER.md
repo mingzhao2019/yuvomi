@@ -158,7 +158,8 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
 ## 已加入的协议级验证
 
 `test/test-caldav-server-http.js` 通过生产镜像中的 Radicale 3.9.2 运行真实
-`/dav/` HTTP 链路，覆盖 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
+`/.well-known/caldav` 到 `/dav/` 的发现重定向，以及真实 `/dav/` HTTP 链路，覆盖
+principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
 冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖客户端创建 VEVENT 集合、集合描述与
 颜色的 PROPFIND/PROPPATCH、通过公网代理改写同源绝对 `Destination` 的 MOVE，以及
 MOVE 后的 GET/DELETE 生命周期和客户端创建集合的 DELETE；重复规则 fixture 覆盖
@@ -173,7 +174,9 @@ Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
 请求头，并验证 MOVE 后 `sync-collection` 增量同时报告源对象删除和目标对象新增；
 目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
 
-专项 Node 测试还会验证权限桥接：根、principal、可写集合、只读集合和未知
+专项 Node 测试还会验证 profile 注册表的 Apple、Thunderbird、eM Client、DAVx⁵、Tasks.org、
+Dida/TickTick、飞书、Outlook 和 Android 标识归一化，以及权限桥接：根、principal、可写集合、
+只读集合和未知
 `MKCALENDAR` 目标分别返回预期的 Radicale 权限字符串；权限查询失败时 Python 插件闭合拒绝。
 
 本地没有 `/opt/yuvomi-radicale` 时，该专项测试会明确跳过；它不会自动下载或安装
@@ -185,12 +188,12 @@ npm run test:caldav-server-http
 
 ## 后续阶段
 
-1. 在现有默认集合权限对齐、客户端创建集合 ACL 和元数据审计的基础上，继续补齐集合删除、
-   应用层移动/归档后的 sync-token 增量提示；应用层移动和归档的旧集合删除变化已经落地，
-   设置页原生集合的名称、颜色和删除入口已落地。
+1. 持续维护默认集合权限、客户端创建集合 ACL、集合删除、应用层移动/归档后的 sync-token
+   增量和公网 DAV 发现；这些边界已有 Node/HTTP focused regression，后续改动必须保持这些
+   回归不退化。
 2. 在协议级烟测基础上，以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
    wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
-3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
+3. 如确有产品需求，再增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
 4. 在已落地的版本化客户端 profile 注册表上，逐个加入有真实请求样本支撑的兼容性分支；
    每个分支必须有 focused test，默认路径不得依赖 User-Agent 猜测。
