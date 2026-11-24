@@ -983,6 +983,39 @@ test('lists and patches one native VTODO occurrence without losing wire properti
   );
 });
 
+test('uses default task visibility and lock permissions for VTODO occurrence edits', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
+    uid: 'todo-occurrence-shared-permission@test',
+  }), {
+    href: 'todo-occurrence-shared-permission.ics',
+    ifNoneMatch: '*',
+  });
+  const visible = store.listTodoOccurrences(memberId, created.object.entity_id);
+  assert.equal(visible.occurrences.length, 1);
+
+  const updated = store.updateTodoOccurrence(
+    memberId,
+    created.object.entity_id,
+    visible.occurrences[0].recurrence_id,
+    { title: '成员更新的提醒例外' },
+    { ifMatch: visible.etag },
+  );
+  assert.equal(updated.occurrence.title, '成员更新的提醒例外');
+
+  database.prepare('UPDATE tasks SET locked = 1 WHERE id = ?').run(created.object.entity_id);
+  const locked = store.listTodoOccurrences(memberId, created.object.entity_id);
+  assert.throws(
+    () => store.updateTodoOccurrence(
+      memberId,
+      created.object.entity_id,
+      locked.occurrences[0].recurrence_id,
+      { title: '不应更新的锁定例外' },
+      { ifMatch: locked.etag },
+    ),
+    (error) => error.status === 403 && error.code === 'caldav_object_read_only',
+  );
+});
+
 test('reads generated native VTODO occurrences without materializing tasks', () => {
   const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
     uid: 'todo-generated-api@test',

@@ -50,7 +50,9 @@ ICS 快照中，不会被压平成一个错误的本地任务。客户端提交�
 master，任务列表/完成逻辑不会把例外伪造成普通任务。现在也提供
 `GET/PATCH /api/v1/tasks/:id/occurrences/:recurrenceId`（GET 路径省略最后一段）用于读取和
 编辑已有的显式例外：PATCH 通过完整对象和 `If-Match` ETag 写回，保留 VALARM/未知属性，且
-只允许 native VTODO 的创建者或管理员修改。GET `/api/v1/tasks/:id/occurrences` 默认仍只返回
+沿用 native VTODO 所在集合的权限：默认提醒集合按任务行可见性开放未锁定任务的编辑，锁定
+任务只允许锁定创建者或管理员；客户端创建的提醒集合仍只允许集合创建者或管理员写入。GET
+`/api/v1/tasks/:id/occurrences` 默认仍只返回
 已有的显式 `RECURRENCE-ID` 例外；带 `include_generated=true&from=YYYY-MM-DD&to=YYYY-MM-DD`
 时，会在最多 366 天的闭区间内只读展开 `RRULE ∪ RDATE − EXDATE`，显式例外优先，生成行不
 写入任务表；对一个确实由 master 的 `RRULE`/`RDATE` 生成且尚无显式例外的 `recurrence_id`，
@@ -107,8 +109,7 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 
 1. 在现有默认集合权限对齐的基础上，增加客户端创建日历/任务列表的细粒度权限矩阵和管理员
    审计，并把集合删除结果接入更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
-2. 为已接入任务详情的 VTODO occurrence 补上更细的权限语义；再逐项对照 VEVENT/VTODO
-   `RDATE` 的客户端 wire format、Apple、
+2. 逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、
    Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
