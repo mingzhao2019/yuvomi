@@ -105,12 +105,46 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
   `MOVE` 还要覆盖同 UID 改名、目标覆盖、UID 冲突、跨 VEVENT/VTODO 拒绝、集合归属更新和
   sync-token 中的源删除/目标新增。
 
+### 已核实的互操作边界（2026-11-24）
+
+本阶段只把 RFC 和项目官方资料当作协议依据；应用商店说明、博客和单个用户报告只能作为
+待抓包的线索，不能直接变成服务器分支：
+
+- [Radicale v3](https://radicale.org/v3.html) 适合作为现有协议层，覆盖日历、待办和常见
+  WebDAV/CalDAV 交互；[Xandikos](https://www.xandikos.org/) 是另一种完整的 CalDAV/CardDAV
+  服务端，其[配置说明](https://www.xandikos.org/configuration/)显示默认严格拒绝不符合标准的请求。
+  本分支继续让 Radicale 处理协议、让 Node
+  处理 SQLite 和 Yuvomi 权限，不把第二套服务端数据模型引入进来。
+- [sabre/dav 的 CalDAV 插件](https://github.com/sabre-io/dav/blob/master/lib/CalDAV/Plugin.php)
+  可作为组件校验的交叉参考；其[调度说明](https://sabre.io/dav/scheduling/)把 CalDAV
+  scheduling 的范围限定在 VEVENT。当前 Yuvomi 只公开 VEVENT/VTODO 集合，不伪造
+  VJOURNAL 或 VTODO scheduling 能力。
+- Apple 的[日历 CalDAV 账户说明](https://support.apple.com/en-mide/guide/calendar/icl4308d6701/mac)
+  证明了手动/高级 CalDAV 服务路径是需要支持的入口；Apple 的具体 PROPFIND、REPORT、
+  `VALARM` 和 VTODO wire format 仍必须通过真实客户端样本确认。
+- [Thunderbird 的项目模型说明](https://source-docs.thunderbird.net/en/latest/calendar/item_model.html)
+  明确覆盖 VEVENT 和 VTODO，不覆盖 VJOURNAL。因此 Thunderbird profile 只需要围绕这两类
+  对象的请求顺序和属性表示验证，不能据此放宽集合组件类型。
+- [DAVx⁵](https://manual.davx5.com/introduction.html) 是 Android 的 CalDAV/CardDAV 同步
+  管理器，VTODO 需要 [Tasks.org、jtx Board 等兼容任务提供者](https://manual.davx5.com/tasks_notes.html)。
+  [Tasks.org 通过 DAVx⁵ 的说明](https://tasks.org/docs/sync_davx5/)还明确列出：通过 DAVx⁵
+  时任务客户端不能管理列表的创建、改名、颜色和删除。因此集合元数据必须由服务端/管理页
+  保持稳定，不能假设 Android 任务客户端会回写它。
+- [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html) 定义的重复集合仍是
+  `DTSTART + RRULE + RDATE - EXDATE`；`FREQ=YEARLY;INTERVAL=2`、TZID、DATE/DATE-TIME
+  和例外都必须由同一套服务端语义计算。客户端 profile 只能选择已证实的表示兼容处理，
+  不能改变这个集合的业务含义。
+
+因此，eM Client、Dida/TickTick、飞书以及其他 Android 应用目前只登记 profile，不启用行为
+分叉。新增兼容分支前，先保存脱敏的请求方法/路径/头、DAV XML、原始 ICS、响应状态/头和
+客户端版本，再添加可重放的 focused test；缺少其中任一项时，继续走通用 RFC 路径。
+
 ## 后续阶段
 
 1. 在现有默认集合权限对齐的基础上，增加客户端创建日历/任务列表的细粒度权限矩阵和管理员
    审计，并把集合删除结果接入更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
-2. 逐项对照 VEVENT/VTODO `RDATE` 的客户端 wire format、Apple、
-   Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
+2. 以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
+   wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，
    不把飞书任意多成员、多归属列表伪装成普通 CalDAV 集合。
 4. 在已落地的版本化客户端 profile 注册表上，逐个加入有真实请求样本支撑的兼容性分支；
