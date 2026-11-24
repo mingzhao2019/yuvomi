@@ -160,7 +160,8 @@ MOVE 后的 GET/DELETE 生命周期；重复规则 fixture 覆盖
 `FREQ=YEARLY;INTERVAL=2`、`RDATE`、`EXDATE`、`VALARM` 和跨 2027/2028/2030
 时间窗口的 REPORT；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
 回归。它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
-请求头，但目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
+请求头，并验证 MOVE 后 `sync-collection` 增量同时报告源对象删除和目标对象新增；
+目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
 
 专项 Node 测试还会验证权限桥接：根、principal、可写集合、只读集合和未知
 `MKCALENDAR` 目标分别返回预期的 Radicale 权限字符串；权限查询失败时 Python 插件闭合拒绝。

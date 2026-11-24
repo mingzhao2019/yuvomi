@@ -200,6 +200,20 @@ if (!python) {
       </C:filter>
     </C:calendar-query>`;
 
+  const syncReport = (token = '') => ({
+    method: 'REPORT',
+    headers: {
+      Depth: '1',
+      'Content-Type': 'application/xml; charset=utf-8',
+      'User-Agent': 'DAVx5/4.4',
+    },
+    body: `<?xml version="1.0" encoding="utf-8"?>
+      <D:sync-collection xmlns:D="DAV:">
+        <D:sync-token>${token}</D:sync-token>
+        <D:prop><D:getetag/></D:prop>
+      </D:sync-collection>`,
+  });
+
   async function request(path, init = {}) {
     const headers = new Headers(init.headers || {});
     if (!headers.has('Authorization')) headers.set('Authorization', authHeader);
@@ -479,5 +493,49 @@ if (!python) {
     });
     assert.equal(excludedYear.status, 207, excludedYear.body);
     assert.doesNotMatch(excludedYear.body, /http-interval-two\.ics/);
+  });
+
+  test('reports MOVE as a sync-token deletion plus target insertion', async () => {
+    const collection = `/dav/user-${userId}/cal-${calendarId}/`;
+    const source = `${collection}http-sync-source.ics`;
+    const target = `${collection}http-sync-target.ics`;
+    const put = await request(source, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'DAVx5/4.4',
+      },
+      body: eventIcs.replace(/http-event-smoke/g, 'http-sync-smoke'),
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+
+    const initial = await request(collection, syncReport());
+    assert.equal(initial.status, 207, initial.body);
+    assert.match(initial.body, /http-sync-source\.ics/);
+    const token = initial.body.match(/<[^>]*sync-token[^>]*>([^<]+)<\/[^>]*sync-token>/i)?.[1];
+    assert.ok(token, `initial sync response must contain a token: ${initial.body}`);
+
+    const moved = await request(source, {
+      method: 'MOVE',
+      headers: {
+        Destination: `${base}${target}`,
+        Overwrite: 'F',
+        'User-Agent': 'DAVx5/4.4',
+      },
+    });
+    assert.equal(moved.status, 201, moved.body);
+
+    const delta = await request(collection, syncReport(token));
+    assert.equal(delta.status, 207, delta.body);
+    assert.match(delta.body, /http-sync-source\.ics/);
+    assert.match(delta.body, /http-sync-target\.ics/);
+    assert.match(delta.body, /404 Not Found/);
+
+    const deleted = await request(target, {
+      method: 'DELETE',
+      headers: { 'User-Agent': 'DAVx5/4.4' },
+    });
+    assert.equal(deleted.status, 200, deleted.body);
   });
 }
