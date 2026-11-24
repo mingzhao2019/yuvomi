@@ -7,6 +7,7 @@ import { csrfMiddleware } from '../middleware/csrf.js';
 import * as db from '../db.js';
 import { hashPassword } from '../utils/password.js';
 import { isRadicaleReady } from '../services/caldav-radicale.js';
+import * as store from '../services/caldav-server-store.js';
 
 const router = express.Router();
 const CREDENTIAL_NAME_MAX = 80;
@@ -37,6 +38,14 @@ router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
       updated_at: row?.updated_at ?? null,
     },
   });
+});
+
+router.get('/collections', requireAuth, (req, res, next) => {
+  try {
+    return res.json({ data: store.listCollectionMetadata(actorId(req)) });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, (req, res) => {

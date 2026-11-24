@@ -11,6 +11,13 @@ const CASE_REASONS = {
 
 export function caldavServerPaths() {
   return withCaseReasons('caldav-server', CASE_REASONS, {
+    '/api/v1/caldav-server/collections': {
+      get: op({
+        summary: 'List native CalDAV collections',
+        tag: 'CalDAV Server',
+        description: 'Lists the native VEVENT and VTODO collections visible to the current account. The response exposes client-facing paths, display metadata, ownership and a visibility-aware object count; it does not expose internal collection keys or credentials.',
+      }),
+    },
     '/api/v1/caldav-server/settings': {
       get: op({
         summary: 'Get native CalDAV server settings',

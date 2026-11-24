@@ -22,6 +22,7 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 追加集合访问、审计和本地提醒编辑标记。管理接口暂为：
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
+- `GET /api/v1/caldav-server/collections`（当前账户可见的 VEVENT/VTODO 集合、客户端路径、归属和可见对象数）
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
 - `DELETE /api/v1/caldav-server/credentials/:id`
 

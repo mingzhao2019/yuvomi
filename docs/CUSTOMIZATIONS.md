@@ -211,6 +211,10 @@
   投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入和移动。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。
+- 应用层现提供 `GET /api/v1/caldav-server/collections`，返回当前账户可见的本地
+  VEVENT/VTODO 集合、客户端路径、默认标记、归属、管理能力和按行权限计算的对象数；响应不
+  暴露 Radicale/Node 内部 collection key。它是后续集合管理 UI、共享权限矩阵和管理员审计
+  的稳定读取入口，不代表共享写权限已经完成。
 
 ## 高风险文件和区域
 

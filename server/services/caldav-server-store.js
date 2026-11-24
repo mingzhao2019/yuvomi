@@ -1128,6 +1128,38 @@ export function getCollections(userId) {
 }
 
 /**
+ * Return the native collections in the shape used by the application
+ * management UI. The DAV adapter needs the internal collection key and
+ * Radicale metadata; the UI must not depend on either implementation detail.
+ * Object counts are calculated through the same visibility-aware source path
+ * used by PROPFIND/REPORT, so a private row never changes another member's
+ * count.
+ */
+export function listCollectionMetadata(userId) {
+  const database = db.get();
+  const role = database.prepare('SELECT role FROM users WHERE id = ?').get(userId)?.role;
+  const isAdmin = role === 'admin';
+  return allCollections(database, userId).map((info) => {
+    const calendar = info.calendarId
+      ? database.prepare('SELECT is_default FROM local_calendars WHERE id = ?').get(info.calendarId)
+      : null;
+    const ownerId = info.createdBy == null ? null : Number(info.createdBy);
+    const canManage = isAdmin || ownerId === null || ownerId === Number(userId);
+    return {
+      href: info.href,
+      display_name: info.displayName,
+      component: info.component,
+      color: info.color ?? null,
+      description: info.description,
+      is_default: info.key === 'tasks:local' || Boolean(calendar?.is_default),
+      created_by: ownerId,
+      can_manage: canManage,
+      object_count: sourceRows(database, userId, info.key).length,
+    };
+  });
+}
+
+/**
  * Create a client-requested local collection while keeping its DAV path
  * separate from Yuvomi's numeric ids.  Radicale has already validated the
  * WebDAV parent and collection tag; this layer still validates the component

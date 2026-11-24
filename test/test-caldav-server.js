@@ -208,6 +208,22 @@ test('discovers local calendar and VTODO collections with the correct component'
   assert.equal(principal.children.find((child) => child.href === `cal-${calendarId}`)?.component, 'VEVENT');
 });
 
+test('lists native collections for the application management surface', () => {
+  const rows = store.listCollectionMetadata(userId);
+  const calendar = rows.find((row) => row.href === `cal-${calendarId}`);
+  const reminders = rows.find((row) => row.href === 'tasks');
+  assert.ok(calendar);
+  assert.ok(reminders);
+  assert.equal(calendar.component, 'VEVENT');
+  assert.equal(reminders.component, 'VTODO');
+  assert.equal(calendar.created_by, null);
+  assert.equal(calendar.is_default, true);
+  assert.equal(calendar.object_count, 0);
+  assert.equal(reminders.object_count, 0);
+  assert.equal(calendar.can_manage, true);
+  assert.equal(Object.hasOwn(calendar, 'key'), false);
+});
+
 test('creates client-requested VEVENT and VTODO collections without exposing database ids', () => {
   const principal = auth.principalForUser(userId);
   const calendar = store.createCollection(userId, principal, `/${principal}/phone-calendar/`, {
