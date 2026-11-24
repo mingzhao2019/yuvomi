@@ -131,7 +131,7 @@ if (!python) {
     'BEGIN:VTODO',
     'UID:http-todo-smoke@yuvomi.test',
     'DTSTAMP:20261124T080000Z',
-    'DTSTART;TZID=Europe/Berlin:20261202T090000',
+    'DTSTART;TZID=Asia/Tokyo:20261202T003000',
     'DUE:20261202T170000Z',
     'SUMMARY:HTTP smoke reminder',
     'STATUS:NEEDS-ACTION',
@@ -491,7 +491,7 @@ if (!python) {
     const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
     assert.equal(fetched.status, 200, fetched.body);
     assert.match(fetched.body, /UID:http-todo-smoke@yuvomi\.test/);
-    assert.match(fetched.body, /DTSTART;TZID=Europe\/Berlin:20261202T090000/);
+    assert.match(fetched.body, /DTSTART;TZID=Asia\/Tokyo:20261202T003000/);
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
 
     const report = await request(`/dav/user-${userId}/tasks/`, {

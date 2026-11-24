@@ -421,7 +421,11 @@ function upsertTask(todo, accountId, createdBy, objectUrl = null, taskListOrOpti
     ? taskListOrOptions.defaultAssignees ?? []
     : explicitAssignees;
   const { date, time } = splitDue(todo.due, householdTimeZone(d));
-  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(d));
+  // DTSTART's calendar date belongs to its own DATE/TZID value. Converting its
+  // instant through the household zone would move a client task at Tokyo
+  // midnight to the previous Berlin day. DUE remains a household wall-clock
+  // field and intentionally keeps splitDue's existing conversion.
+  const startDate = todo.dtstartDate || splitDue(todo.dtstart, householdTimeZone(d)).date;
 
   // Zeile und Tags in einer Transaktion. Der STATUS einer schon gespiegelten
   // Zeile gehört nicht dazu: er wird zusammen mit seinem Erledigungseintrag in

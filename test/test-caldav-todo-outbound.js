@@ -212,6 +212,7 @@ test('VTODO DTSTART und DURATION bleiben für Starttag und Roundtrip sichtbar', 
   ].join('\r\n'));
   assert.equal(todo.dtstart, '2026-08-04T07:30:00Z');
   assert.equal(todo.dtstartZone, 'Europe/Berlin');
+  assert.equal(todo.dtstartDate, '2026-08-04');
   assert.equal(todo.duration, 'PT2H');
 
   const task = {
@@ -231,6 +232,28 @@ test('VTODO DTSTART und DURATION bleiben für Starttag und Roundtrip sichtbar', 
   ].join('\r\n');
   const unchanged = icsFieldsForTask(task, false, 'Europe/Berlin', original);
   assert.equal(unchanged.DTSTART, undefined, 'gleicher Starttag bewahrt die fremde Uhrzeit und Zone');
+});
+
+test('VTODO DTSTART uses the client wire date instead of the household instant date', () => {
+  const accountId = reset();
+  enableList(accountId);
+  const [todo] = parseVTODO(serverTodo({ extra: [
+    'DTSTART;TZID=Asia/Tokyo:20261124T003000',
+  ] }));
+  assert.equal(todo.dtstart, '2026-11-23T15:30:00Z');
+  assert.equal(todo.dtstartDate, '2026-11-24');
+  const id = upsertTask(todo, accountId, 1, OBJ_URL);
+  assert.equal(reloadTask(id).start_date, '2026-11-24');
+
+  const original = serverTodo({ extra: [
+    'DTSTART;TZID=Asia/Tokyo:20261124T003000',
+  ] });
+  const task = reloadTask(id);
+  assert.equal(
+    icsFieldsForTask(task, false, 'Europe/Berlin', original).DTSTART,
+    undefined,
+    '同一 wire 日期的异步编辑保留客户端时间和 TZID',
+  );
 });
 
 test('Der VTODO-Inbound spiegelt DTSTART in start_date und entfernt es wieder', () => {

@@ -416,6 +416,11 @@ function dateLineZone(block, prop) {
   return /Z$/i.test(value) ? 'UTC' : null;
 }
 
+function wireCalendarDate(value, fallback = null) {
+  const match = /^(\d{4})(\d{2})(\d{2})(?:T\d{6}(?:Z)?)?$/i.exec(String(value || '').trim());
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : fallback;
+}
+
 /**
  * Weicht DTSTART von DUE ab - in Datum, Uhrzeit oder Schreibweise (Zone, Datum
  * gegen Zeit)? Dann rechnet die Serie von DTSTART aus, und DUE allein
@@ -460,6 +465,7 @@ function parseVTODO(ics) {
     const dtstartM = block.match(dtstartRe);
     let dtstart = null;
     let dtstartZone = null;
+    let dtstartDate = null;
     if (dtstartM) {
       const params = dtstartM[1];
       const value = dtstartM[2].trim();
@@ -467,6 +473,7 @@ function parseVTODO(ics) {
       const dateOnly = /;VALUE=DATE(?![-\w])/i.test(params) || /^\d{8}$/.test(value);
       dtstart = formatICSDate(value, dateOnly, tzMatch ? tzMatch[1].trim() : null);
       dtstartZone = dateLineZone(block, 'DTSTART');
+      dtstartDate = wireCalendarDate(value, dtstart?.slice(0, 10) || null);
     }
     // DUE date / datetime (reuse VEVENT date-line parsing semantics)
     const dueRe   = /^DUE((?:;[^:;]*)*):(.*)$/im;
@@ -488,7 +495,7 @@ function parseVTODO(ics) {
     todos.push({
       uid, summary, description, completed, completedAt: completedInstant(completedAt),
       status, due, priority, tags, parentUid, childUids,
-      dtstart, dtstartZone, duration: get('DURATION'),
+      dtstart, dtstartZone, dtstartDate, duration: get('DURATION'),
       override: get('RECURRENCE-ID') !== null,
       exceptions: get('EXDATE') !== null || get('RDATE') !== null,
       dueZone: dateLineZone(block, 'DUE'),

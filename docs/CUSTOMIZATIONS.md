@@ -185,8 +185,9 @@
   `RDATE` 组合会作为完整 VTODO 对象 round-trip；只提交单个 `RECURRENCE-ID` 时按 ETag
   合并回原对象。主项 RRULE 仍映射到本地任务，例外组件保留在原始 ICS 快照中，不能静默
   丢弃；native VTODO 例外还会写入独立的 occurrence 投影表。
-  `DTSTART` 会映射到任务的本地 `start_date`，客户端已有的时间/`TZID` 表示在开始日未改变时
-  保留；没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
+  `DTSTART` 按 wire 上的 DATE/`TZID` 日历日期映射到任务的本地 `start_date`，不能先按家庭时区
+  转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。`DUE` 的带时限值
+  仍按家庭时区映射为 Yuvomi 墙上时间。没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
   会移除互斥的 `DURATION`。
   native VTODO 例外通过 `/api/v1/tasks/:id/occurrences` 读取、通过带 `If-Match` 的 PATCH 编辑，保留未知属性和
   VALARM。该 API 默认只编辑/返回已有显式例外；传入 `include_generated=true` 以及不超过 366 天的

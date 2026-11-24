@@ -207,7 +207,7 @@ function startField(date, dueDate, dueTime) {
  * reads only the start property: parsing the whole object here would make a
  * title-only outbound edit depend on unrelated malformed extensions.
  */
-function serverDtstartDate(serverIcs, tz) {
+function serverDtstartDate(serverIcs) {
   const unfolded = unfoldICS(serverIcs || '');
   // A VTIMEZONE also contains DTSTART transition definitions. Restrict the
   // lookup to the VTODO block so a zone's historical onset cannot make a task
@@ -217,13 +217,12 @@ function serverDtstartDate(serverIcs, tz) {
   if (!match) return null;
   const params = match[1] || '';
   const value = match[2].trim();
+  const wireDate = /^(\d{4})(\d{2})(\d{2})(?:T\d{6}(?:Z)?)?$/i.exec(value);
+  if (wireDate) return `${wireDate[1]}-${wireDate[2]}-${wireDate[3]}`;
   const tzid = /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null;
   const dateOnly = /;VALUE=DATE(?![-\w])/i.test(params) || /^\d{8}$/.test(value);
   const normalized = formatICSDate(value, dateOnly, tzid);
-  if (!normalized) return null;
-  if (normalized.length === 10) return normalized;
-  if (normalized.endsWith('Z')) return utcToWall(normalized, tz)?.date || normalized.slice(0, 10);
-  return normalized.slice(0, 10);
+  return normalized?.slice(0, 10) || null;
 }
 
 /**
@@ -238,7 +237,7 @@ function dtstartFieldForTask(task, tz, serverIcs) {
   // day is actually available.
   if (!task.start_date) return undefined;
   const desired = startField(task.start_date, task.due_date, task.due_time);
-  if (serverIcs && serverDtstartDate(serverIcs, tz) === (task.start_date || null)) return undefined;
+  if (serverIcs && serverDtstartDate(serverIcs) === (task.start_date || null)) return undefined;
   return desired;
 }
 

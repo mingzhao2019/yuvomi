@@ -1497,7 +1497,7 @@ function updateTask(
   const current = database.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
   assertWritableOwner(database, userId, 'task', taskId, info);
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
-  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(database));
+  const startDate = todo.dtstartDate || splitDue(todo.dtstart, householdTimeZone(database)).date;
   const status = mapVtodoStatus(todo, current?.status);
   const priority = mapVtodoPriority(todo.priority, current?.priority);
   database.prepare(`
@@ -1521,7 +1521,7 @@ function updateTask(
 
 function insertTask(database, userId, todo, parentId = null, taskListId = null) {
   const { date, time } = splitDue(todo.due, householdTimeZone(database));
-  const { date: startDate } = splitDue(todo.dtstart, householdTimeZone(database));
+  const startDate = todo.dtstartDate || splitDue(todo.dtstart, householdTimeZone(database)).date;
   const status = mapVtodoStatus(todo);
   const priority = mapVtodoPriority(todo.priority);
   const result = database.prepare(`
