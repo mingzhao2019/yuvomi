@@ -91,13 +91,16 @@ if (!python) {
       'User-Agent': 'CalendarAgent/1.0',
     },
     body: `<?xml version="1.0" encoding="utf-8"?>
-      <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+      <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
+        xmlns:ICAL="http://apple.com/ns/ical/">
         <D:prop>
           <D:displayname/>
           <D:resourcetype/>
           <D:getetag/>
           <D:current-user-privilege-set/>
           <C:supported-calendar-component-set/>
+          <C:calendar-description/>
+          <ICAL:calendar-color/>
           <C:calendar-data/>
         </D:prop>
       </D:propfind>`,
@@ -249,6 +252,78 @@ if (!python) {
       body: eventIcs.replace('HTTP smoke event', 'updated event'),
     });
     assert.ok([200, 204].includes(update.status), update.body);
+  });
+
+  test('creates a native VEVENT collection, updates its metadata, moves and deletes an object', async () => {
+    const collection = `/dav/user-${userId}/http-created-calendar/`;
+    const mkcalendar = await request(collection, {
+      method: 'MKCALENDAR',
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'Thunderbird/145.0',
+      },
+      body: `<?xml version="1.0" encoding="utf-8"?>
+        <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"
+          xmlns:ICAL="http://apple.com/ns/ical/">
+          <D:set><D:prop>
+            <D:displayname>HTTP created calendar</D:displayname>
+            <C:calendar-description>Created by the protocol smoke test</C:calendar-description>
+            <C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set>
+            <ICAL:calendar-color>#102030</ICAL:calendar-color>
+          </D:prop></D:set>
+        </C:mkcalendar>`,
+    });
+    assert.ok([201, 204].includes(mkcalendar.status), mkcalendar.body);
+
+    const metadata = await request(collection, propfind('0'));
+    assert.equal(metadata.status, 207, metadata.body);
+    assert.match(metadata.body, /HTTP created calendar/);
+    assert.match(metadata.body, /#102030/i);
+
+    const renamed = await request(collection, {
+      method: 'PROPPATCH',
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'User-Agent': 'CalendarAgent/1.0',
+      },
+      body: `<?xml version="1.0" encoding="utf-8"?>
+        <D:propertyupdate xmlns:D="DAV:" xmlns:ICAL="http://apple.com/ns/ical/">
+          <D:set><D:prop>
+            <D:displayname>HTTP renamed calendar</D:displayname>
+            <ICAL:calendar-color>#203040</ICAL:calendar-color>
+          </D:prop></D:set>
+        </D:propertyupdate>`,
+    });
+    assert.equal(renamed.status, 207, renamed.body);
+    const renamedMetadata = await request(collection, propfind('0'));
+    assert.match(renamedMetadata.body, /HTTP renamed calendar/);
+    assert.match(renamedMetadata.body, /#203040/i);
+
+    const source = `/dav/user-${userId}/cal-${calendarId}/http-event-smoke.ics`;
+    const moved = await request(source, {
+      method: 'MOVE',
+      headers: {
+        Destination: `${base}${collection}moved-event.ics`,
+        Overwrite: 'F',
+        'User-Agent': 'Thunderbird/145.0',
+      },
+    });
+    assert.ok([201, 204].includes(moved.status), moved.body);
+    const movedObject = await request(`${collection}moved-event.ics`, {
+      headers: { 'User-Agent': 'Thunderbird/145.0' },
+    });
+    assert.equal(movedObject.status, 200, movedObject.body);
+    assert.match(movedObject.body, /UID:http-event-smoke@yuvomi\.test/);
+    const sourceAfterMove = await request(source);
+    assert.equal(sourceAfterMove.status, 404, sourceAfterMove.body);
+
+    const deleted = await request(`${collection}moved-event.ics`, {
+      method: 'DELETE',
+      headers: { 'User-Agent': 'CalendarAgent/1.0' },
+    });
+    assert.equal(deleted.status, 200, deleted.body);
+    const deletedObject = await request(`${collection}moved-event.ics`);
+    assert.equal(deletedObject.status, 404, deletedObject.body);
   });
 
   test('round-trips a native VTODO through the public collection', async () => {

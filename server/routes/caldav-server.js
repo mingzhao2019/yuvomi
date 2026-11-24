@@ -44,6 +44,26 @@ function copyResponseHeaders(upstream, res) {
   }
 }
 
+function rewriteDavDestination(req, value) {
+  const raw = String(value || '').trim();
+  if (!raw) return raw;
+  const publicHost = String(req.headers.host || '').toLowerCase();
+  let parsed;
+  try {
+    parsed = new URL(raw, `${req.protocol || 'http'}://${publicHost || 'localhost'}`);
+  } catch {
+    return raw;
+  }
+  if (parsed.host && publicHost && parsed.host.toLowerCase() !== publicHost) return raw;
+
+  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
+  let path = parsed.pathname || '/';
+  if (path === mount) path = '/';
+  else if (path.startsWith(`${mount}/`)) path = path.slice(mount.length) || '/';
+  else if (parsed.host) return raw;
+  return `${path}${parsed.search || ''}`;
+}
+
 async function publicDavProxy(req, res) {
   const auth = await authenticateCaldavRequest(req);
   if (!auth.ok) return sendAuthFailure(res, auth);
@@ -64,6 +84,7 @@ async function publicDavProxy(req, res) {
     if (value !== undefined) headers[name] = value;
   }
   headers.host = `127.0.0.1:${target.port}`;
+  if (headers.destination) headers.destination = rewriteDavDestination(req, headers.destination);
   headers['x-remote-user'] = auth.principal;
   headers['x-yuvomi-client-profile'] = auth.profile;
   headers['x-yuvomi-client-profile-version'] = String(auth.profileVersion);

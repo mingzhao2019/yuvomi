@@ -474,6 +474,20 @@ function collectionFromPath(userId, principal, path) {
   return readable(collectionKeyForCalendar(id));
 }
 
+function knownCollectionSegment(database, segment) {
+  if (segment === 'tasks') return true;
+  const mapped = database.prepare(`
+    SELECT 1
+      FROM caldav_server_collection_paths
+     WHERE href = ?
+  `).get(segment);
+  if (mapped) return true;
+  const builtInCalendar = /^cal-(\d+)$/.exec(segment);
+  return Boolean(builtInCalendar && database.prepare(
+    'SELECT 1 FROM local_calendars WHERE id = ?'
+  ).get(Number(builtInCalendar[1])));
+}
+
 function objectFromPath(userId, principal, path) {
   const segments = pathSegments(path);
   if (segments.length !== 3 || segments[0] !== principal) return null;
@@ -519,16 +533,7 @@ export function permissionsForPath(userId, principal, path) {
     // A direct child that is not mapped yet is the only shape Radicale may
     // send to MKCALENDAR. Existing but unreadable collections must remain
     // denied rather than being mistaken for a new path.
-    const mapped = database.prepare(`
-      SELECT 1
-        FROM caldav_server_collection_paths
-       WHERE href = ?
-    `).get(collectionSegment);
-    const builtInCalendar = /^cal-(\d+)$/.exec(collectionSegment);
-    const knownCalendar = builtInCalendar && database.prepare(
-      'SELECT 1 FROM local_calendars WHERE id = ?'
-    ).get(Number(builtInCalendar[1]));
-    if (collectionSegment === 'tasks' || mapped || knownCalendar) return '';
+    if (knownCollectionSegment(database, collectionSegment)) return '';
     return segments.length === 2 ? 'rw' : '';
   }
 
@@ -1834,7 +1839,17 @@ export function discover(userId, principal, path, depth = '0') {
     };
   }
   const found = collectionFromPath(userId, principal, path);
-  if (!found) throw new CaldavStoreError(404, 'CalDAV path not found.', 'caldav_path_not_found');
+  if (!found) {
+    const segments = pathSegments(path);
+    // Radicale probes the direct child before MKCALENDAR. An unknown child is
+    // therefore an empty resource at this stage; known-but-inaccessible
+    // collections and every deeper/foreign path remain a hard 404.
+    if (segments.length === 2 && segments[0] === principal
+      && !knownCollectionSegment(database, segments[1])) {
+      return { kind: 'empty', path };
+    }
+    throw new CaldavStoreError(404, 'CalDAV path not found.', 'caldav_path_not_found');
+  }
   if (found.kind === 'root') {
     return {
       kind: 'root',

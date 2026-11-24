@@ -95,13 +95,14 @@ def _request(method, path, params=None, body=None, content_type=None,
         raise AdapterError("Yuvomi CalDAV storage is unavailable") from error
 
 
-def _item(collection_path, data):
+def _item(collection_path, data, collection=None):
     return radicale_item.Item(
         # BaseCollection.path is already Radicale's stripped form.  The
         # object response also carries a slash-delimited path; both forms are
         # safe because the Node store emits only validated principal/collection
         # segments, so normalize without re-running strip_path's assertion.
         collection_path=str(collection_path or "").strip("/"),
+        collection=collection,
         href=data.get("href"),
         text=data.get("raw_ics") or "",
         etag=data.get("etag"),
@@ -146,7 +147,7 @@ class Collection(BaseCollection):
     def get_all(self):
         payload = _request("GET", "objects", {"collection": self._key()}, principal=self._principal_name)
         for entry in payload.get("objects", []):
-            yield _item(self.path, entry)
+            yield _item(self.path, entry, self)
 
     def get_multi(self, hrefs):
         by_href = {item.href: item for item in self.get_all()}
@@ -164,7 +165,7 @@ class Collection(BaseCollection):
             {"X-Yuvomi-If-Match": old.etag} if old else {"X-Yuvomi-If-None-Match": "*"},
             principal=self._principal_name,
         )
-        return _item(self.path, payload["object"]), old
+        return _item(self.path, payload["object"], self), old
 
     def delete(self, href=None):
         if href is None:
@@ -208,7 +209,9 @@ class Storage(BaseStorage):
             principal=principal,
         )
         if payload.get("kind") == "object":
-            yield _item(payload.get("collection_path", path), payload["object"])
+            collection_path = payload.get("collectionPath") or payload.get("collection_path") or path
+            collection = self._collection(collection_path)
+            yield _item(collection.path, payload["object"], collection)
             return
         if payload.get("kind") == "empty":
             return
