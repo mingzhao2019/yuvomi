@@ -156,6 +156,28 @@ if (!python) {
     'END:VCALENDAR',
   ].join('\r\n') + '\r\n';
 
+  const intervalTwoTodoIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Yuvomi//CalDAV HTTP Smoke//EN',
+    'BEGIN:VTODO',
+    'UID:http-todo-interval-two@yuvomi.test',
+    'DTSTAMP:20261124T080000Z',
+    'DUE:20261124T170000Z',
+    'RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3',
+    'RDATE:20271124T170000Z',
+    'EXDATE:20301124T170000Z',
+    'SUMMARY:隔两年重复的提醒测试',
+    'STATUS:NEEDS-ACTION',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:提醒事项通知',
+    'TRIGGER:-PT30M',
+    'END:VALARM',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n') + '\r\n';
+
   const calendarQuery = `<?xml version="1.0" encoding="utf-8"?>
     <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
       <D:prop><D:getetag/><C:calendar-data/></D:prop>
@@ -376,6 +398,28 @@ if (!python) {
     const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
     assert.equal(fetched.status, 200, fetched.body);
     assert.match(fetched.body, /UID:http-todo-smoke@yuvomi\.test/);
+    assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
+  });
+
+  test('round-trips biennial VTODO recurrence, exceptions and VALARM', async () => {
+    const href = `/dav/user-${userId}/tasks/http-todo-interval-two.ics`;
+    const put = await request(href, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'If-None-Match': '*',
+        'User-Agent': 'Tasks.org/4.9 DAVx5',
+      },
+      body: intervalTwoTodoIcs,
+    });
+    assert.ok([201, 204].includes(put.status), put.body);
+
+    const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3/);
+    assert.match(fetched.body, /RDATE:20271124T170000Z/);
+    assert.match(fetched.body, /EXDATE:20301124T170000Z/);
+    assert.match(fetched.body, /BEGIN:VALARM/);
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
   });
 

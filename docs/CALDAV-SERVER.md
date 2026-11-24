@@ -158,7 +158,8 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 颜色的 PROPFIND/PROPPATCH、通过公网代理改写同源绝对 `Destination` 的 MOVE，以及
 MOVE 后的 GET/DELETE 生命周期；重复规则 fixture 覆盖
 `FREQ=YEARLY;INTERVAL=2`、`RDATE`、`EXDATE`、`VALARM` 和跨 2027/2028/2030
-时间窗口的 REPORT。它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
+时间窗口的 REPORT；VTODO 也有同样的隔两年规则、例外和 `VALARM` round-trip
+回归。它使用 Apple Calendar、Thunderbird 和 Tasks.org/DAVx⁵ 风格的
 请求头，但目前只验证通用 RFC 语义，不把客户端名称当成业务分叉条件。
 
 专项 Node 测试还会验证权限桥接：根、principal、可写集合、只读集合和未知
