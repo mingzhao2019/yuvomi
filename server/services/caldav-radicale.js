@@ -154,11 +154,13 @@ export async function stopRadicale(deadline = Date.now() + 5_000) {
   target = null;
   ready = false;
   if (process) {
-    process.kill('SIGTERM');
+    const exited = () => process.exitCode !== null || process.signalCode !== null;
+    if (!exited()) process.kill('SIGTERM');
     await new Promise((resolve) => {
+      if (exited()) return resolve();
       const remaining = Math.max(0, deadline - Date.now());
       let timer = setTimeout(() => {
-        if (!process.killed) process.kill('SIGKILL');
+        if (!exited()) process.kill('SIGKILL');
         resolve();
       }, remaining);
       process.once('exit', () => {

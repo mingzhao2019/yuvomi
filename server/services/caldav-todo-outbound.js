@@ -208,7 +208,12 @@ function startField(date, dueDate, dueTime) {
  * title-only outbound edit depend on unrelated malformed extensions.
  */
 function serverDtstartDate(serverIcs, tz) {
-  const match = /^DTSTART((?:;[^:;]*)*):(.*)$/im.exec(unfoldICS(serverIcs || ''));
+  const unfolded = unfoldICS(serverIcs || '');
+  // A VTIMEZONE also contains DTSTART transition definitions. Restrict the
+  // lookup to the VTODO block so a zone's historical onset cannot make a task
+  // look locally edited and replace its client DTSTART representation.
+  const block = /BEGIN:VTODO([\s\S]*?)END:VTODO/i.exec(unfolded)?.[1] || '';
+  const match = /^DTSTART((?:;[^:;]*)*):(.*)$/im.exec(block);
   if (!match) return null;
   const params = match[1] || '';
   const value = match[2].trim();
