@@ -54,7 +54,8 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 VTODO 的 `DTSTART` 会按 wire 上的 DATE/`TZID` 日历日期映射到任务的本地 `start_date`；不能先
 把带 `TZID` 的瞬时值转换到家庭时区再取日期，否则跨时区客户端会移动到前一天或后一天。
 `DUE` 的带时限值仍按家庭时区映射为 Yuvomi 的墙上时间。客户端原本带有的 DTSTART 时间/`TZID`
-表示在开始日未改变时保留。`DURATION` 没有对应的本地列，因此在没有 `DUE`
+表示在开始日未改变时保留；native VTODO 的生成 recurrence identity 以 `DTSTART` 优先，
+缺少 `DTSTART` 时才回退到 `DUE`，并保留客户端原本省略或分离的开始边界。`DURATION` 没有对应的本地列，因此在没有 `DUE`
 时原样保留；本地任务已有 `DUE` 时，回写会移除互斥的 `DURATION`，避免把两个结束边界
 同时发给客户端。
 VEVENT/VTODO 的 `VALARM` 都会投影到 Yuvomi 的提醒：目前把 `ACTION:DISPLAY` 的绝对触发时间、

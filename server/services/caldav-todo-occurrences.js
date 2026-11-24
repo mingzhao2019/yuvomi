@@ -76,15 +76,23 @@ function recurrenceDateValues(block, property) {
 function wireDateTimeOf(block, property) {
   const match = new RegExp(`^${property}((?:;[^:\n]*)*):(.*)$`, 'im').exec(unfoldLines(block));
   if (!match) return null;
+  const params = match[1] || '';
   const value = match[2].trim();
   const dateTime = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:Z)?$/i.exec(value);
   if (!dateTime) {
     const date = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-    return date ? { date: `${date[1]}-${date[2]}-${date[3]}`, time: null } : null;
+    return date ? {
+      date: `${date[1]}-${date[2]}-${date[3]}`,
+      time: null,
+      isDate: true,
+      tzid: /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null,
+    } : null;
   }
   return {
     date: `${dateTime[1]}-${dateTime[2]}-${dateTime[3]}`,
     time: `${dateTime[4]}:${dateTime[5]}:${dateTime[6]}`,
+    isDate: false,
+    tzid: /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null,
   };
 }
 
@@ -258,8 +266,10 @@ export function todoOccurrenceWindow(from, to) {
 export function todoOccurrenceInWindow(row, window) {
   if (!window) return true;
   // An exception may intentionally clear DUE. Its RECURRENCE-ID still gives
-  // it a stable place in a bounded read window.
-  const day = dateKey(row.recurrence_id) || dateKey(row.due_date);
+  // it a stable place in a bounded read window. When DUE exists, use the
+  // edited due day first so explicit and generated projections use the same
+  // local task-facing window semantics.
+  const day = dateKey(row.due_date) || dateKey(row.recurrence_id);
   return !!day && day >= window.from && day <= window.to;
 }
 
@@ -268,11 +278,17 @@ function generatedTodoOccurrences(database, raw, window) {
   const masterBlock = blocks.find((block) => !/^RECURRENCE-ID(?:;[^:\n]*)*:/im.test(block));
   const todos = parseVTODO(raw);
   const master = todos.find((todo) => !todo.override);
-  if (!masterBlock || !master?.due || !window) return [];
+  if (!masterBlock || (!master?.dtstart && !master?.due) || !window) return [];
 
   const zone = householdTimeZone(database);
-  const allDay = !String(master.due).includes('T');
+  // RFC 5545 recurrence identities are anchored at DTSTART. A number of
+  // VTODO clients omit DTSTART and use DUE as the only date, so retain that
+  // as the compatibility fallback instead of rejecting those objects.
+  const anchorProperty = master.dtstart ? 'DTSTART' : 'DUE';
+  const anchor = master.dtstart || master.due;
+  const wireAnchor = wireDateTimeOf(masterBlock, anchorProperty);
   const wireDue = wireDateTimeOf(masterBlock, 'DUE');
+  const allDay = !String(anchor).includes('T');
   const exdates = recurrenceDateValues(masterBlock, 'EXDATE');
   const rdates = recurrenceDateValues(masterBlock, 'RDATE');
   const explicitIds = new Set(blocks.map(recurrenceIdFromComponent).filter(Boolean));
@@ -280,18 +296,54 @@ function generatedTodoOccurrences(database, raw, window) {
   const generated = [];
   const seen = new Set();
 
-  const append = (due, source) => {
-    const normalized = String(due || '').trim();
-    const split = splitDue(normalized, zone);
-    const day = split.date || dateKey(normalized);
+  // A VTODO may carry both a start and a due boundary. Every recurrence gets
+  // the same boundary offset; the recurrence identity itself remains the
+  // DTSTART instant. With no DTSTART, DUE is the anchor and therefore maps
+  // one-to-one as it did historically.
+  let dueOffsetMs = 0;
+  let dueOffsetDays = 0;
+  let canDeriveDue = Boolean(master.due);
+  if (master.dtstart && master.due) {
+    if (wireAnchor?.isDate && wireDue?.isDate) {
+      const offsetMs = (
+        Date.parse(`${wireDue.date}T00:00:00Z`)
+        - Date.parse(`${wireAnchor.date}T00:00:00Z`)
+      );
+      canDeriveDue = Number.isFinite(offsetMs);
+      if (canDeriveDue) dueOffsetDays = Math.round(offsetMs / 86400000);
+    } else {
+      const startMs = Date.parse(master.dtstart);
+      const dueMs = Date.parse(master.due);
+      dueOffsetMs = dueMs - startMs;
+      canDeriveDue = Number.isFinite(startMs) && Number.isFinite(dueMs);
+    }
+  }
+
+  const dueForAnchor = (recurrenceStart) => {
+    if (!master.due || !canDeriveDue) return null;
+    if (!master.dtstart) return recurrenceStart;
+    if (wireAnchor?.isDate && wireDue?.isDate) {
+      return shiftDateKey(String(recurrenceStart).slice(0, 10), dueOffsetDays);
+    }
+    const startMs = Date.parse(String(recurrenceStart));
+    if (!Number.isFinite(startMs)) return null;
+    return new Date(startMs + dueOffsetMs).toISOString().replace('.000Z', 'Z');
+  };
+
+  const append = (recurrenceStart, source) => {
+    const normalized = String(recurrenceStart || '').trim();
+    const due = dueForAnchor(normalized);
+    const dueSplit = due ? splitDue(due, zone) : { date: null, time: null };
+    const anchorSplit = splitDue(normalized, zone);
+    const day = dueSplit.date || anchorSplit.date || dateKey(normalized);
     if (!normalized || !day || day < window.from || day > window.to
       || excluded.has(normalized) || explicitIds.has(normalized) || seen.has(normalized)) return;
     generated.push({
       recurrence_id: normalized,
       title: master.summary,
       description: master.description,
-      due_date: split.date,
-      due_time: split.time,
+      due_date: dueSplit.date,
+      due_time: dueSplit.time,
       priority: mapVtodoPriority(master.priority),
       status: mapVtodoStatus(master),
       completed_at: null,
@@ -306,12 +358,12 @@ function generatedTodoOccurrences(database, raw, window) {
       uid: master.uid,
       summary: master.summary,
       description: master.description,
-      dtstart: master.due,
+      dtstart: anchor,
       rrule: master.rrule,
       allDay,
-      tzid: master.dueZone,
-      wireStartDate: wireDue?.date || null,
-      wireStartTime: wireDue?.time || null,
+      tzid: wireAnchor?.tzid || (anchorProperty === 'DUE' ? master.dueZone : master.dtstartZone),
+      wireStartDate: wireAnchor?.date || null,
+      wireStartTime: wireAnchor?.time || null,
       exdateRaws: exdates,
       exdates: exdates.map((entry) => entry.normalized),
     }, shiftDateKey(window.from, -2), shiftDateKey(window.to, 2));

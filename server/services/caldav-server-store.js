@@ -920,8 +920,13 @@ function compactIcsDateTime(value) {
  * writing RECURRENCE-ID so strict clients see the same recurrence space.
  */
 function todoRecurrenceIdLine(masterLines, recurrenceId) {
-  const dueLine = masterLines.find((line) => propertyNameOfIcsLine(line) === 'DUE') || '';
-  const head = dueLine.slice(0, dueLine.indexOf(':'));
+  // RFC 5545 identifies a recurring VTODO instance by DTSTART. Older and
+  // simpler task clients often omit DTSTART, in which case DUE is the only
+  // available recurrence anchor and remains the compatibility fallback.
+  const anchorLine = masterLines.find((line) => propertyNameOfIcsLine(line) === 'DTSTART')
+    || masterLines.find((line) => propertyNameOfIcsLine(line) === 'DUE')
+    || '';
+  const head = anchorLine.slice(0, anchorLine.indexOf(':'));
   const dateOnly = /;VALUE=DATE(?:;|$)/i.test(head) || /^\d{4}-\d{2}-\d{2}$/.test(String(recurrenceId));
   if (dateOnly) {
     return `RECURRENCE-ID;VALUE=DATE:${String(recurrenceId).slice(0, 10).replace(/-/g, '')}`;
@@ -947,6 +952,10 @@ function todoExceptionComponent(raw, uid, recurrenceId) {
   const lines = unfoldLines(master).split('\n').map((line) => line.replace(/\r$/, ''));
   const recurrenceLine = todoRecurrenceIdLine(lines, recurrenceId);
   if (!recurrenceLine) return null;
+  const anchorIsStart = lines.some((line) => propertyNameOfIcsLine(line) === 'DTSTART');
+  const startLine = anchorIsStart
+    ? recurrenceLine.replace(/^RECURRENCE-ID(?=[:;])/, 'DTSTART')
+    : null;
 
   const output = [];
   let nestedDepth = 0;
@@ -955,9 +964,14 @@ function todoExceptionComponent(raw, uid, recurrenceId) {
     const upper = line.trim().toUpperCase();
     const topLevel = nestedDepth === 0;
     if (topLevel && TODO_EXCEPTION_INHERITED_FIELDS.has(propertyNameOfIcsLine(line))) continue;
+    // A generated exception has its own DTSTART. Keeping the master's start
+    // would make strict clients attach the exception to the wrong instance
+    // even though RECURRENCE-ID is correct.
+    if (topLevel && anchorIsStart && propertyNameOfIcsLine(line) === 'DTSTART') continue;
     output.push(line);
     if (topLevel && propertyNameOfIcsLine(line) === 'UID' && !inserted) {
       output.push(recurrenceLine);
+      if (startLine) output.push(startLine);
       inserted = true;
     }
     if (upper.startsWith('BEGIN:') && upper !== 'BEGIN:VTODO') nestedDepth += 1;

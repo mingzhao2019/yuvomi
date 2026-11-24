@@ -613,9 +613,23 @@ function anchorStays(task, tz, serverIcs) {
   const blocks = todoBlocks(serverIcs).filter((block) => block.uid === task.external_uid);
   const master = blocks.find((block) => !block.override);
   if (!master) return false;
+  const startLine = master.props.find((line) => propertyName(line) === 'DTSTART');
+  const dueLine = master.props.find((line) => propertyName(line) === 'DUE');
+  // DTSTART is the RFC recurrence identity. If a provider deliberately uses a
+  // different start and due boundary, replacing it with Yuvomi's local
+  // midnight anchor would move every RECURRENCE-ID, EXDATE and START alarm.
+  // Keep that wire anchor until the user actually changes the due boundary.
+  const wireShape = (line) => line.slice(line.search(/[;:]/)).trim();
+  const startDiffers = Boolean(startLine && dueLine) && wireShape(startLine) !== wireShape(dueLine);
+  const nativeServer = task.external_source === 'caldav-server';
   const pinned = blocks.length > 1
     || master.props.some((line) => ['EXDATE', 'RDATE'].includes(propertyName(line)))
-    || master.nested.some(isStartRelativeTrigger);
+    || master.nested.some(isStartRelativeTrigger)
+    || (nativeServer && startDiffers)
+    // The native server must round-trip a client that intentionally omitted
+    // DTSTART. The external mirror keeps its historical canonicalization
+    // policy, which is covered by the existing outbound tests.
+    || (nativeServer && !startLine);
   if (!pinned) return false;
   const due = master.props.find((line) => propertyName(line) === 'DUE');
   return Boolean(due) && dueLineMeans(due, task.due_date, task.due_time, tz);

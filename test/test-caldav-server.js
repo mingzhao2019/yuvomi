@@ -159,6 +159,42 @@ function recurringTodoIcs({
   ].join('\r\n');
 }
 
+function recurringTodoWithStartIcs({
+  uid = 'todo-start-anchor@test',
+  includeExceptions = false,
+} = {}) {
+  const master = [
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'DTSTART;TZID=Europe/Berlin:20261124T090000',
+    'DUE;TZID=Europe/Berlin:20261124T170000',
+    'SUMMARY:带开始时间的重复任务',
+    'RRULE:FREQ=WEEKLY;COUNT=3',
+    'STATUS:NEEDS-ACTION',
+    'END:VTODO',
+  ];
+  const override = [
+    'BEGIN:VTODO',
+    `UID:${uid}`,
+    'DTSTAMP:20261123T080000Z',
+    'RECURRENCE-ID;TZID=Europe/Berlin:20261201T090000',
+    'DTSTART;TZID=Europe/Berlin:20261201T110000',
+    'DUE;TZID=Europe/Berlin:20261201T190000',
+    'SUMMARY:调整开始和截止时间',
+    'STATUS:NEEDS-ACTION',
+    'END:VTODO',
+  ];
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Client//VTODO DTSTART Test//EN',
+    ...master,
+    ...(includeExceptions ? override : []),
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
 function todoOverrideIcs({
   uid = 'todo-series@test',
   recurrenceId = '20261201T170000Z',
@@ -1376,6 +1412,28 @@ test('reads generated native VTODO occurrences without materializing tasks', () 
   );
 });
 
+test('anchors generated VTODO occurrences at DTSTART when DUE is a separate boundary', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoWithStartIcs(), {
+    href: 'todo-start-anchor.ics',
+    ifNoneMatch: '*',
+  });
+  assert.match(created.object.raw_ics, /DTSTART;TZID=Europe\/Berlin:20261124T090000/);
+
+  const result = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2026-11-24',
+    to: '2026-12-20',
+  });
+  assert.deepEqual(
+    result.occurrences.map((row) => [row.recurrence_id, row.due_date, row.due_time]),
+    [
+      ['2026-11-24T08:00:00Z', '2026-11-24', '17:00'],
+      ['2026-12-01T08:00:00Z', '2026-12-01', '17:00'],
+      ['2026-12-08T08:00:00Z', '2026-12-08', '17:00'],
+    ],
+  );
+});
+
 test('materializes a generated VTODO occurrence as an explicit exception on edit', () => {
   const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
     uid: 'todo-generated-edit@test',
@@ -1416,7 +1474,7 @@ test('materializes a generated VTODO occurrence as an explicit exception on edit
   assert.equal(changed.occurrence.completion_history.length, 1);
 
   const raw = store.getObject(userId, 'tasks:local', 'todo-generated-edit.ics').object.raw_ics;
-  assert.match(raw, /RECURRENCE-ID;TZID=Europe\/Berlin:20261201T180000/);
+  assert.match(raw, /RECURRENCE-ID:20261201T170000Z/);
   assert.match(raw, /SUMMARY:本次已完成/);
   assert.match(raw, /DUE:20261201T170000Z/);
   assert.equal((raw.match(/^BEGIN:VTODO$/gm) || []).length, 2);
@@ -1425,6 +1483,34 @@ test('materializes a generated VTODO occurrence as an explicit exception on edit
   assert.equal(explicit.occurrences.length, 1);
   assert.equal(explicit.occurrences[0].generated, undefined);
   assert.equal(explicit.occurrences[0].status, 'done');
+});
+
+test('materialized VTODO exceptions carry the generated DTSTART anchor', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoWithStartIcs({
+    uid: 'todo-start-anchor-edit@test',
+  }), {
+    href: 'todo-start-anchor-edit.ics',
+    ifNoneMatch: '*',
+  });
+  const before = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2026-11-24',
+    to: '2026-12-20',
+  });
+  const generated = before.occurrences.find((row) => row.generated && row.recurrence_id === '2026-12-01T08:00:00Z');
+  assert.ok(generated);
+
+  store.updateTodoOccurrence(
+    userId,
+    created.object.entity_id,
+    generated.recurrence_id,
+    { title: '本次改名', status: 'done' },
+    { ifMatch: before.etag },
+  );
+  const raw = store.getObject(userId, 'tasks:local', 'todo-start-anchor-edit.ics').object.raw_ics;
+  assert.match(raw, /RECURRENCE-ID;TZID=Europe\/Berlin:20261201T090000/);
+  assert.match(raw, /DTSTART;TZID=Europe\/Berlin:20261201T090000/);
+  assert.match(raw, /DUE:20261201T160000Z/);
 });
 
 test('reads a biennial generated VTODO occurrence in a narrow window', () => {
@@ -1436,6 +1522,8 @@ test('reads a biennial generated VTODO occurrence in a narrow window', () => {
     href: 'todo-generated-biennial.ics',
     ifNoneMatch: '*',
   });
+  const storedTodo = created.object.raw_ics.match(/BEGIN:VTODO[\s\S]*?END:VTODO/i)?.[0] || '';
+  assert.doesNotMatch(storedTodo, /^DTSTART[;:]/m, 'native server preserves a client that omitted DTSTART');
   const result = store.listTodoOccurrences(userId, created.object.entity_id, {
     includeGenerated: true,
     from: '2028-11-01',

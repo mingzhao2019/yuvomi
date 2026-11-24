@@ -186,7 +186,9 @@
   合并回原对象。主项 RRULE 仍映射到本地任务，例外组件保留在原始 ICS 快照中，不能静默
   丢弃；native VTODO 例外还会写入独立的 occurrence 投影表。
   `DTSTART` 按 wire 上的 DATE/`TZID` 日历日期映射到任务的本地 `start_date`，不能先按家庭时区
-  转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。`DUE` 的带时限值
+  转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。native VTODO 的
+  生成 occurrence 以 `DTSTART` 作为 recurrence identity，缺少 `DTSTART` 时才用 `DUE`，并
+  保留客户端省略或分离的开始边界。`DUE` 的带时限值
   仍按家庭时区映射为 Yuvomi 墙上时间。没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
   会移除互斥的 `DURATION`。
   VEVENT/VTODO 的 `ACTION:DISPLAY` `VALARM` 会同步到 Yuvomi 提醒：绝对触发时间和相对
