@@ -408,3 +408,107 @@ test('R22 D17: „Erledigt von ..." steht im Mehr-Menue und oeffnet die Personen
     globalThis.document.getElementById = vorher.getElementById;
   }
 });
+
+test('native VTODO occurrences expose an ETag-protected single-occurrence editor', async () => {
+  const vorher = {
+    api: globalThis.__apiStub,
+    modal: globalThis.__openModal,
+  };
+  let modal = null;
+  let getCalls = 0;
+  let savedCalls = 0;
+  let patchCall = null;
+  globalThis.__apiStub = {
+    get: async () => {
+      getCalls += 1;
+      return {
+        data: [{
+          recurrence_id: '2031-05-06T08:00:00Z',
+          title: '本次任务',
+          description: '原备注',
+          due_date: '2031-05-06',
+          due_time: '10:00',
+          priority: 'medium',
+          status: 'open',
+          completed_at: null,
+          generated: true,
+        }],
+        etag: 'etag-native-1',
+      };
+    },
+    patch: async (...args) => { patchCall = args; return { data: null }; },
+  };
+  globalThis.__openModal = (options) => { modal = options; };
+
+  const task = {
+    id: 7,
+    title: '重复任务',
+    created_by: 2,
+    external_source: 'caldav-server',
+    is_recurring: 1,
+  };
+  const node = detailTest.nativeTodoOccurrencesNode(task, { currentUserId: 2, isAdmin: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  const find = (root, predicate) => {
+    if (predicate(root)) return root;
+    for (const child of root?.childNodes ?? []) {
+      const hit = child?.childNodes && find(child, predicate);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const edit = find(node, (candidate) => candidate?.getAttribute?.('class')?.includes('row-action'));
+  assert.ok(edit, 'creator sees the occurrence edit action');
+  detailTest.openNativeTodoOccurrenceEditor(task, {
+    recurrence_id: '2031-05-06T08:00:00Z',
+    title: '本次任务',
+    description: '原备注',
+    due_date: '2031-05-06',
+    due_time: '10:00',
+    priority: 'medium',
+    status: 'open',
+  }, 'etag-native-1', () => { savedCalls += 1; });
+  assert.ok(modal, 'the occurrence editor opens');
+  assert.match(modal.content, /native-todo-occurrence-form/);
+  assert.match(modal.content, /name="due_date"/);
+  assert.match(modal.content, /name="status"/);
+
+  const fields = {
+    title: { value: '只改这一期' },
+    description: { value: '新备注' },
+    due_date: { value: '2031-05-07' },
+    due_time: { value: '11:30' },
+    priority: { value: 'high' },
+    status: { value: 'done' },
+  };
+  const saveButton = { disabled: false };
+  let submit = null;
+  const form = {
+    addEventListener(type, handler) { if (type === 'submit') submit = handler; },
+    querySelector(selector) {
+      if (selector === '[type="submit"]') return saveButton;
+      const match = /^\[name="([^"]+)"\]$/.exec(selector);
+      return match ? fields[match[1]] : null;
+    },
+  };
+  modal.onSave({ querySelector: () => form });
+  assert.ok(submit, 'the editor wires its submit handler');
+  await submit({ preventDefault() {} });
+  assert.deepEqual(patchCall, [
+    '/tasks/7/occurrences/2031-05-06T08%3A00%3A00Z',
+    {
+      title: '只改这一期',
+      description: '新备注',
+      due_date: '2031-05-07',
+      due_time: '11:30',
+      priority: 'high',
+      status: 'done',
+    },
+    { headers: { 'If-Match': 'etag-native-1' } },
+  ]);
+  assert.equal(getCalls, 1, 'the occurrence list loads through the API');
+  assert.equal(savedCalls, 1, 'a successful occurrence write invokes the refresh callback');
+
+  if (vorher.api === undefined) delete globalThis.__apiStub; else globalThis.__apiStub = vorher.api;
+  if (vorher.modal === undefined) delete globalThis.__openModal; else globalThis.__openModal = vorher.modal;
+});

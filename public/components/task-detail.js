@@ -33,11 +33,14 @@ import { api } from '/api.js';
 import { t, formatTime } from '/i18n.js';
 import { dateText } from '/utils/date-format.js';
 import { openDetailView, closeDetailView, visibilityRow } from '/components/detail-view.js';
-import { closeModal, btnLoading, refocusAfterRender } from '/components/modal.js';
+import {
+  closeModal, openModal, btnLoading, refocusAfterRender,
+  captureModalContext, isModalContextCurrent, reportFieldError,
+} from '/components/modal.js';
 import { recurrenceRow } from '/rrule-ui.js';
 import { scheduleUndoableDelete, acknowledgeCheck, isImeComposing } from '/utils/ux.js';
 import { rowActionEl } from '/utils/row-action.js';
-import { renderMarkdownLight } from '/utils/html.js';
+import { esc, renderMarkdownLight } from '/utils/html.js';
 import { splitKeepingLineEndings } from '/utils/markdown-checklist.js';
 import { errorSentence, isAlreadyDeleted } from '/utils/friendly-error.js';
 import { splitMentions, applyMention } from '/utils/mentions.js';
@@ -1029,7 +1032,7 @@ function renderTaskDetail(task, reminders = [], ctx) {
     { icon: 'calendar-clock', label: t('tasks.startDateLabel'), value: task.start_date ? dateText(task.start_date) : '' },
     recurrenceRow(task.recurrence_rule, { fromCompletion: !!task.recurrence_from_completion }),
     task.external_source === 'caldav-server' && task.is_recurring
-      ? { icon: 'repeat', label: t('tasks.recurring'), node: nativeTodoOccurrencesNode(task), multiline: true }
+      ? { icon: 'repeat', label: t('tasks.recurring'), node: nativeTodoOccurrencesNode(task, ctx), multiline: true }
       : null,
     // Eine Serie, deren Regel eine andere App fuehrt (#2506): abhaken nur dort,
     // die Zeile sagt warum, bevor jemand es hier versucht.
@@ -1708,15 +1711,131 @@ function seriesHistoryNode(task) {
   return list;
 }
 
+function nativeTodoCanEdit(task, ctx) {
+  return task?.external_source === 'caldav-server'
+    && !isNavModuleReadOnly('tasks')
+    && (ctx?.isAdmin || Number(task.created_by) === Number(ctx?.currentUserId));
+}
+
+let nativeTodoOccurrenceEditorSeq = 0;
+
+function openNativeTodoOccurrenceEditor(task, occurrence, etag, onSaved) {
+  const formId = `native-todo-occurrence-form-${++nativeTodoOccurrenceEditorSeq}`;
+  const title = String(occurrence.title || task.title || '');
+  const description = occurrence.description == null ? '' : String(occurrence.description);
+  const dueDate = occurrence.due_date ? String(occurrence.due_date).slice(0, 10) : '';
+  const dueTime = occurrence.due_time ? String(occurrence.due_time).slice(0, 5) : '';
+  const priority = String(occurrence.priority || 'none');
+  const status = String(occurrence.status || 'open');
+  const priorityLabels = PRIORITY_LABELS();
+  const statusLabels = STATUS_LABELS();
+  const priorityOptions = ['none', 'low', 'medium', 'high', 'urgent']
+    .map((value) => `<option value="${esc(value)}"${priority === value ? ' selected' : ''}>${esc(priorityLabels[value] ?? value)}</option>`)
+    .join('');
+  const statusOptions = ['open', 'in_progress', 'done']
+    .map((value) => `<option value="${esc(value)}"${status === value ? ' selected' : ''}>${esc(statusLabels[value] ?? value)}</option>`)
+    .join('');
+
+  openModal({
+    title: t('common.editNamed', { name: task.title || t('tasks.titleLabel') }),
+    size: 'md',
+    initialFocus: 'edit',
+    content: `
+      <form id="${formId}" class="form-stack" novalidate>
+        <div class="form-group">
+          <div class="form-field">
+            <label class="label" for="${formId}-title">${esc(t('tasks.titleLabel'))}</label>
+            <input class="input" type="text" id="${formId}-title" name="title"
+                   value="${esc(title)}" maxlength="200" required autocomplete="off">
+            <div class="form-field__error">${esc(t('common.titleRequired'))}</div>
+          </div>
+        </div>
+        <div class="modal-grid form-pair">
+          <div class="form-group">
+            <label class="label" for="${formId}-due-date">${esc(t('tasks.dueDateLabel'))}</label>
+            <input class="input" type="date" id="${formId}-due-date" name="due_date" value="${esc(dueDate)}">
+          </div>
+          <div class="form-group">
+            <label class="label" for="${formId}-due-time">${esc(t('tasks.dueTimeLabel'))}</label>
+            <input class="input" type="time" id="${formId}-due-time" name="due_time" value="${esc(dueTime)}">
+          </div>
+        </div>
+        <div class="modal-grid modal-grid--2">
+          <div class="form-group">
+            <label class="label" for="${formId}-priority">${esc(t('tasks.priorityLabel'))}</label>
+            <select class="input" id="${formId}-priority" name="priority">${priorityOptions}</select>
+          </div>
+          <div class="form-group">
+            <label class="label" for="${formId}-status">${esc(t('tasks.statusLabel'))}</label>
+            <select class="input" id="${formId}-status" name="status">${statusOptions}</select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="label" for="${formId}-description">${esc(t('tasks.descriptionLabel'))}</label>
+          <textarea class="input" id="${formId}-description" name="description" rows="5"
+                    maxlength="5000" placeholder="${esc(t('tasks.descriptionPlaceholder'))}">${esc(description)}</textarea>
+        </div>
+        <div class="modal-panel__footer modal-panel__footer--plain">
+          <button type="button" class="btn btn--secondary" data-action="close-modal">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn btn--primary">${esc(t('common.save'))}</button>
+        </div>
+      </form>`,
+    onSave(panel) {
+      const form = panel.querySelector(`#${formId}`);
+      if (!form) return;
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const titleField = form.querySelector('[name="title"]');
+        const titleValue = titleField?.value.trim() || '';
+        if (!titleValue) {
+          reportFieldError(titleField, t('common.titleRequired'));
+          return;
+        }
+        const dueDateField = form.querySelector('[name="due_date"]');
+        const dueTimeField = form.querySelector('[name="due_time"]');
+        const dialog = captureModalContext();
+        const save = form.querySelector('[type="submit"]');
+        if (save) save.disabled = true;
+        const dueDateValue = dueDateField?.value || null;
+        const body = {
+          title: titleValue,
+          description: form.querySelector('[name="description"]')?.value || null,
+          due_date: dueDateValue,
+          // A time without a date is not a valid VTODO DUE value. Clearing
+          // the date therefore clears the time as well instead of sending a
+          // request that the server must reject.
+          due_time: dueDateValue ? (dueTimeField?.value || null) : null,
+          priority: form.querySelector('[name="priority"]')?.value || 'none',
+          status: form.querySelector('[name="status"]')?.value || 'open',
+        };
+        try {
+          await api.patch(
+            `/tasks/${encodeURIComponent(task.id)}/occurrences/${encodeURIComponent(occurrence.recurrence_id)}`,
+            body,
+            etag ? { headers: { 'If-Match': etag } } : {},
+          );
+          if (!isModalContextCurrent(dialog)) return;
+          await closeModal({ force: true, context: dialog });
+          await onSaved?.();
+        } catch (err) {
+          if (!isModalContextCurrent(dialog)) return;
+          if (save) save.disabled = false;
+          window.yuvomi.showToast(errorSentence(err), 'danger');
+        }
+      });
+    },
+  });
+}
+
 /**
  * Die von einer nativen VTODO-Serie abgeleiteten Termine an der Aufgabe zeigen.
  *
  * Die Generierung bleibt bewusst im Server: dort liegen die originale RRULE,
  * EXDATE/RDATE und die expliziten RECURRENCE-ID-Ausnahmen zusammen. Die Ansicht
- * liest nur ein begrenztes Jahr, materialisiert keine Aufgaben und bietet noch
- * keine Schreibaktion fuer eine einzelne Folge an.
+ * liest nur ein begrenztes Jahr; eine gültige Folge lässt sich über die
+ * ETag-geschützte occurrence-API als explizite Ausnahme bearbeiten.
  */
-function nativeTodoOccurrencesNode(task) {
+function nativeTodoOccurrencesNode(task, ctx) {
   const list = document.createElement('div');
   list.className = 'detail-history detail-history--occurrences';
   const loading = document.createElement('p');
@@ -1728,9 +1847,13 @@ function nativeTodoOccurrencesNode(task) {
   const to = from ? addLocalDays(from, 365) : '';
   if (!from || !to) return list;
 
-  api.get(`/tasks/${encodeURIComponent(task.id)}/occurrences?include_generated=true&from=${from}&to=${to}`)
+  const canEdit = nativeTodoCanEdit(task, ctx);
+  let currentEtag = null;
+
+  const load = () => api.get(`/tasks/${encodeURIComponent(task.id)}/occurrences?include_generated=true&from=${from}&to=${to}`)
     .then((res) => {
       const occurrences = Array.isArray(res?.data) ? res.data : [];
+      currentEtag = res?.etag || null;
       list.replaceChildren();
       if (!occurrences.length) {
         const none = document.createElement('p');
@@ -1740,7 +1863,7 @@ function nativeTodoOccurrencesNode(task) {
         return;
       }
       for (const occurrence of occurrences) {
-        const row = document.createElement('p');
+        const row = document.createElement('div');
         row.className = 'detail-history__row';
         const when = document.createElement('span');
         when.className = 'detail-history__when';
@@ -1748,12 +1871,36 @@ function nativeTodoOccurrencesNode(task) {
         const date = dateValue ? dateText(dateValue) : '';
         const time = occurrence.due_time ? String(occurrence.due_time).slice(0, 5) : '';
         when.textContent = [date, time].filter(Boolean).join(' ');
+        const main = document.createElement('span');
+        main.className = 'detail-history__main';
         const title = document.createElement('span');
         title.className = 'detail-history__who';
         title.textContent = occurrence.title || task.title || '';
-        row.append(when, title);
+        const status = document.createElement('span');
+        status.className = 'detail-history__status';
+        const statusLabel = STATUS_LABELS()[occurrence.status] ?? occurrence.status ?? '';
+        const completedAt = occurrence.completed_at ? new Date(occurrence.completed_at) : null;
+        const completedText = completedAt && !Number.isNaN(completedAt.getTime())
+          ? `${historyDayLabel(zonedDateKey(completedAt))}, ${formatTime(completedAt)}`
+          : '';
+        status.textContent = completedText ? `${statusLabel} · ${completedText}` : statusLabel;
+        main.append(title, status);
+        row.append(when, main);
+        if (canEdit) {
+          const actions = document.createElement('span');
+          actions.className = 'detail-history__actions';
+          const editLabel = t('common.editNamed', { name: occurrence.title || task.title || t('tasks.titleLabel') });
+          actions.appendChild(rowActionEl({
+            icon: 'pencil',
+            label: editLabel,
+            attrs: { title: editLabel },
+            onClick: () => openNativeTodoOccurrenceEditor(task, occurrence, currentEtag, load),
+          }));
+          row.appendChild(actions);
+        }
         list.appendChild(row);
       }
+      if (window.lucide) window.lucide.createIcons({ el: list });
     })
     .catch(() => {
       list.replaceChildren();
@@ -1763,6 +1910,8 @@ function nativeTodoOccurrencesNode(task) {
       list.appendChild(failed);
     });
 
+  load();
+
   return list;
 }
 
@@ -1771,4 +1920,10 @@ function nativeTodoOccurrencesNode(task) {
  * der sich die Nur-lesen-Regel (#467) an dieser Ansicht MESSEN laesst - alles
  * andere hier haengt an `openDetailView` und damit am echten DOM.
  */
-export const __test = { subtaskListNode, descriptionNode, documentListNode, doerChoices, wireDetailDoerMenu, wireDetailMoreMenu, DOER_BUTTON_ID, completeFor, advanceTaskStatus, toggleTaskArchive, toggleDescriptionCheck, commentRowNode, startCommentEdit, rotationDetailRow };
+export const __test = {
+  subtaskListNode, descriptionNode, documentListNode, doerChoices,
+  wireDetailDoerMenu, wireDetailMoreMenu, DOER_BUTTON_ID, completeFor,
+  advanceTaskStatus, toggleTaskArchive, toggleDescriptionCheck, commentRowNode,
+  startCommentEdit, rotationDetailRow, nativeTodoOccurrencesNode,
+  openNativeTodoOccurrenceEditor,
+};

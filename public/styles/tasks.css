@@ -3237,6 +3237,29 @@ textarea.task-comment__input::placeholder {
   color: var(--color-text-secondary);
 }
 
+/* Native CalDAV VTODO occurrences carry two pieces of state in one row:
+ * the occurrence title and its current wire status. Keep the status under the
+ * title so the edit affordance can stay at the end without stealing width
+ * from the date on narrow screens. */
+.detail-history__main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-0h);
+}
+
+.detail-history__status {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.detail-history__actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 /* Wer abgehakt hat, wenn es jemand anderes war (#1205) - dieselbe Rangfolge wie
  * im Haushaltsverlauf: der Name der erledigenden Person steht vorn, die
  * Nebenauskunft leiser dahinter. Die Zeile ist eine Flex-Zeile mit gap, der
