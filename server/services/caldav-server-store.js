@@ -277,13 +277,7 @@ function managedCollection(database, userId, key) {
 }
 
 function collectionAccessPayload(database, info, path) {
-  const grants = database.prepare(`
-    SELECT ca.user_id, ca.access, u.display_name, u.username
-      FROM caldav_server_collection_access ca
-      JOIN users u ON u.id = ca.user_id
-     WHERE ca.collection_id = ?
-     ORDER BY u.display_name COLLATE NOCASE, u.id
-  `).all(path.id).map((row) => ({
+  const grants = collectionAccessGrants(database, path.id).map((row) => ({
     user_id: Number(row.user_id),
     access: row.access,
     display_name: row.display_name,
@@ -296,6 +290,65 @@ function collectionAccessPayload(database, info, path) {
     created_by: info.createdBy == null ? null : Number(info.createdBy),
     grants,
   };
+}
+
+function collectionAccessGrants(database, collectionId) {
+  return database.prepare(`
+    SELECT ca.user_id, ca.access, u.display_name, u.username
+      FROM caldav_server_collection_access ca
+      JOIN users u ON u.id = ca.user_id
+     WHERE ca.collection_id = ?
+     ORDER BY u.display_name COLLATE NOCASE, u.id
+  `).all(collectionId);
+}
+
+function auditGrantRows(database, collectionId) {
+  return collectionAccessGrants(database, collectionId).map((row) => ({
+    user_id: Number(row.user_id),
+    access: row.access,
+  }));
+}
+
+function recordCollectionAudit(database, {
+  actorUserId,
+  collectionId = null,
+  collectionHref,
+  component,
+  action,
+  details = {},
+}) {
+  database.prepare(`
+    INSERT INTO caldav_server_audit_log
+      (actor_user_id, collection_id, collection_href, component, action, details_json)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(
+    actorUserId == null ? null : Number(actorUserId),
+    collectionId == null ? null : Number(collectionId),
+    collectionHref,
+    component,
+    action,
+    JSON.stringify(details),
+  );
+}
+
+function recordCollectionMetadataAudit(database, actorUserId, before, after) {
+  if (!after || before.display_name === after.displayName
+    && before.color === (after.color ?? null)) return;
+  const path = collectionPathRow(database, after.key);
+  recordCollectionAudit(database, {
+    actorUserId,
+    collectionId: path?.id ?? null,
+    collectionHref: after.href,
+    component: after.component,
+    action: 'collection_metadata_updated',
+    details: {
+      before,
+      after: {
+        display_name: after.displayName,
+        color: after.color ?? null,
+      },
+    },
+  });
 }
 
 function componentCount(raw, component) {
@@ -1394,6 +1447,63 @@ export function listCollectionMetadata(userId) {
 }
 
 /**
+ * Read the small, metadata-only audit trail for native collection administration.
+ * The public DAV path never exposes this endpoint; the management route adds a
+ * second admin gate so a household member cannot enumerate sharing changes.
+ */
+export function listCollectionAudit(userId, { limit = 50, beforeId = null } = {}) {
+  const database = db.get();
+  if (!isAdminUser(database, userId)) {
+    throw new CaldavStoreError(403, 'Administrator access required.', 'admin_required');
+  }
+  const parsedLimit = limit == null || limit === '' ? 50 : Number(limit);
+  const parsedBeforeId = beforeId == null || beforeId === '' ? null : Number(beforeId);
+  if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200
+    || (parsedBeforeId !== null
+      && (!Number.isSafeInteger(parsedBeforeId) || parsedBeforeId < 1))) {
+    throw new CaldavStoreError(
+      400,
+      'limit must be an integer from 1 to 200 and before_id must be a positive integer.',
+      'caldav_audit_query_invalid',
+    );
+  }
+  const rows = database.prepare(`
+    SELECT a.id, a.actor_user_id, actor.display_name AS actor_display_name,
+           a.collection_id, a.collection_href, a.component, a.action,
+           a.details_json, a.created_at
+      FROM caldav_server_audit_log a
+      LEFT JOIN users actor ON actor.id = a.actor_user_id
+     ${parsedBeforeId === null ? '' : 'WHERE a.id < ?'}
+     ORDER BY a.id DESC
+     LIMIT ?
+  `).all(...(parsedBeforeId === null ? [parsedLimit] : [parsedBeforeId, parsedLimit]));
+  const items = rows.map((row) => {
+    let details = {};
+    try {
+      const parsed = JSON.parse(row.details_json);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) details = parsed;
+    } catch {
+      // A malformed legacy detail must not make the admin audit endpoint fail.
+    }
+    return {
+      id: Number(row.id),
+      actor_user_id: row.actor_user_id == null ? null : Number(row.actor_user_id),
+      actor_display_name: row.actor_display_name ?? null,
+      collection_id: row.collection_id == null ? null : Number(row.collection_id),
+      collection_href: row.collection_href,
+      component: row.component,
+      action: row.action,
+      details,
+      created_at: row.created_at,
+    };
+  });
+  return {
+    items,
+    next_before_id: items.length === parsedLimit ? items.at(-1).id : null,
+  };
+}
+
+/**
  * Return collection metadata only after applying the same collection boundary
  * used by the DAV adapter.  The raw collectionInfo export remains useful to
  * the adapter's internal write path, but must not be used as a discovery
@@ -1472,6 +1582,7 @@ export function replaceCollectionAccessByHref(userId, href, grants, component = 
   const database = db.get();
   const { info, path } = managedCollection(database, userId, key);
   const normalized = normalizeCollectionAccessGrants(grants);
+  const beforeGrants = auditGrantRows(database, path.id);
   const ownerId = info.createdBy == null ? null : Number(info.createdBy);
   if (ownerId !== null && normalized.some((grant) => grant.userId === ownerId)) {
     throw new CaldavStoreError(
@@ -1510,6 +1621,17 @@ export function replaceCollectionAccessByHref(userId, href, grants, component = 
     for (const grant of normalized) {
       insert.run(path.id, grant.userId, grant.access, userId);
     }
+    recordCollectionAudit(database, {
+      actorUserId: userId,
+      collectionId: path.id,
+      collectionHref: info.href,
+      component: info.component,
+      action: 'collection_access_replaced',
+      details: {
+        before_grants: beforeGrants,
+        grants: normalized.map((grant) => ({ user_id: grant.userId, access: grant.access })),
+      },
+    });
   })();
 
   return collectionAccessPayload(database, info, path);
@@ -1570,7 +1692,17 @@ export function createCollection(userId, principal, path, props = {}) {
         INSERT INTO caldav_server_collection_paths (href, calendar_id, created_by, created_via)
         VALUES (?, ?, ?, 'caldav')
       `).run(href, calendarId, userId);
-      return collectionInfo(database, userId, collectionKeyForCalendar(calendarId));
+      const info = collectionInfo(database, userId, collectionKeyForCalendar(calendarId));
+      const path = collectionPathRow(database, info.key);
+      recordCollectionAudit(database, {
+        actorUserId: userId,
+        collectionId: path?.id ?? null,
+        collectionHref: info.href,
+        component: info.component,
+        action: 'collection_created',
+        details: { display_name: info.displayName, color: info.color ?? null },
+      });
+      return info;
     }
 
     const inserted = database.prepare(`
@@ -1582,7 +1714,17 @@ export function createCollection(userId, principal, path, props = {}) {
       INSERT INTO caldav_server_collection_paths (href, task_list_id, created_by, created_via)
       VALUES (?, ?, ?, 'caldav')
     `).run(href, taskListId, userId);
-    return collectionInfo(database, userId, collectionKeyForTaskList(taskListId));
+    const info = collectionInfo(database, userId, collectionKeyForTaskList(taskListId));
+    const path = collectionPathRow(database, info.key);
+    recordCollectionAudit(database, {
+      actorUserId: userId,
+      collectionId: path?.id ?? null,
+      collectionHref: info.href,
+      component: info.component,
+      action: 'collection_created',
+      details: { display_name: info.displayName, color: null },
+    });
+    return info;
   })();
   return { info: result };
 }
@@ -2414,6 +2556,10 @@ export function setCollectionMeta(userId, key, props = {}) {
   const info = collectionInfo(database, userId, key);
   if (!info) throw new CaldavStoreError(404, 'CalDAV collection not found.', 'caldav_collection_not_found');
   assertCollectionOwner(database, userId, info);
+  const before = {
+    display_name: info.displayName,
+    color: info.color ?? null,
+  };
   const calendarId = calendarIdForKey(key);
   const taskListId = taskListIdForKey(key);
   if (!calendarId && !taskListId) return info;
@@ -2442,7 +2588,9 @@ export function setCollectionMeta(userId, key, props = {}) {
          WHERE id = ? AND provider = 'local'
       `).run(displayName, taskListId);
     }
-    return collectionInfo(database, userId, key);
+    const next = collectionInfo(database, userId, key);
+    recordCollectionMetadataAudit(database, userId, before, next);
+    return next;
   }
   if (displayName !== null || color !== null) {
     database.prepare(`
@@ -2452,7 +2600,9 @@ export function setCollectionMeta(userId, key, props = {}) {
        WHERE id = ?
     `).run(displayName, color, calendarId);
   }
-  return collectionInfo(database, userId, key);
+  const next = collectionInfo(database, userId, key);
+  recordCollectionMetadataAudit(database, userId, before, next);
+  return next;
 }
 
 function replaceSnapshotUids(raw, uid) {
@@ -2563,6 +2713,13 @@ export function deleteCollection(userId, key) {
 
   const calendarId = calendarIdForKey(key);
   const taskListId = taskListIdForKey(key);
+  const path = collectionPathRow(database, key);
+  const auditDetails = {
+    display_name: info.displayName,
+    color: info.color ?? null,
+    created_by: info.createdBy == null ? null : Number(info.createdBy),
+    created_via: path?.created_via ?? 'application',
+  };
   return database.transaction(() => {
     if (calendarId) {
       const calendar = database.prepare(
@@ -2574,6 +2731,14 @@ export function deleteCollection(userId, key) {
       }
       const defaultCalendar = ensureDefaultCalendar(database);
       rehomeCalendarSnapshots(database, key, collectionKeyForCalendar(defaultCalendar.id));
+      recordCollectionAudit(database, {
+        actorUserId: userId,
+        collectionId: path?.id ?? null,
+        collectionHref: info.href,
+        component: info.component,
+        action: 'collection_deleted',
+        details: auditDetails,
+      });
       database.prepare('DELETE FROM local_calendars WHERE id = ?').run(calendarId);
       restoreInheritedImportColors(database);
       return { href: info.href };
@@ -2604,6 +2769,14 @@ export function deleteCollection(userId, key) {
         `).run(...ids);
         database.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids);
       }
+      recordCollectionAudit(database, {
+        actorUserId: userId,
+        collectionId: path?.id ?? null,
+        collectionHref: info.href,
+        component: info.component,
+        action: 'collection_deleted',
+        details: auditDetails,
+      });
       database.prepare('DELETE FROM task_lists WHERE id = ?').run(taskListId);
       deleteCollectionSnapshots(database, key);
       return { href: info.href };

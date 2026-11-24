@@ -1,6 +1,9 @@
 import { op, jsonBody, idParam, stringPathParam, withCaseReasons } from '../helpers.js';
 
 const CASE_REASONS = {
+  '/api/v1/caldav-server/audit': {
+    get: '`caldav_audit_query_invalid` identifies invalid audit pagination parameters',
+  },
   '/api/v1/caldav-server/collections/{href}/access': {
     get: '`caldav_collection_not_found`, `caldav_invalid_collection_component`, `caldav_collection_protected`, and `caldav_collection_read_only` identify access-list lookup refusals',
     put: '`caldav_collection_access_invalid`, `caldav_collection_owner_grant`, `caldav_collection_member_invalid`, `caldav_collection_not_found`, `caldav_invalid_collection_component`, `caldav_collection_protected`, and `caldav_collection_read_only` identify access-list validation and ownership refusals',
@@ -24,6 +27,25 @@ export function caldavServerPaths() {
         summary: 'List native CalDAV collections',
         tag: 'CalDAV Server',
         description: 'Lists the native VEVENT and VTODO collections visible to the current account. The response exposes client-facing paths, display metadata, ownership and a visibility-aware object count; it does not expose internal collection keys or credentials.',
+      }),
+    },
+    '/api/v1/caldav-server/audit': {
+      get: op({
+        summary: 'List native CalDAV administration audit entries',
+        tag: 'CalDAV Server',
+        admin: true,
+        params: [
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
+          { name: 'before_id', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } },
+        ],
+        description: 'Returns metadata-only audit entries for native collection creation, display changes, member access replacement, and deletion. It never returns passwords, Authorization headers, raw ICS, or object contents. Use before_id for older pages.',
+        responses: {
+          200: { description: 'Native CalDAV administration audit entries' },
+          400: { $ref: '#/components/responses/BadRequest' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          500: { $ref: '#/components/responses/InternalServerError' },
+        },
       }),
     },
     '/api/v1/caldav-server/collections/{href}/access': {

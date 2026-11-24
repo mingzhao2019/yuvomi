@@ -389,6 +389,50 @@ test('supports explicit read and write grants for client-created collections', (
   );
 });
 
+test('audits native collection administration without retaining object content', () => {
+  const principal = auth.principalForUser(userId);
+  const href = 'audited-calendar';
+  const calendar = store.createCollection(userId, principal, `/${principal}/${href}`, {
+    tag: 'VCALENDAR',
+    'D:displayname': '审计日历',
+    'C:supported-calendar-component-set': 'VEVENT',
+  });
+  store.updateCollectionMetadata(userId, href, {
+    component: 'VEVENT',
+    display_name: '审计日历（改名）',
+    color: '#123456',
+  });
+  store.replaceCollectionAccessByHref(userId, href, [
+    { user_id: memberId, access: 'read' },
+  ]);
+
+  const beforeDelete = store.listCollectionAudit(userId, { limit: 200 }).items
+    .filter((entry) => entry.collection_href === href);
+  assert.deepEqual(
+    beforeDelete.map((entry) => entry.action),
+    ['collection_access_replaced', 'collection_metadata_updated', 'collection_created'],
+  );
+  const accessAudit = beforeDelete.find((entry) => entry.action === 'collection_access_replaced');
+  assert.deepEqual(accessAudit.details, {
+    before_grants: [],
+    grants: [{ user_id: memberId, access: 'read' }],
+  });
+  assert.equal(JSON.stringify(beforeDelete).includes('Authorization'), false);
+  assert.equal(JSON.stringify(beforeDelete).includes('BEGIN:VCALENDAR'), false);
+
+  assert.throws(
+    () => store.listCollectionAudit(memberId),
+    (error) => error.status === 403 && error.code === 'admin_required',
+  );
+
+  store.deleteCollection(userId, calendar.info.key);
+  const afterDelete = store.listCollectionAudit(userId, { limit: 200 }).items
+    .find((entry) => entry.collection_href === href && entry.action === 'collection_deleted');
+  assert.ok(afterDelete);
+  assert.equal(afterDelete.collection_id, null);
+  assert.equal(afterDelete.details.display_name, '审计日历（改名）');
+});
+
 test('uses Yuvomi shared-write permissions for the default collections', () => {
   const sharedEvent = store.writeObject(userId, calendarKey(), eventIcs({
     uid: 'shared-default-event@test',

@@ -24,6 +24,7 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 
 - `GET/PATCH /api/v1/caldav-server/settings`（管理员）
 - `GET /api/v1/caldav-server/collections`（当前账户可见的 VEVENT/VTODO 集合、客户端路径、归属和可见对象数）
+- `GET /api/v1/caldav-server/audit`（管理员分页读取集合管理审计；只含元数据，不含凭据、原始 ICS 或任务正文）
 - `GET/PUT /api/v1/caldav-server/collections/{href}/access`（集合创建者或管理员读取/替换客户端创建集合的成员级 `read`/`write` 授权；默认集合不使用独立 ACL）
 - `PATCH/DELETE /api/v1/caldav-server/collections/{href}`（不暴露内部 key 的集合显示元数据管理和删除）
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
@@ -80,7 +81,8 @@ Yuvomi 行可见性读取，且不能通过 CalDAV 改集合元数据。默认�
 权限：日历遵循创建者/分配关系与 `calendar_edit_others`，提醒遵循行可见性和锁定规则；因此
 客户端通过默认集合读到的对象不会因为 CalDAV 再套一层“仅创建者可写”。客户端创建集合现在
 可以由创建者或管理员通过独立 ACL 授予家庭成员 `read` 或 `write`；授权只决定集合是否可发现
-以及集合级写入是否允许，事件/任务对象仍必须通过 Yuvomi 的行可见性。管理员审计日志仍待补齐。
+以及集合级写入是否允许，事件/任务对象仍必须通过 Yuvomi 的行可见性。集合创建、显示元数据修改、
+ACL 替换和删除会写入管理员可读的元数据审计；审计不保存密码、Authorization、原始 ICS 或任务正文。
 设置页的“原生 CalDAV 集合”入口复用同一条权限边界；它只使用客户端路径显示集合，支持修改
 显示名/日历颜色并把删除结果反馈给界面。日历删除仍将事件迁回默认日历，提醒列表删除仍清理
 其中的任务和提醒。
@@ -144,8 +146,8 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 
 ## 后续阶段
 
-1. 在现有默认集合权限对齐和客户端创建集合 ACL 的基础上，增加管理员审计，并把集合删除结果
-   接入更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
+1. 在现有默认集合权限对齐、客户端创建集合 ACL 和元数据审计的基础上，把集合删除结果接入
+   更完整的同步提示；设置页原生集合的名称、颜色和删除入口已落地。
 2. 以标准 focused fixtures 和已脱敏的真实报文，逐项对照 VEVENT/VTODO `RDATE` 的客户端
    wire format、Apple、Thunderbird、eM Client、DAVx⁵/Tasks.org 等客户端。
 3. 增加 Feishu 专用双向镜像：只镜像 Yuvomi 专用日历/任务列表，明确成员映射和冲突策略，

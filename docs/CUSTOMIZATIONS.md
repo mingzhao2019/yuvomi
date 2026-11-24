@@ -208,7 +208,8 @@
   客户端创建的本地集合：默认日历和默认提醒集合受保护；日历删除会把事件回到默认日历并
   迁移快照，提醒列表删除会清理任务、提醒和快照。默认集合的 CalDAV 写入已复用 Yuvomi
   的现有权限：日历遵循创建者/分配关系与 `calendar_edit_others`，提醒遵循行可见性和锁定规则；
-  客户端创建集合已经支持逐成员 `read`/`write` 授权，管理员审计仍未完成。native 重复任务的本地完成接管、逐 occurrence 完成历史、VTODO 例外的协议 round-trip、服务端 occurrence
+  客户端创建集合已经支持逐成员 `read`/`write` 授权；集合创建、显示元数据修改、ACL 替换和删除
+  会进入管理员可读的元数据审计，审计不保存凭据、原始 ICS 或任务正文。native 重复任务的本地完成接管、逐 occurrence 完成历史、VTODO 例外的协议 round-trip、服务端 occurrence
   投影、有限窗口的生成 occurrence 读取及受 ETag 保护的 API 已支持。本地日历和提醒列表可以由客户端读取、订阅、写入和移动。VEVENT RDATE 的客户端差异、共享权限、Feishu
   双向镜像及多客户端分叉，必须追加迁移和 focused compatibility tests，并更新
   `docs/CALDAV-SERVER.md`。
@@ -221,7 +222,9 @@
   对象仍按行权限过滤。默认集合保持家庭共享写入语义，并复用现有日历/任务权限；
   `GET/PUT /api/v1/caldav-server/collections/{href}/access` 和
   `PATCH/DELETE /api/v1/caldav-server/collections/{href}` 已提供
- 受同一权限边界保护的显示元数据管理和集合删除，前端可以只依赖客户端路径，不依赖内部 key。
+受同一权限边界保护的显示元数据管理和集合删除，前端可以只依赖客户端路径，不依赖内部 key。
+  管理员可通过 `GET /api/v1/caldav-server/audit` 分页查看集合管理审计；响应只含操作者、集合路径、
+  操作和授权摘要，不含密码、Authorization、原始 ICS 或任务正文。
 
 ## 高风险文件和区域
 

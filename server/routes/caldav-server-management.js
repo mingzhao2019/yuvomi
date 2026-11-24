@@ -61,6 +61,19 @@ router.get('/collections', requireAuth, (req, res, next) => {
   }
 });
 
+router.get('/audit', requireAuth, requireAdmin, (req, res, next) => {
+  try {
+    return res.json({
+      data: store.listCollectionAudit(actorId(req), {
+        limit: req.query.limit,
+        beforeId: req.query.before_id,
+      }),
+    });
+  } catch (error) {
+    return handleStoreError(res, next, error);
+  }
+});
+
 router.get('/collections/:href/access', requireAuth, (req, res, next) => {
   try {
     return res.json({
