@@ -100,6 +100,7 @@ if (!python) {
           <D:resourcetype/>
           <D:getetag/>
           <D:current-user-privilege-set/>
+          <D:supported-report-set/>
           <C:supported-calendar-component-set/>
           <C:calendar-description/>
           <C:calendar-timezone/>
@@ -314,6 +315,10 @@ if (!python) {
     assert.equal(principal.status, 207, principal.body);
     assert.match(principal.body, new RegExp(`cal-${calendarId}`));
     assert.match(principal.body, /<[^>]*supported-calendar-component-set[^>]*>[\s\S]*VEVENT/);
+    assert.match(principal.body, /supported-report-set/i);
+    assert.match(principal.body, /sync-collection/i);
+    assert.match(principal.body, /calendar-query/i);
+    assert.match(principal.body, /calendar-multiget/i);
     assert.match(principal.body, /TZID:Europe\/Berlin/);
     assert.match(principal.body, /tasks/);
     assert.match(principal.body, /VTODO/);

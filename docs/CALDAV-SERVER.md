@@ -172,7 +172,8 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
 ## 已加入的协议级验证
 
 `test/test-caldav-server-http.js` 通过生产镜像中的 Radicale 3.9.2 运行真实
-`/.well-known/caldav` 到 `/dav/` 的发现重定向、集合级 `calendar-timezone`，以及真实
+`/.well-known/caldav` 到 `/dav/` 的发现重定向、集合级 `calendar-timezone`、
+`DAV:supported-report-set`（`calendar-query`、`calendar-multiget`、`sync-collection`），以及真实
 `/dav/` HTTP 链路，覆盖
 principal/集合发现、VEVENT 的 PUT/GET/REPORT、ETag
 冲突、更新，以及 VTODO 的 PUT/GET；另外覆盖 VEVENT/VTODO 的 `calendar-multiget`，客户端创建 VEVENT 集合、集合描述与
