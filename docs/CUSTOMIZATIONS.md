@@ -189,7 +189,7 @@
   转换瞬时值再取日期；客户端已有的时间/`TZID` 表示在开始日未改变时保留。`DUE` 的带时限值
   仍按家庭时区映射为 Yuvomi 墙上时间。没有本地 `DURATION` 列时，未带 `DUE` 的 `DURATION` 原样保留，带 `DUE` 的本地回写
   会移除互斥的 `DURATION`。
-  VTODO 的 `ACTION:DISPLAY` `VALARM` 会同步到 Yuvomi 任务提醒：绝对触发时间和相对
+  VEVENT/VTODO 的 `ACTION:DISPLAY` `VALARM` 会同步到 Yuvomi 提醒：绝对触发时间和相对
   `START`/`END`（无 `DTSTART` 时 `START` 回退到 `DUE`，`END` 以 `DUE` 为锚点）统一落成绝对
   UTC 时间；`REPEAT`/`DURATION` 展开后最多保留五条。非 `DISPLAY` alarm、未知参数和供应商属性仍由原始 ICS 保留。用户通过
   Yuvomi 提醒接口明确改动提醒时，才把本地提醒回写为绝对 UTC `DISPLAY` alarm；普通标题、日期

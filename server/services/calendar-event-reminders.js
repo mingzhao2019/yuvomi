@@ -229,19 +229,41 @@ export function reminderAtsFromIcalAlarms(event, alarms, database, { fallbackZon
   const values = [];
   for (const alarm of alarms) {
     if (!alarm || String(alarm.action || 'DISPLAY').toUpperCase() !== 'DISPLAY') continue;
-    if (alarm.triggerType === 'relative' && Number.isFinite(Number(alarm.minutesBeforeStart))) {
+    const repeatCount = Number.isSafeInteger(Number(alarm.repeat))
+      && Number(alarm.repeat) > 0
+      && Number.isFinite(Number(alarm.repeatDurationMinutes))
+      && Number(alarm.repeatDurationMinutes) > 0
+      ? Math.min(Number(alarm.repeat), MAX_EVENT_REMINDERS - 1)
+      : 0;
+    const repeatDurationMinutes = Number(alarm.repeatDurationMinutes);
+    const repeatStepMs = Number.isFinite(repeatDurationMinutes) && repeatDurationMinutes > 0
+      ? repeatDurationMinutes * 60_000
+      : 0;
+    if (alarm.triggerType === 'relative'
+      && (Number.isFinite(Number(alarm.minutesBeforeStart))
+        || Number.isFinite(Number(alarm.minutesAfterStart)))) {
       const baseMs = String(alarm.related || alarm.relativeTo || '').toUpperCase() === 'END'
         ? endMs
         : startMs;
       if (baseMs === null) continue;
-      values.push(canonicalUtc(new Date(
-        baseMs - Math.max(0, Number(alarm.minutesBeforeStart)) * 60_000,
-      )));
+      const offsetMinutes = Number.isFinite(Number(alarm.minutesAfterStart))
+        ? Number(alarm.minutesAfterStart)
+        : -Math.max(0, Number(alarm.minutesBeforeStart));
+      for (let index = 0; index <= repeatCount; index++) {
+        values.push(canonicalUtc(new Date(
+          baseMs + offsetMinutes * 60_000 + index * repeatStepMs,
+        )));
+      }
       continue;
     }
     if (alarm.triggerType === 'absolute' && alarm.at) {
       const normalized = normalizeReminderAt(alarm.at, database, alarm.tzid || fallbackZone);
-      if (normalized) values.push(normalized);
+      const atMs = normalized ? reminderInstantMs(normalized) : NaN;
+      if (Number.isFinite(atMs)) {
+        for (let index = 0; index <= repeatCount; index++) {
+          values.push(canonicalUtc(new Date(atMs + index * repeatStepMs)));
+        }
+      }
     }
   }
   return [...new Set(values.filter(Boolean))].sort();

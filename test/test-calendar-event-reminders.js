@@ -218,6 +218,33 @@ test('RELATED=END alarms use the event end instead of the start', () => {
   );
 });
 
+test('event alarms expand positive and repeated DISPLAY triggers into bounded instants', () => {
+  const event = insertEvent();
+  assert.deepEqual(
+    policy.__test.reminderAtsFromIcalAlarms(event, [
+      {
+        action: 'DISPLAY',
+        triggerType: 'relative',
+        minutesBeforeStart: 30,
+        repeat: 2,
+        repeatDurationMinutes: 10,
+      },
+      {
+        action: 'DISPLAY',
+        triggerType: 'relative',
+        minutesAfterStart: 15,
+        related: 'END',
+      },
+    ], db),
+    [
+      '2030-06-10T13:30:00',
+      '2030-06-10T13:40:00',
+      '2030-06-10T13:50:00',
+      '2030-06-10T15:15:00',
+    ],
+  );
+});
+
 test('an all-day reminder after midnight is not folded into a provider offset', () => {
   const event = insertEvent({ allDay: 1, start: '2030-06-10', end: '2030-06-10' });
   policy.replaceOwnerEventReminders(db, event.id, ownerId, ['2030-06-10T13:00:00']);

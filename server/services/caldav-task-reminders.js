@@ -97,7 +97,10 @@ export function reminderAtsFromVtodoAlarms(todo, database) {
       && Number(alarm.repeatDurationMinutes) > 0
       ? Math.min(Number(alarm.repeat), MAX_TASK_REMINDERS - 1)
       : 0;
-    const repeatStepMs = Number(alarm.repeatDurationMinutes) * 60_000;
+    const repeatDurationMinutes = Number(alarm.repeatDurationMinutes);
+    const repeatStepMs = Number.isFinite(repeatDurationMinutes) && repeatDurationMinutes > 0
+      ? repeatDurationMinutes * 60_000
+      : 0;
     if (alarm.triggerType === 'relative'
       && (Number.isFinite(Number(alarm.minutesBeforeStart))
         || Number.isFinite(Number(alarm.minutesAfterStart)))) {
