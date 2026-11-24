@@ -145,6 +145,9 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
 - [Thunderbird 的项目模型说明](https://source-docs.thunderbird.net/en/latest/calendar/item_model.html)
   明确覆盖 VEVENT 和 VTODO，不覆盖 VJOURNAL。因此 Thunderbird profile 只需要围绕这两类
   对象的请求顺序和属性表示验证，不能据此放宽集合组件类型。
+- [eM Client 的官方账户说明](https://www.emclient.com/webdocumentation/en/10.0/emclient/Content/Accounts/Edit%20account.htm)
+  只确认可以配置 CalDAV/CardDAV 服务地址，没有公开足够的请求顺序或 VTODO 属性契约；因此
+  eM Client 继续走通用 RFC 路径，不能仅凭 profile 名称启用表示分叉。
 - [DAVx⁵](https://manual.davx5.com/introduction.html) 是 Android 的 CalDAV/CardDAV 同步
   管理器，VTODO 需要 [Tasks.org、jtx Board 等兼容任务提供者](https://manual.davx5.com/tasks_notes.html)。
   [Tasks.org 通过 DAVx⁵ 的说明](https://tasks.org/docs/sync_davx5/)还明确列出：通过 DAVx⁵
@@ -152,6 +155,11 @@ sync journal；如果对象只是对当前 principal 不可见但仍属于原集
   保持稳定，不能假设 Android 任务客户端会回写它。[DAVx⁵ 的同步技术说明](https://github.com/bitfireAT/davx5-manual/blob/main/technical_information.rst)
   还明确其任务同步使用 `calendar-query`，并依赖 `If-None-Match`/`If-Match` 和批量对象读取；因此
   本分支的 HTTP 回归同时覆盖这些路径，以及无日期 VTODO 的 RFC 时间范围语义。
+- [飞书官方说明](https://www.feishu.cn/hc/en-US/articles/360043178673-sync-calendars-between-your-device-and-feishu)
+  将 CalDAV 描述为飞书日历与设备本地日历之间的同步，并注明只有带用户姓名的日历可同步；其
+  [第三方日历说明](https://www.feishu.cn/hc/en-US/articles/665183342590-sync-third-party-calendars-with-feishu-calendar)
+  也只给出事件日历的受限查看/编辑边界。当前没有足够证据把飞书当作通用 VTODO 双向客户端，
+  所以 `feishu` profile 只用于观测，不改变集合组件或写入语义。
 - [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html) 定义的重复集合仍是
   `DTSTART + RRULE + RDATE - EXDATE`；`FREQ=YEARLY;INTERVAL=2`、TZID、DATE/DATE-TIME
   和例外都必须由同一套服务端语义计算。客户端 profile 只能选择已证实的表示兼容处理，
