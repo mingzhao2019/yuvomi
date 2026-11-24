@@ -188,7 +188,8 @@
   `/api/v1/tasks/:id/occurrences` 读取、通过带 `If-Match` 的 PATCH 编辑，保留未知属性和
   VALARM。该 API 默认只编辑/返回已有显式例外；传入 `include_generated=true` 以及不超过 366 天的
   `from`/`to` 日期窗口时，还会只读返回 `RRULE ∪ RDATE − EXDATE` 的生成 occurrence，显式例外
-  优先，生成行不落库且不能 PATCH。它已接入任务详情的只读显示，尚未接入显式例外编辑和逐
+  优先，生成行不落库；对有效生成 identity 的带 ETag PATCH 会将其物化为显式例外。它已接入
+  任务详情的只读显示，尚未接入显式例外编辑和逐
   occurrence 完成历史。
   Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，已完成的旧行保留为本地历史，开放的后续行接管原来的
   UID、href、客户端扩展属性和显式例外投影，因此不会在 CalDAV 集合里凭空生成第二个系列 UID。非法 UID、

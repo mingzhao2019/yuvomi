@@ -25,10 +25,11 @@ import { icsFieldsForEvent } from './caldav-outbound.js';
 import {
   buildTodoICS, dueField, icsFieldsForTask, priorityToVtodo, todoUidFor,
 } from './caldav-todo-outbound.js';
-import { formatICSDate, parseICS, parseVTODO } from './ics-parser.js';
+import { formatICSDate, parseICS, parseVTODO, unfoldLines } from './ics-parser.js';
+import { rdateEntriesOf } from './ics-rdates.js';
 import { patchICSEvent, patchICSTodo } from '../utils/ics-patch.js';
 import { vtimezoneFor } from '../utils/vtimezone.js';
-import { householdTimeZone } from '../utils/timezone.js';
+import { householdTimeZone, utcToWall } from '../utils/timezone.js';
 import { parseOwnUid } from '../utils/own-uid.js';
 import { loadTags, setTags } from '../utils/task-tags.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
@@ -512,7 +513,7 @@ function canonicalForSource(database, source, info) {
 }
 
 function recurrenceKeyFromIcsComponent(block) {
-  const match = /^RECURRENCE-ID((?:;[^:\\n]*)*):(.*)$/im.exec(block);
+  const match = /^RECURRENCE-ID((?:;[^:\n]*)*):(.*)$/im.exec(block);
   if (!match) return null;
   const params = match[1] || '';
   const raw = match[2].trim();
@@ -522,7 +523,7 @@ function recurrenceKeyFromIcsComponent(block) {
 }
 
 function uidFromIcsComponent(block) {
-  return /^UID(?:;[^:\\n]*)?:(.*)$/im.exec(block)?.[1]?.trim() || null;
+  return /^UID(?:;[^:\n]*)?:(.*)$/im.exec(block)?.[1]?.trim() || null;
 }
 
 function removeMissingEventOverrideBlocks(raw, uid, keepKeys) {
@@ -556,6 +557,75 @@ function appendTodoComponent(raw, component) {
   if (at < 0) throw new CaldavStoreError(400, 'Calendar object has no END:VCALENDAR.', 'caldav_invalid_calendar');
   const clean = String(component).replace(/\r?\n$/, '');
   return `${normalized.slice(0, at)}\r\n${clean}${marker}${normalized.slice(at + marker.length)}`;
+}
+
+const TODO_EXCEPTION_INHERITED_FIELDS = new Set([
+  'RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID',
+  'STATUS', 'COMPLETED', 'PERCENT-COMPLETE', 'X-YUVOMI-RRULE',
+]);
+
+function propertyNameOfIcsLine(line) {
+  const cut = line.search(/[;:]/);
+  return (cut < 0 ? line : line.slice(0, cut)).trim().toUpperCase();
+}
+
+function compactIcsDateTime(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(Z)?$/.exec(String(value || ''));
+  if (!match) return null;
+  return `${match[1]}${match[2]}${match[3]}T${match[4]}${match[5]}${match[6] || '00'}${match[7] || ''}`;
+}
+
+/**
+ * Format a normalized recurrence identity with the value type of the master.
+ * A generated occurrence is normalized to an instant by the read projection;
+ * when the master uses TZID, convert it back to the master's wall clock before
+ * writing RECURRENCE-ID so strict clients see the same recurrence space.
+ */
+function todoRecurrenceIdLine(masterLines, recurrenceId) {
+  const dueLine = masterLines.find((line) => propertyNameOfIcsLine(line) === 'DUE') || '';
+  const head = dueLine.slice(0, dueLine.indexOf(':'));
+  const dateOnly = /;VALUE=DATE(?:;|$)/i.test(head) || /^\d{4}-\d{2}-\d{2}$/.test(String(recurrenceId));
+  if (dateOnly) {
+    return `RECURRENCE-ID;VALUE=DATE:${String(recurrenceId).slice(0, 10).replace(/-/g, '')}`;
+  }
+  const tzid = /;TZID=([^;:]+)/i.exec(head)?.[1]?.trim() || null;
+  if (tzid && String(recurrenceId).endsWith('Z')) {
+    const wall = utcToWall(recurrenceId, tzid);
+    if (wall) return `RECURRENCE-ID;TZID=${tzid}:${compactIcsDateTime(`${wall.date}T${wall.time}`)}`;
+  }
+  const compact = compactIcsDateTime(recurrenceId);
+  return compact ? `RECURRENCE-ID:${compact}` : null;
+}
+
+/**
+ * Copy the master as a new VTODO exception before applying the requested
+ * fields. Only recurrence-owned master properties are removed; unknown fields,
+ * relations and VALARM blocks remain available to the client round-trip.
+ */
+function todoExceptionComponent(raw, uid, recurrenceId) {
+  const master = fullTodoComponents(raw)
+    .find((block) => uidFromIcsComponent(block) === uid && !recurrenceKeyFromIcsComponent(block));
+  if (!master) return null;
+  const lines = unfoldLines(master).split('\n').map((line) => line.replace(/\r$/, ''));
+  const recurrenceLine = todoRecurrenceIdLine(lines, recurrenceId);
+  if (!recurrenceLine) return null;
+
+  const output = [];
+  let nestedDepth = 0;
+  let inserted = false;
+  for (const line of lines) {
+    const upper = line.trim().toUpperCase();
+    const topLevel = nestedDepth === 0;
+    if (topLevel && TODO_EXCEPTION_INHERITED_FIELDS.has(propertyNameOfIcsLine(line))) continue;
+    output.push(line);
+    if (topLevel && propertyNameOfIcsLine(line) === 'UID' && !inserted) {
+      output.push(recurrenceLine);
+      inserted = true;
+    }
+    if (upper.startsWith('BEGIN:') && upper !== 'BEGIN:VTODO') nestedDepth += 1;
+    else if (upper.startsWith('END:') && upper !== 'END:VTODO') nestedDepth = Math.max(0, nestedDepth - 1);
+  }
+  return `${output.join('\r\n')}\r\n`;
 }
 
 /**
@@ -1446,6 +1516,14 @@ function validTimeKey(value) {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+function generatedTodoOccurrenceFor(database, raw, recurrenceId) {
+  const day = String(recurrenceId || '').slice(0, 10);
+  if (!validDateKey(day)) return null;
+  const window = todoOccurrenceWindow(day, day);
+  return generatedTodoOccurrences(database, raw, window)
+    .find((row) => row.recurrence_id === String(recurrenceId)) || null;
+}
+
 function todoOccurrenceFields(database, current, changes) {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
     throw new CaldavStoreError(400, 'Occurrence changes must be an object.', 'caldav_occurrence_invalid_input');
@@ -1579,15 +1657,34 @@ export function updateTodoOccurrence(userId, taskId, recurrenceId, changes, { if
     throw new CaldavStoreError(400, 'recurrence_id is required.', 'caldav_occurrence_invalid_id');
   }
   const rows = ensureTodoOccurrenceProjection(context.database, taskId, context.object.raw_ics);
-  const current = rows.find((row) => row.recurrence_id === wantedId);
+  let current = rows.find((row) => row.recurrence_id === wantedId);
+  const generated = !current;
+  if (generated) current = generatedTodoOccurrenceFor(context.database, context.object.raw_ics, wantedId);
   if (!current) {
     throw new CaldavStoreError(404, 'VTODO occurrence not found.', 'caldav_occurrence_not_found');
   }
   ensureIfMatch(context.object, ifMatch, null);
-  const fields = todoOccurrenceFields(context.database, current, changes);
-  const raw = patchICSTodo(context.object.raw_ics, context.object.uid, fields, {
+  // A generated row has no stored exception to inherit its occurrence DUE
+  // from. Materialization therefore pins the inherited fields to the generated
+  // projection first; explicit caller changes then override them.
+  const effectiveChanges = generated && changes && typeof changes === 'object' && !Array.isArray(changes)
+    ? { due_date: current.due_date, due_time: current.due_time, ...changes }
+    : changes;
+  const fields = todoOccurrenceFields(context.database, current, effectiveChanges);
+  let raw = patchICSTodo(context.object.raw_ics, context.object.uid, fields, {
     recurrenceId: wantedId,
   });
+  if (!raw && generated) {
+    const exception = todoExceptionComponent(context.object.raw_ics, context.object.uid, wantedId);
+    if (exception) {
+      raw = patchICSTodo(
+        appendTodoComponent(context.object.raw_ics, exception),
+        context.object.uid,
+        fields,
+        { recurrenceId: wantedId },
+      );
+    }
+  }
   if (!raw) {
     throw new CaldavStoreError(409, 'The VTODO occurrence is no longer present.', 'caldav_occurrence_not_found');
   }

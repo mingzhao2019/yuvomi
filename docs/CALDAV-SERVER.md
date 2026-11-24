@@ -49,7 +49,8 @@ master，任务列表/完成逻辑不会把例外伪造成普通任务。现在�
 只允许 native VTODO 的创建者或管理员修改。GET `/api/v1/tasks/:id/occurrences` 默认仍只返回
 已有的显式 `RECURRENCE-ID` 例外；带 `include_generated=true&from=YYYY-MM-DD&to=YYYY-MM-DD`
 时，会在最多 366 天的闭区间内只读展开 `RRULE ∪ RDATE − EXDATE`，显式例外优先，生成行不
-写入任务表，也不能通过 PATCH 编辑。这样 Yuvomi 的本地任务 UI 可以读取完整的有限窗口，而
+写入任务表；对一个确实由 master 的 `RRULE`/`RDATE` 生成且尚无显式例外的 `recurrence_id`，
+带 ETag 的 PATCH 可以先物化该例外再应用修改；不在规则中的 ID 仍不能编辑。这样 Yuvomi 的本地任务 UI 可以读取完整的有限窗口，而
 CalDAV 原始对象仍是 wire truth；这些 occurrence 已接入任务详情的只读显示，任务 UI 的显式
 例外入口和逐 occurrence 完成历史仍未接入。
 Yuvomi 本地任务 UI 完成 native 重复 VTODO 时，会把已完成的
