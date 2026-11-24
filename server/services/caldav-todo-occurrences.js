@@ -8,9 +8,11 @@
  * source for unknown properties and VALARM data.
  */
 
-import { formatICSDate, parseVTODO } from './ics-parser.js';
+import { expandRRULE, formatICSDate, parseVTODO, unfoldLines } from './ics-parser.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
 import { householdTimeZone } from '../utils/timezone.js';
+
+const MAX_GENERATED_WINDOW_DAYS = 366;
 
 function normalizeComponent(raw) {
   const text = String(raw ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -20,6 +22,49 @@ function normalizeComponent(raw) {
 function componentBlocks(raw) {
   return [...normalizeComponent(raw).matchAll(/BEGIN:VTODO[\s\S]*?END:VTODO\r?\n?/gi)]
     .map((match) => normalizeComponent(match[0]));
+}
+
+function splitIcsValues(value) {
+  const values = [];
+  let current = '';
+  for (let index = 0; index < String(value ?? '').length; index += 1) {
+    const ch = String(value)[index];
+    if (ch === '\\' && index + 1 < String(value).length) {
+      current += ch + String(value)[index + 1];
+      index += 1;
+    } else if (ch === ',') {
+      values.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  values.push(current);
+  return values.map((item) => item.trim()).filter(Boolean);
+}
+
+/** Read simple DATE/DATE-TIME recurrence members from one VTODO component. */
+function recurrenceDateValues(block, property) {
+  const values = [];
+  const re = new RegExp(`^${property}((?:;[^:\\n]*)*):(.*)$`, 'gim');
+  const unfolded = unfoldLines(block);
+  let match;
+  while ((match = re.exec(unfolded)) !== null) {
+    const params = match[1] || '';
+    const tzid = /;TZID=([^;:]+)/i.exec(params)?.[1]?.trim() || null;
+    const isDate = /;VALUE=DATE(?:;|$)/i.test(params);
+    for (const value of splitIcsValues(match[2])) {
+      // VTODO RDATE/EXDATE members are DATE or DATE-TIME here. A PERIOD is
+      // meaningful for VEVENT durations, not for a task due date; ignore it
+      // in the read projection instead of inventing a due time.
+      if (value.includes('/')) continue;
+      const dateOnly = isDate || /^\d{8}$/.test(value);
+      const normalized = formatICSDate(value, dateOnly, tzid);
+      if (!normalized) continue;
+      values.push({ value, tzid, isDate: dateOnly, normalized, legacy: normalized.slice(0, 10) });
+    }
+  }
+  return values;
 }
 
 function recurrenceIdFromComponent(block) {
@@ -117,3 +162,96 @@ export function loadTodoOccurrenceProjections(database, taskId) {
      ORDER BY recurrence_id
   `).all(taskId);
 }
+
+function dateKey(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value ?? ''));
+  return match?.[1] || null;
+}
+
+function validDateKey(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ''))) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function todoOccurrenceWindow(from, to) {
+  if (!validDateKey(from) || !validDateKey(to) || from > to) {
+    const error = new Error('from and to must be valid YYYY-MM-DD dates with from <= to.');
+    error.status = 400;
+    error.code = 'caldav_occurrence_invalid_window';
+    throw error;
+  }
+  const days = (new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000;
+  if (days > MAX_GENERATED_WINDOW_DAYS) {
+    const error = new Error(`The generated occurrence window cannot exceed ${MAX_GENERATED_WINDOW_DAYS} days.`);
+    error.status = 400;
+    error.code = 'caldav_occurrence_window_too_large';
+    throw error;
+  }
+  return { from, to };
+}
+
+export function todoOccurrenceInWindow(row, window) {
+  if (!window) return true;
+  // An exception may intentionally clear DUE. Its RECURRENCE-ID still gives
+  // it a stable place in a bounded read window.
+  const day = dateKey(row.recurrence_id) || dateKey(row.due_date);
+  return !!day && day >= window.from && day <= window.to;
+}
+
+function generatedTodoOccurrences(database, raw, window) {
+  const blocks = componentBlocks(raw);
+  const masterBlock = blocks.find((block) => !/^RECURRENCE-ID(?:;[^:\n]*)*:/im.test(block));
+  const todos = parseVTODO(raw);
+  const master = todos.find((todo) => !todo.override);
+  if (!masterBlock || !master?.due || !window) return [];
+
+  const zone = householdTimeZone(database);
+  const allDay = !String(master.due).includes('T');
+  const exdates = recurrenceDateValues(masterBlock, 'EXDATE');
+  const rdates = recurrenceDateValues(masterBlock, 'RDATE');
+  const explicitIds = new Set(blocks.map(recurrenceIdFromComponent).filter(Boolean));
+  const excluded = new Set(exdates.map((entry) => entry.normalized));
+  const generated = [];
+  const seen = new Set();
+
+  const append = (due, source) => {
+    const normalized = String(due || '').trim();
+    const day = dateKey(normalized);
+    if (!normalized || !day || day < window.from || day > window.to
+      || excluded.has(normalized) || explicitIds.has(normalized) || seen.has(normalized)) return;
+    const split = splitDue(normalized, zone);
+    generated.push({
+      recurrence_id: normalized,
+      title: master.summary,
+      description: master.description,
+      due_date: split.date,
+      due_time: split.time,
+      priority: mapVtodoPriority(master.priority),
+      status: mapVtodoStatus(master),
+      completed_at: null,
+      generated: true,
+      generated_from: source,
+    });
+    seen.add(normalized);
+  };
+
+  if (master.rrule) {
+    const expanded = expandRRULE({
+      uid: master.uid,
+      summary: master.summary,
+      description: master.description,
+      dtstart: master.due,
+      rrule: master.rrule,
+      allDay,
+      tzid: master.dueZone,
+      exdateRaws: exdates,
+      exdates: exdates.map((entry) => entry.normalized),
+    }, window.from, window.to);
+    for (const occurrence of expanded) append(occurrence.dtstart, 'rrule');
+  }
+  for (const entry of rdates) append(entry.normalized, 'rdate');
+  return generated.sort((left, right) => left.recurrence_id.localeCompare(right.recurrence_id));
+}
+
+export { generatedTodoOccurrences };

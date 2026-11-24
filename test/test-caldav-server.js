@@ -679,6 +679,64 @@ test('lists and patches one native VTODO occurrence without losing wire properti
   );
 });
 
+test('reads generated native VTODO occurrences without materializing tasks', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
+    uid: 'todo-generated-api@test',
+  }), {
+    href: 'todo-generated-api.ics',
+    ifNoneMatch: '*',
+  });
+
+  const result = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2026-11-20',
+    to: '2026-12-25',
+  });
+  assert.deepEqual(
+    result.occurrences.map((row) => row.recurrence_id),
+    [
+      '2026-11-24T17:00:00Z',
+      '2026-12-01T17:00:00Z',
+      '2026-12-15T17:00:00Z',
+      '2026-12-22T17:00:00Z',
+    ],
+  );
+  assert.deepEqual(result.occurrences.map((row) => Boolean(row.generated)), [true, false, true, true]);
+  assert.equal(result.occurrences[1].title, '改到周三采购');
+  assert.equal(result.occurrences[3].generated_from, 'rdate');
+  assert.equal(result.occurrences.some((row) => row.recurrence_id === '2026-12-08T17:00:00Z'), false);
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM tasks WHERE id = ?').get(created.object.entity_id).count,
+    1,
+  );
+  assert.equal(
+    store.listTodoOccurrences(userId, created.object.entity_id).occurrences.length,
+    1,
+    'the default remains explicit-only',
+  );
+});
+
+test('reads a biennial generated VTODO occurrence in a narrow window', () => {
+  const created = store.writeObject(userId, 'tasks:local', recurringTodoIcs({
+    uid: 'todo-generated-biennial@test',
+    includeExceptions: false,
+    rule: 'FREQ=YEARLY;INTERVAL=2;BYMONTH=11;BYMONTHDAY=24',
+  }), {
+    href: 'todo-generated-biennial.ics',
+    ifNoneMatch: '*',
+  });
+  const result = store.listTodoOccurrences(userId, created.object.entity_id, {
+    includeGenerated: true,
+    from: '2028-11-01',
+    to: '2028-12-31',
+  });
+  assert.deepEqual(
+    result.occurrences.map((row) => row.recurrence_id),
+    ['2028-11-24T17:00:00Z'],
+  );
+  assert.equal(result.occurrences[0].generated_from, 'rrule');
+});
+
 test('rejects malformed VTODO recurrence exception sets explicitly', () => {
   const key = 'tasks:local';
   const noMasterRule = recurringTodoIcs()

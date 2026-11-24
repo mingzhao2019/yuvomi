@@ -208,9 +208,14 @@ export function tasksPaths() {
       get: op({
         summary: 'List native CalDAV VTODO exceptions',
         tag: 'Tasks',
-        params: [idParam()],
+        params: [
+          idParam(),
+          { name: 'include_generated', in: 'query', required: false, schema: { type: 'boolean' }, description: 'When true, include read-only generated RRULE/RDATE occurrences in addition to explicit RECURRENCE-ID exceptions.' },
+          { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'Required with include_generated=true; inclusive YYYY-MM-DD window start, at most 366 days.' },
+          { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date' }, description: 'Required with include_generated=true; inclusive YYYY-MM-DD window end, at most 366 days.' },
+        ],
         responses: typedResponses(200, 'Explicit RECURRENCE-ID projections', 'OkResponse', { 404: NO_TASK }),
-        description: 'Returns only explicit VTODO `RECURRENCE-ID` exceptions backed by the native CalDAV server. Generated occurrences remain derived from the master `RRULE`/`RDATE`; the response also carries the current object `etag` and `uid` for a subsequent edit. A task that is not native CalDAV-backed answers 404.',
+        description: 'Returns explicit VTODO `RECURRENCE-ID` exceptions backed by the native CalDAV server. With `include_generated=true`, `from` and `to` add a bounded read-only projection of `RRULE`/`RDATE` minus `EXDATE`; explicit exceptions win when they share a recurrence identity. The window is inclusive and cannot exceed 366 days. Generated rows are not materialized and cannot be patched through the occurrence endpoint. The response also carries the current object `etag` and `uid` for a subsequent edit. A task that is not native CalDAV-backed answers 404.',
       }),
     },
     '/api/v1/tasks/{id}/occurrences/{recurrenceId}': {

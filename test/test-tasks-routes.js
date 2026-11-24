@@ -2356,6 +2356,15 @@ test('native CalDAV VTODO occurrence routes expose and ETag-protect exception ed
   assert.equal(listed.body.data[0].recurrence_id, '2033-05-06T08:00:00Z');
   assert.equal(listed.body.etag, object.object.etag);
 
+  const generated = await call(
+    'GET',
+    `/${taskId}/occurrences?include_generated=true&from=2031-01-01&to=2031-12-31`,
+    { as: { id: ALICE, role: 'admin' } },
+  );
+  assert.equal(generated.status, 200, JSON.stringify(generated.body));
+  assert.deepEqual(generated.body.data.map((row) => row.recurrence_id), ['2031-05-06T08:00:00Z']);
+  assert.equal(generated.body.data[0].generated, true);
+
   const changed = await call('PATCH', `/${taskId}/occurrences/${encodeURIComponent(listed.body.data[0].recurrence_id)}`, {
     as: { id: ALICE, role: 'admin' },
     headers: { 'If-Match': listed.body.etag },

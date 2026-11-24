@@ -1718,9 +1718,8 @@ router.get('/', validateRequest(), (req, res) => {
 
 // --------------------------------------------------------
 // GET /api/v1/tasks/:id/occurrences
-// Explicit RECURRENCE-ID exceptions of a native CalDAV VTODO.  Generated
-// occurrences stay derived from the master RRULE/RDATE; only exceptions have
-// an independent wire identity and can be edited through this endpoint.
+// Explicit RECURRENCE-ID exceptions of a native CalDAV VTODO are returned by
+// default. `include_generated=1` adds a bounded read-only RRULE/RDATE view.
 // --------------------------------------------------------
 router.get('/:id/occurrences', (req, res) => {
   try {
@@ -1732,7 +1731,14 @@ router.get('/:id/occurrences', (req, res) => {
     if (!task || !rowVisible(db.get(), 'tasks', task, me)) {
       return res.status(404).json({ error: 'Task not found.', code: 404, reason: 'tasks_task_not_found' });
     }
-    const result = listTodoOccurrences(me, taskId);
+    const includeGenerated = ['1', 'true'].includes(
+      String(req.query.include_generated || '').toLowerCase(),
+    );
+    const result = listTodoOccurrences(me, taskId, {
+      includeGenerated,
+      from: req.query.from || null,
+      to: req.query.to || null,
+    });
     return res.json({ data: result.occurrences, etag: result.etag, uid: result.uid });
   } catch (err) {
     if (err?.status && String(err.code || '').startsWith('caldav_')) {

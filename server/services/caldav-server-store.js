@@ -33,7 +33,8 @@ import { parseOwnUid } from '../utils/own-uid.js';
 import { loadTags, setTags } from '../utils/task-tags.js';
 import { mapVtodoPriority, mapVtodoStatus, splitDue } from './caldav-reminders-sync.js';
 import {
-  loadTodoOccurrenceProjections, replaceTodoOccurrenceProjections,
+  generatedTodoOccurrences, loadTodoOccurrenceProjections, replaceTodoOccurrenceProjections,
+  todoOccurrenceInWindow, todoOccurrenceWindow,
 } from './caldav-todo-occurrences.js';
 import {
   reminderAtsFromIcalAlarms,
@@ -1528,25 +1529,39 @@ function todoOccurrenceFields(database, current, changes) {
 }
 
 /**
- * List explicit native VTODO RECURRENCE-ID projections for a task.
+ * List native VTODO occurrence projections for a task.
  *
- * Generated occurrences are intentionally not materialized here: the master
- * RRULE/RDATE remains the authority for their dates.  This endpoint exposes
- * only the exception components that have their own editable wire identity.
+ * The default remains explicit-only: those rows have an independent
+ * RECURRENCE-ID and can be edited through the occurrence API. Callers that
+ * need a read view of the complete bounded series may opt into generated
+ * RRULE/RDATE projections; those rows are never materialized in SQLite.
  */
-export function listTodoOccurrences(userId, taskId) {
+export function listTodoOccurrences(userId, taskId, {
+  includeGenerated = false,
+  from = null,
+  to = null,
+} = {}) {
   const context = nativeTodoObjectForTask(userId, taskId);
+  const window = includeGenerated ? todoOccurrenceWindow(from, to) : null;
   const rows = ensureTodoOccurrenceProjection(
     context.database,
     taskId,
     context.object.raw_ics,
   );
+  const explicit = rows
+    .filter((row) => todoOccurrenceInWindow(row, window))
+    .map(publicTodoOccurrence);
+  const generated = includeGenerated
+    ? generatedTodoOccurrences(context.database, context.object.raw_ics, window)
+    : [];
   return {
     task_id: Number(taskId),
     href: context.object.href,
     uid: context.object.uid,
     etag: context.object.etag,
-    occurrences: rows.map(publicTodoOccurrence),
+    occurrences: [...explicit, ...generated].sort((left, right) => (
+      String(left.recurrence_id).localeCompare(String(right.recurrence_id))
+    )),
   };
 }
 
