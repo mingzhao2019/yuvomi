@@ -11,7 +11,7 @@
  * landet in outlook_calendar_conflicts, bis jemand ausdrücklich eine Seite wählt.
  */
 
-import { runExternalJob } from '../utils/restore-state.js';
+import { runSerialized } from '../utils/sync-lock.js';
 import { createLogger } from '../logger.js';
 const log = createLogger('Outlook');
 
@@ -1228,8 +1228,11 @@ const ASSIGNEE_NAMES_SQL = `(
  *    typischerweise schon nativ in Outlook und würden Duplikate erzeugen.
  * b) Explizites Ziel-pro-Termin — gewinnt bei Kollision mit a).
  */
-function collectCandidates(conn, account) {
+function collectCandidates(conn, account, eventId = null) {
   const candidates = new Map();
+  // Mit eventId nur dieser eine Termin: die Probe direkt vor seinem Schreiben (#2943).
+  const onlyOne = eventId == null ? '' : 'AND e.id = ?';
+  const onlyOneArgs = eventId == null ? [] : [eventId];
 
   if (account.auto_sync_calendar_id && account.owner_user_id) {
     const rows = conn.prepare(`
@@ -1238,7 +1241,8 @@ function collectCandidates(conn, account) {
       WHERE e.external_source = 'local'
         AND e.recurrence_parent_id IS NULL
         AND ${visibleWhere('events', 'e', '?')}
-    `).all(account.owner_user_id, account.owner_user_id);
+        ${onlyOne}
+    `).all(account.owner_user_id, account.owner_user_id, ...onlyOneArgs);
     for (const event of rows) {
       candidates.set(event.id, { event, calendarId: account.auto_sync_calendar_id });
     }
@@ -1249,7 +1253,13 @@ function collectCandidates(conn, account) {
     FROM calendar_events e
     WHERE e.external_source = 'local' AND e.target_outlook_account_id = ?
       AND e.recurrence_parent_id IS NULL
+<<<<<<< HEAD
   `).all(account.id);
+=======
+      AND e.target_outlook_account_id = ?
+      ${onlyOne}
+  `).all(account.id, ...onlyOneArgs);
+>>>>>>> bfdb700fd (fix(sync): one Outlook and CardDAV sync at a time (#2963))
   for (const event of explicit) {
     candidates.set(event.id, { event, calendarId: event.target_outlook_calendar_id });
   }
@@ -1312,12 +1322,36 @@ async function fetchRemoteEventStates(calendarId, accessToken, fetchImpl = fetch
   }
 }
 
+<<<<<<< HEAD
 function eventForSync(database, eventId) {
   return database.prepare(`
     SELECT e.*, ${ASSIGNEE_NAMES_SQL}
       FROM calendar_events e
      WHERE e.id = ?
   `).get(eventId);
+=======
+/**
+ * Pusht je Konto die Kandidatenmenge (Auto-Sync + explizite Ziele) in die
+ * Zielkalender, löscht Remote-Events, deren lokales Event aus der Menge
+ * gefallen ist (gelöscht, Sichtbarkeit verloren, Auto-Sync deaktiviert), und
+ * setzt in Outlook veränderte oder gelöschte Termine auf den Yuvomi-Stand
+ * zurück (changeKey-Reconciliation - Yuvomi ist Source of Truth).
+ * Kein Inbound. Konto-Fehler brechen nur das jeweilige Konto ab.
+ * @param {{fetchImpl?: typeof fetch}} [options] - fetch injizierbar (Tests)
+ */
+/**
+ * Der Sync als Job, der nach aussen schreibt: waehrend eines Restores beginnt
+ * er nicht, und ein laufender wird abgewartet (Codex-Befund in #1431).
+ */
+function sync(options = {}) {
+  // Ein Lauf zur Zeit (#2943): Stundenlauf, "Jetzt synchronisieren" und der
+  // OAuth-Callback starten je einen. Zwei gleichzeitige lasen beide "noch kein
+  // Link", legten den Termin beide in Outlook an, und nur der zweite Link
+  // blieb - die erste Kopie hing dort fuer immer. Ein Aufruf waehrend eines
+  // Laufs wartet auf genau einen Nachlauf; runSerialized nimmt auch die
+  // Restore-Sperre mit (server/utils/sync-lock.js).
+  return runSerialized('outlook', 'sync', () => runOutlookSync(options));
+>>>>>>> bfdb700fd (fix(sync): one Outlook and CardDAV sync at a time (#2963))
 }
 
 function accountOwnerId(database, account) {
@@ -2139,6 +2173,7 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
         }
       }
 
+<<<<<<< HEAD
       const candidates = collectDirtyLinkedCandidates(
         database,
         account,
@@ -2152,6 +2187,73 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
       const pending = await processPendingDeletes(database, account, accessToken, fetchImpl);
       total.deleted += pending.deleted;
       total.conflicts += pending.conflicts;
+=======
+      // ------------------------------------------------
+      // 2) Create/Update: Kandidatenmenge dieses Kontos.
+      // ------------------------------------------------
+      const selCalendar = conn.prepare(`
+        SELECT can_edit FROM outlook_calendar_selection
+        WHERE account_id = ? AND calendar_id = ? AND enabled = 1
+      `);
+      const accountStillThere = conn.prepare('SELECT 1 FROM outlook_accounts WHERE id = ?');
+      let accountGone = false;
+
+      /**
+       * Legt den Termin im Zielkalender an und schreibt seinen Link - oder,
+       * wenn das Konto waehrend des POST geloescht wurde, entfernt die eben
+       * angelegte Kopie wieder (#2943): ein Link kann am Fremdschluessel auf
+       * das Konto nicht mehr entstehen, ohne ihn bliebe die Kopie dort fuer
+       * immer. Das DELETE nimmt den Token, den der Lauf schon haelt; scheitert
+       * es, steht es nur im Log. Alle POST-Stellen gehen hierueber.
+       * @param {number} eventId
+       * @param {string} calendarId
+       * @param {object} payload
+       * @param {string} hash
+       * @returns {Promise<boolean>} ob der Link geschrieben wurde
+       */
+      const createRemote = async (eventId, calendarId, payload, hash) => {
+        const created = await graphJson(
+          `/me/calendars/${encodeURIComponent(calendarId)}/events`,
+          accessToken, { method: 'POST', body: payload }, fetchImpl
+        );
+        if (!accountStillThere.get(account.id)) {
+          accountGone = true;
+          try {
+            const res = await graphRequest(
+              `/me/events/${encodeURIComponent(created.id)}`,
+              accessToken, { method: 'DELETE' }, fetchImpl
+            );
+            if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+          } catch (err) {
+            log.warn(`Account ${account.id} was deleted during the sync; removing the Outlook copy of event ${eventId} failed:`, err.message);
+          }
+          return false;
+        }
+        insLink.run(eventId, account.id, calendarId, created.id, hash, created.changeKey ?? null);
+        return true;
+      };
+
+      for (const candidateId of candidates.keys()) {
+        // Die Menge oben stammt von vor den Netzaufrufen; jeder Create oder
+        // Patch davor ist ein await, in dem eine Anfrage den Termin privat
+        // macht, loescht, sein Ziel aendert oder den Kalender abschaltet
+        // (#2943). Deshalb hier, im synchronen Abschnitt vor dem Schreiben
+        // dieses Termins, Konto, Termin und Zielkalender neu lesen. Faellt er
+        // heraus, raeumt der naechste Lauf einen vorhandenen Link als Waise ab.
+        const current = getAccountById(account.id);
+        const candidate = current ? collectCandidates(conn, current, candidateId).get(candidateId) : null;
+        if (!candidate) continue;
+        const { event, calendarId } = candidate;
+        const selection = selCalendar.get(account.id, calendarId);
+        if (!selection) {
+          log.warn(`Target calendar not enabled for account ${account.id}, skipping event ${event.id}.`);
+          continue;
+        }
+        if (selection.can_edit !== 1) {
+          log.warn(`Target calendar is read-only, skipping event ${event.id}.`);
+          continue;
+        }
+>>>>>>> bfdb700fd (fix(sync): one Outlook and CardDAV sync at a time (#2963))
 
       const enabledCalendars = new Map(
         database.prepare(`
@@ -2175,6 +2277,7 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
       total.deleted += pushed.deleted;
       total.conflicts += pushed.conflicts;
 
+<<<<<<< HEAD
       database.prepare(`
         UPDATE outlook_accounts SET last_sync = ?, last_error = CASE WHEN ? THEN last_error ELSE NULL END
          WHERE id = ?
@@ -2187,6 +2290,74 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
         database.prepare('UPDATE outlook_accounts SET last_error = ? WHERE id = ?')
           .run(String(error.message || error).slice(0, 500), account.id);
       }
+=======
+        // Drift gegen den zuletzt selbst geschriebenen changeKey. Ein Link ohne
+        // gespeicherten Key (Alt-Bestand) wird einmalig zurückgesetzt und trägt
+        // den Key danach.
+        const remote = link ? remoteStates.get(link.outlook_calendar_id) : null;
+        const remoteMissing = !!(link && remote && !remote.has(link.outlook_event_id));
+        const remoteDrifted = !!(link && remote && !remoteMissing
+          && (!link.outlook_change_key || remote.get(link.outlook_event_id) !== link.outlook_change_key));
+
+        try {
+          if (!link) {
+            if (await createRemote(event.id, calendarId, payload, hash)) pushed++;
+          } else if (link.outlook_calendar_id !== calendarId) {
+            // Zielkalender gewechselt → Delete + Create (Graph-"move" wäre ein
+            // eigener Endpoint mit eigenen Fehlerpfaden — Delete+Create genügt).
+            const res = await graphRequest(
+              `/me/events/${encodeURIComponent(link.outlook_event_id)}`,
+              accessToken, { method: 'DELETE' }, fetchImpl
+            );
+            if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status} on delete`);
+            if (await createRemote(event.id, calendarId, payload, hash)) updated++;
+          } else if (remoteMissing) {
+            // In Outlook von Hand gelöscht → Yuvomi ist Source of Truth: neu anlegen.
+            if (await createRemote(event.id, calendarId, payload, hash)) updated++;
+          } else if (link.content_hash !== hash || remoteDrifted) {
+            let written;
+            try {
+              const patched = await graphJson(
+                `/me/events/${encodeURIComponent(link.outlook_event_id)}`,
+                accessToken, { method: 'PATCH', body: payload }, fetchImpl
+              );
+              // Waehrend des PATCH geloescht: der Link ist mit dem Konto weg,
+              // die Kopie bleibt wie jede andere eines geloeschten Kontos.
+              written = !!accountStillThere.get(account.id);
+              if (written) {
+                insLink.run(event.id, account.id, calendarId, link.outlook_event_id, hash, patched.changeKey ?? null);
+              } else {
+                accountGone = true;
+              }
+            } catch (err) {
+              // Fallback ohne Drift-Erkennung (Listing fehlgeschlagen): Remote
+              // von Hand gelöscht → neu anlegen.
+              if (err.status !== 404) throw err;
+              written = await createRemote(event.id, calendarId, payload, hash);
+            }
+            if (written) updated++;
+          }
+          // Hash unverändert + kein Drift → No-Op (keine weitere Anfrage).
+        } catch (err) {
+          log.error(`Push failed for event ${event.id} (account ${account.id}):`, err.message);
+          if (link) setLinkError.run(err.message, event.id, account.id);
+        }
+      }
+
+      // Ein waehrend des Laufs geloeschtes Konto ist nicht synchronisiert.
+      if (accountGone || !accountStillThere.get(account.id)) continue;
+      conn.prepare(`
+        UPDATE outlook_accounts SET last_sync = ?, last_error = NULL WHERE id = ?
+      `).run(new Date().toISOString(), account.id);
+      syncedAccounts++;
+    } catch (err) {
+      log.error(`Sync failed for account ${account.id}:`, err.message);
+      if (!(err instanceof ReauthRequiredError)) {
+        conn.prepare('UPDATE outlook_accounts SET last_error = ? WHERE id = ?')
+          .run(err.message, account.id);
+      }
+      // Nächstes Konto weiterversuchen (Muster caldav-sync).
+>>>>>>> bfdb700fd (fix(sync): one Outlook and CardDAV sync at a time (#2963))
     }
   }
 
