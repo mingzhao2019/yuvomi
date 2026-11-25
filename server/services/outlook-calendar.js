@@ -17,6 +17,7 @@ const log = createLogger('Outlook');
 
 import crypto from 'node:crypto';
 import * as db from '../db.js';
+import { withTx } from '../db/tx.ts';
 import { parseRRule } from './recurrence.js';
 import { outboundEvent } from './outbound-dtstart.js';
 import {
@@ -337,7 +338,7 @@ function updateAccount(accountId, { name, autoSyncCalendarId, ownerUserId } = {}
 
   if (updates.length === 0) throw new Error('No fields to update.');
   values.push(accountId);
-  conn.transaction(() => {
+  withTx(conn, () => {
     if (calendarToEnable) {
       conn.prepare(`
         UPDATE outlook_calendar_selection SET enabled = 1
@@ -349,7 +350,7 @@ function updateAccount(accountId, { name, autoSyncCalendarId, ownerUserId } = {}
         && proposedAutoSyncCalendarId && proposedOwnerUserId) {
       assertSyncTargetsSafe(conn, getAccountById(accountId, conn));
     }
-  })();
+  });
   return { success: true };
 }
 
@@ -657,7 +658,7 @@ async function refreshCalendarSelection(accountId, accessToken, fetchImpl = fetc
   }
 
   const conn = db.get();
-  conn.transaction(() => {
+  withTx(conn, () => {
     // Alle lokalen Synchronisationszustände bekannter Kalender überleben den
     // Refresh. Ein Kalender-Refresh darf weder den Datumsbereich noch den
     // Delta-Cursor zurücksetzen.
@@ -696,7 +697,7 @@ async function refreshCalendarSelection(accountId, accessToken, fetchImpl = fetc
         old?.sync_error ?? null,
       );
     }
-  })();
+  });
 
   log.info(`Refreshed ${calendars.length} calendars for Outlook account ${accountId}.`);
   return listCalendarSelection(accountId);
@@ -735,7 +736,7 @@ async function listCalendars(accountId, { refresh = false } = {}, fetchImpl = fe
 
 function setCalendarEnabled(accountId, calendarId, enabled) {
   const conn = db.get();
-  conn.transaction(() => {
+  withTx(conn, () => {
     const result = conn.prepare(`
       UPDATE outlook_calendar_selection SET enabled = ?
       WHERE account_id = ? AND calendar_id = ?
@@ -744,7 +745,7 @@ function setCalendarEnabled(accountId, calendarId, enabled) {
       throw new Error(`Calendar not found for account ${accountId}.`);
     }
     if (enabled) assertSyncTargetsSafe(conn, getAccountById(accountId, conn));
-  })();
+  });
   return { success: true };
 }
 
@@ -787,7 +788,7 @@ function setCalendarSelection(accountId, calendarIds, database = db.get(), { tra
          )
     `).run(accountId, accountId);
   };
-  if (transactional) database.transaction(apply)();
+  if (transactional) withTx(database, apply);
   else apply();
   return { success: true };
 }
@@ -1765,7 +1766,7 @@ async function expandSeriesChanges(database, account, changes, accessToken, fetc
 }
 
 function applyRemoteChanges(database, account, selection, changes, timeZone) {
-  return database.transaction(() => {
+  return withTx(database, () => {
     const result = { created: 0, updated: 0, deleted: 0, conflicts: 0 };
     for (const change of changes) {
       if (!change?.id) continue;
@@ -1781,7 +1782,7 @@ function applyRemoteChanges(database, account, selection, changes, timeZone) {
       result.conflicts += outcome.conflicts;
     }
     return result;
-  })();
+  });
 }
 
 async function fetchRemoteEvent(remoteEventId, accessToken, fetchImpl = fetch) {
@@ -2321,7 +2322,7 @@ function resolveConflict(conflictId, resolution) {
   const remote = safeJson(conflict.remote_snapshot, null);
   let event = conflict.event_id ? eventForSync(database, conflict.event_id) : null;
 
-  database.transaction(() => {
+  withTx(database, () => {
     if (resolution === 'remote') {
       if (remote && event) {
         applyRemoteSnapshot(database, event, remote);
@@ -2445,7 +2446,7 @@ function resolveConflict(conflictId, resolution) {
          SET status = 'resolved', resolution = ?, resolved_at = ?
        WHERE id = ?
     `).run(resolution, isoNow(), conflict.id);
-  })();
+  });
   return parseConflictRow({ ...conflict, status: 'resolved', resolution, resolved_at: isoNow() });
 }
 
