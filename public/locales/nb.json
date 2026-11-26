@@ -1320,6 +1320,7 @@
         "markComplete": "Merk {{title}} som fullført",
         "markIncomplete": "Merk {{title}} som ikke fullført",
         "cancelled": "Avlyst",
+        "errorSeriesChanged": "Serien ble nettopp endret et annet sted. Lagre på nytt.",
         "syncedCalendars": "Synkroniserte kalendere og abonnementer",
         "sourceOriginalName": "Opprinnelig navn: {{name}}",
         "sourceDisplayHint": "Navn og farger gjelder bare i Yuvomi. Synkronisering beholder disse innstillingene og endrer ikke den eksterne kalenderen.",

@@ -1338,6 +1338,7 @@
         "syncTargetSeveralAssignees": "여러 사람이 할당되어 있어 할당으로는 캘린더를 선택하지 않습니다. 대신 사용: {{target}}",
         "localCalendarCreate": "캘린더 만들기",
         "cancelled": "취소됨",
+        "errorSeriesChanged": "반복 일정이 방금 다른 곳에서 변경되었습니다. 다시 저장해 주세요.",
         "syncedCalendars": "동기화된 캘린더 및 구독",
         "sourceOriginalName": "원래 이름: {{name}}",
         "sourceDisplayHint": "이름과 색상은 Yuvomi에서만 적용됩니다. 동기화는 이 설정을 유지하며 원격 캘린더를 변경하지 않습니다.",

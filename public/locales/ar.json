@@ -1570,6 +1570,7 @@
         "syncTargetSeveralAssignees": "تم إسناد عدة أشخاص، لذلك لا يختار الإسناد أي تقويم. المستخدَم بدلًا من ذلك: {{target}}.",
         "localCalendarCreate": "إنشاء تقويم",
         "cancelled": "أُلغي",
+        "errorSeriesChanged": "تغيّرت السلسلة للتو في مكان آخر. يُرجى الحفظ مرة أخرى.",
         "syncedCalendars": "التقويمات المتزامنة والاشتراكات",
         "sourceOriginalName": "الاسم الأصلي: {{name}}",
         "sourceDisplayHint": "تنطبق الأسماء والألوان على Yuvomi فقط. يحتفظ المزامنة بهذه الإعدادات ولا يغيّر التقويم البعيد.",

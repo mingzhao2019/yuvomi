@@ -1338,6 +1338,7 @@
         "syncTargetSeveralAssignees": "Maraming tao ang nakatalaga, kaya walang kalendaryong pinipili ang pagtatalaga. Ginagamit sa halip: {{target}}.",
         "localCalendarCreate": "Gumawa ng kalendaryo",
         "cancelled": "Kinansela",
+        "errorSeriesChanged": "Kababago lang ng serye sa ibang lugar. Pakisave muli.",
         "syncedCalendars": "Mga naka-sync na kalendaryo at subscription",
         "sourceOriginalName": "Orihinal na pangalan: {{name}}",
         "sourceDisplayHint": "Ang mga pangalan at kulay ay para lamang sa Yuvomi. Pinapanatili ng sync ang mga setting na ito at hindi binabago ang remote na kalendaryo.",

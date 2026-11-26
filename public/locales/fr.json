@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Plusieurs personnes sont assignées, l'attribution ne choisit donc aucun calendrier. Utilisé à la place : {{target}}.",
         "localCalendarCreate": "Créer un calendrier",
         "cancelled": "Annulé",
+        "errorSeriesChanged": "La série vient d’être modifiée ailleurs. Veuillez enregistrer à nouveau.",
         "syncedCalendars": "Agendas synchronisés et abonnements",
         "sourceOriginalName": "Nom d’origine : {{name}}",
         "sourceDisplayHint": "Les noms et les couleurs s’appliquent uniquement à Yuvomi. La synchronisation conserve ces réglages et ne modifie pas l’agenda distant.",

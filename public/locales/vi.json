@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Có nhiều người được giao, nên việc giao không chọn lịch nào. Thay vào đó dùng: {{target}}.",
         "localCalendarCreate": "Tạo lịch",
         "cancelled": "Đã hủy",
+        "errorSeriesChanged": "Chuỗi sự kiện vừa được thay đổi ở nơi khác. Vui lòng lưu lại.",
         "syncedCalendars": "Lịch và gói đăng ký đã đồng bộ",
         "sourceOriginalName": "Tên gốc: {{name}}",
         "sourceDisplayHint": "Tên và màu chỉ áp dụng trong Yuvomi. Tính năng đồng bộ giữ nguyên các cài đặt này và không thay đổi lịch từ xa.",

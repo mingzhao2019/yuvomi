@@ -1323,7 +1323,8 @@
         "sourceDisplayHint": "名称和颜色仅用于 Yuvomi 显示，下次同步不会覆盖，也不会修改远端日历。",
         "sourceDisplayReset": "恢复原始名称和颜色",
         "localCalendarCreate": "创建日历",
-        "cancelled": "已取消"
+        "cancelled": "已取消",
+        "errorSeriesChanged": "此系列刚在其他地方被更改。请再保存一次。"
     },
     "noteCategories": {
         "categories": "分类",

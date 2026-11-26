@@ -1323,7 +1323,8 @@
         "completed": "已完成",
         "markComplete": "将 {{title}} 标记为已完成",
         "markIncomplete": "将 {{title}} 标记为未完成",
-        "cancelled": "已取消"
+        "cancelled": "已取消",
+        "errorSeriesChanged": "此系列剛在其他地方被變更。請再儲存一次。"
     },
     "noteCategories": {
         "categories": "分類",

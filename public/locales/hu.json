@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Több személy van hozzárendelve, ezért a hozzárendelés nem választ naptárat. Helyette ez érvényes: {{target}}.",
         "localCalendarCreate": "Naptár létrehozása",
         "cancelled": "Lemondva",
+        "errorSeriesChanged": "A sorozatot épp máshol módosították. Mentse újra.",
         "syncedCalendars": "Szinkronizált naptárak és feliratkozások",
         "sourceOriginalName": "Eredeti név: {{name}}",
         "sourceDisplayHint": "A nevek és a színek csak a Yuvomiban érvényesek. A szinkronizálás megőrzi ezeket a beállításokat, és nem módosítja a távoli naptárt.",

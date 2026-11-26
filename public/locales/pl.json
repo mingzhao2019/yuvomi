@@ -1504,6 +1504,7 @@
         "syncTargetSeveralAssignees": "Przypisano kilka osób, więc przypisanie nie wybiera kalendarza. Zamiast tego obowiązuje: {{target}}.",
         "localCalendarCreate": "Utwórz kalendarz",
         "cancelled": "Odwołane",
+        "errorSeriesChanged": "Seria została właśnie zmieniona w innym miejscu. Zapisz ponownie.",
         "syncedCalendars": "Zsynchronizowane kalendarze i subskrypcje",
         "sourceOriginalName": "Oryginalna nazwa: {{name}}",
         "sourceDisplayHint": "Nazwy i kolory dotyczą tylko Yuvomi. Synchronizacja zachowuje te ustawienia i nie zmienia zdalnego kalendarza.",

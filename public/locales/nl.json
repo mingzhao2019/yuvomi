@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Er zijn meerdere personen toegewezen, dus de toewijzing kiest geen agenda. In plaats daarvan geldt: {{target}}.",
         "localCalendarCreate": "Agenda maken",
         "cancelled": "Geannuleerd",
+        "errorSeriesChanged": "De reeks is zojuist elders gewijzigd. Sla opnieuw op.",
         "syncedCalendars": "Gesynchroniseerde agenda's en abonnementen",
         "sourceOriginalName": "Oorspronkelijke naam: {{name}}",
         "sourceDisplayHint": "Namen en kleuren gelden alleen in Yuvomi. Synchronisatie behoudt deze instellingen en wijzigt de externe agenda niet.",

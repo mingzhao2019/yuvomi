@@ -1323,7 +1323,8 @@
         "sourceDisplayHint": "Names and colors apply only in Yuvomi. Sync preserves these settings and does not change the remote calendar.",
         "sourceDisplayReset": "Restore original name and color",
         "localCalendarCreate": "Create calendar",
-        "cancelled": "Cancelled"
+        "cancelled": "Cancelled",
+        "errorSeriesChanged": "The series was just changed elsewhere. Please save again."
     },
     "noteCategories": {
         "categories": "Categories",

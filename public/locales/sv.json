@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Flera personer är tilldelade, så tilldelningen väljer ingen kalender. I stället gäller: {{target}}.",
         "localCalendarCreate": "Skapa kalender",
         "cancelled": "Inställt",
+        "errorSeriesChanged": "Serien ändrades nyss någon annanstans. Spara igen.",
         "syncedCalendars": "Synkroniserade kalendrar och prenumerationer",
         "sourceOriginalName": "Ursprungligt namn: {{name}}",
         "sourceDisplayHint": "Namn och färger gäller endast i Yuvomi. Synkroniseringen behåller dessa inställningar och ändrar inte fjärrkalendern.",

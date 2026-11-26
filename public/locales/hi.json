@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "कई लोग असाइन हैं, इसलिए असाइनमेंट कोई कैलेंडर नहीं चुनता। इसके बजाय लागू: {{target}}।",
         "localCalendarCreate": "कैलेंडर बनाएं",
         "cancelled": "रद्द",
+        "errorSeriesChanged": "यह शृंखला अभी किसी और जगह बदली गई है। कृपया फिर से सहेजें।",
         "syncedCalendars": "सिंक किए गए कैलेंडर और सदस्यताएँ",
         "sourceOriginalName": "मूल नाम: {{name}}",
         "sourceDisplayHint": "नाम और रंग केवल Yuvomi में लागू होते हैं। सिंक इन सेटिंग्स को बनाए रखता है और दूरस्थ कैलेंडर को नहीं बदलता।",

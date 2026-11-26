@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "複数の人が割り当てられているため、割り当てではカレンダーを選びません。代わりに使用: {{target}}",
         "localCalendarCreate": "カレンダーを作成",
         "cancelled": "キャンセル済み",
+        "errorSeriesChanged": "このシリーズは別の場所で変更されたばかりです。もう一度保存してください。",
         "syncedCalendars": "同期済みのカレンダーと購読",
         "sourceOriginalName": "元の名前：{{name}}",
         "sourceDisplayHint": "名前と色はYuvomi内でのみ適用されます。同期ではこれらの設定が保持され、リモートカレンダーは変更されません。",

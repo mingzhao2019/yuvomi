@@ -1338,6 +1338,7 @@
         "syncTargetSeveralAssignees": "Beberapa orang ditugaskan, jadi penugasan tidak memilih kalender. Yang digunakan sebagai gantinya: {{target}}.",
         "localCalendarCreate": "Buat kalender",
         "cancelled": "Dibatalkan",
+        "errorSeriesChanged": "Seri baru saja diubah di tempat lain. Silakan simpan lagi.",
         "syncedCalendars": "Kalender dan langganan yang disinkronkan",
         "sourceOriginalName": "Nama asli: {{name}}",
         "sourceDisplayHint": "Nama dan warna hanya berlaku di Yuvomi. Sinkronisasi mempertahankan pengaturan ini dan tidak mengubah kalender jarak jauh.",

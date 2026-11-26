@@ -1406,6 +1406,7 @@
         "syncTargetSeveralAssignees": "Je přiřazeno více osob, proto přiřazení nevybírá žádný kalendář. Místo toho platí: {{target}}.",
         "localCalendarCreate": "Vytvořit kalendář",
         "cancelled": "Zrušeno",
+        "errorSeriesChanged": "Série byla právě změněna jinde. Uložte prosím znovu.",
         "syncedCalendars": "Synchronizované kalendáře a odběry",
         "sourceOriginalName": "Původní název: {{name}}",
         "sourceDisplayHint": "Názvy a barvy platí pouze v Yuvomi. Synchronizace tato nastavení zachová a vzdálený kalendář nezmění.",

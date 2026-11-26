@@ -1320,6 +1320,7 @@
         "syncTargetSeveralAssignees": "Birden fazla kişi atanmış, bu yüzden atama bir takvim seçmez. Bunun yerine kullanılan: {{target}}.",
         "localCalendarCreate": "Takvim oluştur",
         "cancelled": "İptal edildi",
+        "errorSeriesChanged": "Seri az önce başka bir yerde değiştirildi. Lütfen yeniden kaydedin.",
         "syncedCalendars": "Senkronize takvimler ve abonelikler",
         "sourceOriginalName": "Özgün ad: {{name}}",
         "sourceDisplayHint": "Adlar ve renkler yalnızca Yuvomi için geçerlidir. Eşitleme bu ayarları korur ve uzak takvimi değiştirmez.",

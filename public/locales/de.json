@@ -1341,7 +1341,8 @@
         "sourceDisplayHint": "Name und Farbe gelten nur in Yuvomi. Die Synchronisierung behält diese Einstellungen bei und ändert den entfernten Kalender nicht.",
         "sourceDisplayReset": "Ursprünglichen Namen und Farbe wiederherstellen",
         "localCalendarCreate": "Kalender erstellen",
-        "cancelled": "Abgesagt"
+        "cancelled": "Abgesagt",
+        "errorSeriesChanged": "Die Serie wurde gerade an anderer Stelle geändert. Bitte erneut speichern."
     },
     "noteCategories": {
         "categories": "Kategorien",

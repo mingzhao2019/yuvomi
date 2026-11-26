@@ -1320,6 +1320,7 @@
         "markComplete": "Marcar {{title}} como concluído",
         "markIncomplete": "Marcar {{title}} como não concluído",
         "cancelled": "Cancelado",
+        "errorSeriesChanged": "A série acabou de ser alterada em outro lugar. Salve novamente.",
         "syncedCalendars": "Calendários sincronizados e assinaturas",
         "sourceOriginalName": "Nome original: {{name}}",
         "sourceDisplayHint": "Nomes e cores se aplicam apenas ao Yuvomi. A sincronização preserva essas configurações e não altera o calendário remoto.",
