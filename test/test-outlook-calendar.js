@@ -273,6 +273,26 @@ function answerDelta(call, changesByCalendar = {}) {
   });
 }
 
+// 回答 outbound drift 检查：默认返回当前链接记录，表示远端仍与本地
+// 最近一次写入一致；测试可按日历覆盖返回值以模拟远端删除。
+function remoteListFor(calendarId) {
+  return db.prepare(
+    'SELECT outlook_event_id AS id, outlook_change_key AS changeKey FROM outlook_event_links WHERE outlook_calendar_id = ?'
+  ).all(calendarId);
+}
+
+const DRIFT_LIST_RE = /\/me\/calendars\/([^/]+)\/events\?/;
+
+function answerDriftList(call, overrides = {}) {
+  const match = call.method === 'GET' ? call.url.match(DRIFT_LIST_RE) : null;
+  if (!match) return null;
+  const calendarId = decodeURIComponent(match[1]);
+  const value = Object.hasOwn(overrides, calendarId)
+    ? overrides[calendarId]
+    : remoteListFor(calendarId);
+  return jsonRes(200, { value });
+}
+
 function remoteEvent(id, overrides = {}) {
   return {
     id,
@@ -1367,16 +1387,18 @@ describe('Outlook: an account deleted during a write keeps no copy behind (#2943
     assert.equal(result.pushed, 0);
   });
 
-  it('the same holds for the create that replaces an event deleted in Outlook', async () => {
+  it('the same holds for a remote-missing recreation', async () => {
     const eventId = insertEvent('Drueben geloescht');
-    // Verlinkt, aber das Drift-Listing kennt die id nicht mehr (remoteMissing).
+    // Die bidirektionale Variante setzt remote_missing über den Delta-/Konflikt-
+    // Pfad; hier wird dieser Zustand direkt vorbereitet, damit der Test nur
+    // die Account-Löschung während der anschließenden POST-Reparatur prüft.
     db.prepare(
-      `INSERT INTO outlook_event_links (event_id, account_id, outlook_calendar_id, outlook_event_id, content_hash, outlook_change_key)
-       VALUES (?, ?, 'auto-cal', 'graph-gone', 'old-hash', 'ck-old')`
+      `INSERT INTO outlook_event_links
+         (event_id, account_id, outlook_calendar_id, outlook_event_id,
+          content_hash, outlook_change_key, remote_missing)
+       VALUES (?, ?, 'auto-cal', 'graph-gone', 'old-hash', 'ck-old', 1)`
     ).run(eventId, accountId);
-    const { fetchImpl, errors, result } = await deleteAccountDuringCreate(
-      (call) => answerDriftList(call, { 'auto-cal': [] })
-    );
+    const { fetchImpl, errors, result } = await deleteAccountDuringCreate();
 
     const deletes = fetchImpl.calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
     assert.deepEqual(deletes, ['https://graph.microsoft.com/v1.0/me/events/graph-orphan'],

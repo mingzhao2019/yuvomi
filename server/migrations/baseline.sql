@@ -19,7 +19,7 @@ CREATE TABLE users (
         created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       , family_role TEXT NOT NULL DEFAULT 'other'
-        CHECK(family_role IN ('dad', 'mom', 'parent', 'child', 'grandparent', 'relative', 'other')), avatar_data TEXT, oidc_sub      TEXT, oidc_provider TEXT, calendar_feed_token TEXT, calendar_feed_show_assignees INTEGER NOT NULL DEFAULT 0, inventory_deadlines_feed_token TEXT, onboarding_version INTEGER NOT NULL DEFAULT 0, changelog_seen_version TEXT, changelog_seen_latest  TEXT, cycle_feed_token TEXT, schedule_feed_token TEXT, schedule_reminder_offset_minutes INTEGER, schedule_weekly_hours INTEGER, waste_feed_token TEXT, waste_feed_type_ids TEXT, schedule_overtime_enabled INTEGER, deactivated_at TEXT, sort_order INTEGER, birthday_feed_token TEXT, calendar_feed_include_birthdays INTEGER NOT NULL DEFAULT 1
+        CHECK(family_role IN ('dad', 'mom', 'parent', 'child', 'grandparent', 'relative', 'other')), avatar_data TEXT, oidc_sub      TEXT, oidc_provider TEXT, calendar_feed_token TEXT, calendar_feed_show_assignees INTEGER NOT NULL DEFAULT 0, inventory_deadlines_feed_token TEXT, onboarding_version INTEGER NOT NULL DEFAULT 0, cycle_feed_token TEXT, schedule_feed_token TEXT, schedule_reminder_offset_minutes INTEGER, schedule_weekly_hours INTEGER, changelog_seen_version TEXT, changelog_seen_latest TEXT, waste_feed_token TEXT, waste_feed_type_ids TEXT, schedule_overtime_enabled INTEGER, deactivated_at TEXT, sort_order INTEGER, birthday_feed_token TEXT, calendar_feed_include_birthdays INTEGER NOT NULL DEFAULT 1
         CHECK(calendar_feed_include_birthdays IN (0, 1)), avatar_key TEXT);
 CREATE TABLE shopping_lists (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,7 +120,7 @@ CREATE TABLE recipes (
         created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       , meal_types TEXT NOT NULL DEFAULT 'breakfast,lunch,dinner,snack', provider_account_id INTEGER
-        REFERENCES "recipe_provider_accounts"(id) ON DELETE CASCADE, provider_recipe_id TEXT, provider_updated_at TEXT, provider_slug TEXT, provider_has_image INTEGER NOT NULL DEFAULT 0, image_data TEXT, servings INTEGER CHECK (servings IS NULL OR servings BETWEEN 1 AND 99));
+        REFERENCES "recipe_provider_accounts"(id) ON DELETE CASCADE, provider_recipe_id TEXT, provider_updated_at TEXT, provider_slug TEXT, provider_has_image INTEGER NOT NULL DEFAULT 0, image_data TEXT);
 CREATE TABLE recipe_ingredients (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         recipe_id  INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
@@ -416,7 +416,7 @@ CREATE TABLE expenses (
         deleted_at              TEXT,
         created_at              TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at              TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-      , budget_category TEXT);
+      );
 CREATE TABLE expense_splits (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         expense_id    INTEGER NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
@@ -498,7 +498,7 @@ CREATE TABLE recurring_expenses (
         created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       , anchor_day INTEGER
-          CHECK (anchor_day IS NULL OR (typeof(anchor_day) = 'integer' AND anchor_day BETWEEN 1 AND 31)), failed_at TEXT, budget_category TEXT);
+          CHECK (anchor_day IS NULL OR (typeof(anchor_day) = 'integer' AND anchor_day BETWEEN 1 AND 31)), failed_at TEXT);
 CREATE TABLE expense_activity (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         group_id    INTEGER NOT NULL REFERENCES expense_groups(id) ON DELETE CASCADE,
@@ -903,7 +903,7 @@ CREATE TABLE reward_ledger (
         created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       , series_id INTEGER, reverses_id INTEGER, unit TEXT NOT NULL DEFAULT 'points'
         CHECK(unit IN ('points', 'money')), allowance_date TEXT, currency TEXT
-        CHECK((unit = 'money') = (currency IS NOT NULL)), decay_days INTEGER, base_points INTEGER);
+        CHECK((unit = 'money') = (currency IS NOT NULL)));
 CREATE INDEX idx_reward_ledger_user ON reward_ledger(user_id);
 CREATE INDEX idx_reward_ledger_redemption ON reward_ledger(redemption_id);
 CREATE INDEX idx_reward_redemptions_status ON reward_redemptions(status);
@@ -1131,42 +1131,6 @@ CREATE TABLE caldav_todo_pending_deletions (
       );
 CREATE INDEX idx_caldav_todo_deletions_account
         ON caldav_todo_pending_deletions(account_id);
-CREATE TABLE "tasks" (
-        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-        title               TEXT    NOT NULL,
-        description         TEXT,
-        category            TEXT    NOT NULL DEFAULT 'misc',
-        priority            TEXT    NOT NULL DEFAULT 'none'
-                                    CHECK(priority IN ('none', 'low', 'medium', 'high', 'urgent')),
-        status              TEXT    NOT NULL DEFAULT 'open'
-                                    CHECK(status IN ('open', 'in_progress', 'done', 'archived')),
-        due_date            TEXT,
-        due_time            TEXT,
-        assigned_to         INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        created_by          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        is_recurring        INTEGER NOT NULL DEFAULT 0,
-        recurrence_rule     TEXT,
-        parent_task_id      INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
-        created_at          TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        updated_at          TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        start_date          TEXT,
-        external_uid        TEXT,
-        external_source     TEXT    NOT NULL DEFAULT 'local',
-        external_account_id INTEGER,
-        points              INTEGER NOT NULL DEFAULT 0,
-        visibility          TEXT    NOT NULL DEFAULT 'all',
-        external_object_url TEXT,
-        outbound_dirty      INTEGER NOT NULL DEFAULT 0,
-        outbound_attempts   INTEGER NOT NULL DEFAULT 0
-      , recurrence_origin_id INTEGER
-        REFERENCES tasks(id) ON DELETE SET NULL, recurrence_from_completion INTEGER NOT NULL DEFAULT 0, archived_at TEXT, target_caldav_account_id INTEGER, target_caldav_list_url   TEXT, countdown INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, recurrence_series_id INTEGER, sort_order INTEGER, seen_on_server INTEGER NOT NULL DEFAULT 0, rotation_mode TEXT
-            CHECK (rotation_mode IS NULL OR rotation_mode IN ('round_robin')), rotation_last_user INTEGER REFERENCES users(id) ON DELETE SET NULL, rotation_last_position INTEGER, external_rrule TEXT);
-CREATE INDEX idx_tasks_status     ON tasks(status);
-CREATE INDEX idx_tasks_assigned   ON tasks(assigned_to);
-CREATE INDEX idx_tasks_parent     ON tasks(parent_task_id);
-CREATE INDEX idx_tasks_start_date ON tasks(start_date);
-CREATE INDEX idx_tasks_external
-        ON tasks(external_source, external_account_id, external_uid);
 CREATE TABLE task_tags (
         task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         tag     TEXT    NOT NULL,
@@ -1221,8 +1185,6 @@ CREATE TABLE invites (
 CREATE UNIQUE INDEX idx_invites_hash ON invites(token_hash);
 CREATE INDEX idx_invites_open ON invites(expires_at)
         WHERE accepted_at IS NULL AND revoked_at IS NULL;
-CREATE INDEX idx_tasks_recurrence_origin
-        ON tasks(recurrence_origin_id) WHERE recurrence_origin_id IS NOT NULL;
 CREATE TABLE "split_expense_guest_users" (
         user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         group_id   INTEGER REFERENCES expense_groups(id) ON DELETE SET NULL,
@@ -1246,13 +1208,9 @@ CREATE TABLE health_care_grants (
       );
 CREATE INDEX idx_health_care_grants_caregiver
         ON health_care_grants(caregiver_id);
-CREATE INDEX idx_tasks_archived ON tasks(archived_at);
 CREATE INDEX idx_shopping_items_sort
         ON shopping_items(list_id, category, sort_order);
 CREATE INDEX idx_api_tokens_subject_user_id ON api_tokens(subject_user_id);
-CREATE INDEX idx_tasks_target_caldav
-        ON tasks(target_caldav_account_id)
-        WHERE target_caldav_account_id IS NOT NULL;
 CREATE TABLE inventory_locations (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         name       TEXT    NOT NULL,
@@ -1289,7 +1247,12 @@ CREATE TABLE inventory_items (
         created_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
         created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-      , photo_data TEXT, account_username TEXT, odometer INTEGER CHECK (odometer IS NULL OR odometer >= 0), odometer_unit TEXT
+      , photo_data TEXT, sold_date TEXT, sold_price REAL
+        CHECK (sold_price IS NULL OR sold_price >= 0), retired_date TEXT, target_days INTEGER
+        CHECK (target_days IS NULL OR target_days > 0), asset_scope TEXT NOT NULL DEFAULT 'family'
+        CHECK(asset_scope IN ('family', 'personal')), visibility TEXT NOT NULL DEFAULT 'all'
+        CHECK(visibility IN ('all', 'assignees', 'private')), account_username TEXT, odometer INTEGER
+        CHECK (odometer IS NULL OR odometer >= 0), odometer_unit TEXT
         CHECK (odometer_unit IS NULL OR odometer_unit IN ('km', 'mi')), odometer_on TEXT);
 CREATE INDEX idx_inventory_items_location ON inventory_items(location_id);
 CREATE INDEX idx_inventory_items_category ON inventory_items(category);
@@ -1384,7 +1347,7 @@ CREATE TABLE outlook_accounts (
         created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         last_sync             TEXT,
         last_error            TEXT
-      );
+      , todo_needs_reauth INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX idx_outlook_accounts_ms_user
         ON outlook_accounts(ms_user_id) WHERE ms_user_id IS NOT NULL;
 CREATE TABLE outlook_calendar_selection (
@@ -1395,7 +1358,7 @@ CREATE TABLE outlook_calendar_selection (
         calendar_color TEXT,
         can_edit       INTEGER NOT NULL DEFAULT 1,
         enabled        INTEGER NOT NULL DEFAULT 1,
-        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), sync_start_date TEXT, sync_range_start TEXT, sync_range_end TEXT, sync_cursor TEXT, last_inbound_sync TEXT, sync_error TEXT,
         UNIQUE(account_id, calendar_id)
       );
 CREATE TABLE outlook_event_links (
@@ -1410,7 +1373,8 @@ CREATE TABLE outlook_event_links (
         -- fehlt die id, wurde er in Outlook geloescht und wird neu angelegt.
         outlook_change_key  TEXT,
         last_pushed_at      TEXT,
-        last_error          TEXT,
+        last_error          TEXT, link_type TEXT NOT NULL DEFAULT 'push'
+          CHECK(link_type IN ('push', 'inbound')), remote_content_hash TEXT, outbound_dirty INTEGER NOT NULL DEFAULT 0, outbound_attempts INTEGER NOT NULL DEFAULT 0, pending_delete INTEGER NOT NULL DEFAULT 0, remote_missing INTEGER NOT NULL DEFAULT 0, local_snapshot TEXT, series_master_id TEXT, last_inbound_at TEXT,
         PRIMARY KEY (event_id, account_id)
       );
 CREATE INDEX idx_outlook_links_account ON outlook_event_links(account_id);
@@ -1521,6 +1485,91 @@ CREATE TABLE task_completions (
 CREATE UNIQUE INDEX uniq_task_completion ON task_completions(task_id);
 CREATE INDEX idx_task_completions_at     ON task_completions(completed_at);
 CREATE INDEX idx_task_completions_series ON task_completions(series_id, completed_at);
+CREATE TABLE task_lists (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        name               TEXT    NOT NULL,
+        provider           TEXT    NOT NULL DEFAULT 'local',
+        external_account_id INTEGER,
+        external_list_id   TEXT,
+        external_list_url  TEXT,
+        created_by         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at         TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at         TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      , enabled INTEGER NOT NULL DEFAULT 1, sync_cursor TEXT, last_sync TEXT, last_error TEXT, last_full_sync TEXT);
+CREATE INDEX idx_task_lists_provider
+        ON task_lists(provider, external_account_id);
+CREATE UNIQUE INDEX uniq_task_lists_caldav_url
+        ON task_lists(provider, external_account_id, external_list_url)
+        WHERE provider = 'caldav'
+          AND external_account_id IS NOT NULL
+          AND external_list_url IS NOT NULL;
+CREATE UNIQUE INDEX uniq_task_lists_microsoft_todo_id
+        ON task_lists(provider, external_account_id, external_list_id)
+        WHERE provider = 'microsoft_todo'
+          AND external_account_id IS NOT NULL
+          AND external_list_id IS NOT NULL;
+CREATE TABLE microsoft_todo_pending_deletions (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES outlook_accounts(id) ON DELETE CASCADE,
+        list_id    TEXT    NOT NULL,
+        task_uid   TEXT    NOT NULL,
+        attempts   INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        UNIQUE(account_id, list_id, task_uid)
+      );
+CREATE INDEX idx_microsoft_todo_deletions_account
+        ON microsoft_todo_pending_deletions(account_id);
+CREATE TABLE "tasks" (
+        id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+        title                   TEXT    NOT NULL,
+        description             TEXT,
+        category                TEXT    NOT NULL DEFAULT 'misc',
+        priority                TEXT    NOT NULL DEFAULT 'none'
+                                        CHECK(priority IN ('none', 'low', 'medium', 'high', 'urgent')),
+        status                  TEXT    NOT NULL DEFAULT 'open'
+                                        CHECK(status IN ('open', 'in_progress', 'done', 'archived')),
+        due_date                TEXT,
+        due_time                TEXT,
+        assigned_to             INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_by              INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        is_recurring            INTEGER NOT NULL DEFAULT 0,
+        recurrence_rule         TEXT,
+        parent_task_id          INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+        created_at              TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at              TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        start_date              TEXT,
+        external_uid            TEXT,
+        external_source         TEXT    NOT NULL DEFAULT 'local',
+        external_account_id     INTEGER,
+        points                  INTEGER NOT NULL DEFAULT 0,
+        visibility              TEXT    NOT NULL DEFAULT 'all',
+        external_object_url     TEXT,
+        outbound_dirty          INTEGER NOT NULL DEFAULT 0,
+        outbound_attempts       INTEGER NOT NULL DEFAULT 0,
+        recurrence_origin_id    INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+        recurrence_from_completion INTEGER NOT NULL DEFAULT 0,
+        archived_at             TEXT,
+        target_caldav_account_id INTEGER,
+        target_caldav_list_url  TEXT,
+        countdown               INTEGER NOT NULL DEFAULT 0,
+        locked                  INTEGER NOT NULL DEFAULT 0,
+        task_list_id            INTEGER REFERENCES task_lists(id) ON DELETE SET NULL
+      , recurrence_series_id INTEGER, sort_order INTEGER, seen_on_server INTEGER NOT NULL DEFAULT 0, rotation_mode TEXT
+            CHECK (rotation_mode IS NULL OR rotation_mode IN ('round_robin')), rotation_last_user INTEGER REFERENCES users(id) ON DELETE SET NULL, rotation_last_position INTEGER);
+CREATE INDEX idx_tasks_status ON tasks(status);
+CREATE INDEX idx_tasks_assigned ON tasks(assigned_to);
+CREATE INDEX idx_tasks_parent ON tasks(parent_task_id);
+CREATE INDEX idx_tasks_due_date ON tasks(due_date);
+CREATE INDEX idx_tasks_start_date ON tasks(start_date);
+CREATE INDEX idx_tasks_external
+        ON tasks(external_source, external_account_id, external_uid);
+CREATE INDEX idx_tasks_recurrence_origin
+        ON tasks(recurrence_origin_id) WHERE recurrence_origin_id IS NOT NULL;
+CREATE INDEX idx_tasks_archived ON tasks(archived_at);
+CREATE INDEX idx_tasks_target_caldav
+        ON tasks(target_caldav_account_id) WHERE target_caldav_account_id IS NOT NULL;
+CREATE INDEX idx_tasks_task_list ON tasks(task_list_id);
 CREATE TABLE "family_document_folders" (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         name        TEXT    NOT NULL,
@@ -1536,92 +1585,135 @@ CREATE UNIQUE INDEX idx_family_document_folders_module_key
         ON family_document_folders(module_key) WHERE module_key IS NOT NULL;
 CREATE INDEX idx_family_document_folders_parent
         ON family_document_folders(parent_id);
+CREATE TABLE outlook_calendar_conflicts (
+          id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+          event_id            INTEGER,
+          account_id          INTEGER NOT NULL REFERENCES outlook_accounts(id) ON DELETE CASCADE,
+          outlook_calendar_id TEXT NOT NULL,
+          outlook_event_id    TEXT NOT NULL,
+          base_snapshot       TEXT,
+          local_snapshot      TEXT NOT NULL,
+          remote_snapshot     TEXT,
+          remote_change_key  TEXT,
+          status              TEXT NOT NULL DEFAULT 'pending'
+                                    CHECK(status IN ('pending', 'resolved')),
+          resolution          TEXT CHECK(resolution IN ('local', 'remote')),
+          created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          resolved_at         TEXT
+        );
+CREATE UNIQUE INDEX idx_outlook_conflicts_pending
+          ON outlook_calendar_conflicts(account_id, outlook_event_id)
+          WHERE status = 'pending';
+CREATE INDEX idx_outlook_conflicts_account_status
+          ON outlook_calendar_conflicts(account_id, status, created_at);
+CREATE INDEX idx_outlook_links_calendar
+          ON outlook_event_links(account_id, outlook_calendar_id, outlook_event_id);
 CREATE TABLE schedule_shift_types (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, short_code TEXT,
-        start_time TEXT, end_time TEXT, color TEXT NOT NULL DEFAULT '#6C3AED',
-        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), icon TEXT,
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        short_code  TEXT,
+        start_time  TEXT,
+        end_time    TEXT,
+        color       TEXT NOT NULL DEFAULT '#6C3AED',
+        created_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), icon TEXT,
         CHECK ((start_time IS NULL) = (end_time IS NULL))
       );
 CREATE TABLE schedule_patterns (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        name TEXT NOT NULL, anchor_date TEXT NOT NULL,
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name         TEXT NOT NULL,
+        anchor_date  TEXT NOT NULL,
         cycle_length INTEGER NOT NULL CHECK (cycle_length BETWEEN 1 AND 366),
-        valid_from TEXT, valid_until TEXT,
-        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        valid_from   TEXT,
+        valid_until  TEXT,
+        is_active    INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       );
 CREATE TABLE schedule_overrides (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        date_key TEXT NOT NULL, shift_type_id INTEGER REFERENCES schedule_shift_types(id) ON DELETE RESTRICT,
-        note TEXT, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        date_key      TEXT NOT NULL,
+        shift_type_id INTEGER REFERENCES schedule_shift_types(id) ON DELETE RESTRICT,
+        note          TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         UNIQUE (user_id, date_key)
       );
 CREATE INDEX idx_schedule_patterns_user ON schedule_patterns(user_id);
 CREATE INDEX idx_schedule_overrides_user ON schedule_overrides(user_id, date_key);
 CREATE TABLE "calendar_events" (
-        id                           INTEGER PRIMARY KEY AUTOINCREMENT,
-        title                        TEXT    NOT NULL,
-        description                  TEXT,
-        start_datetime               TEXT    NOT NULL,
-        end_datetime                 TEXT,
-        all_day                      INTEGER NOT NULL DEFAULT 0,
-        location                     TEXT,
-        color                        TEXT,
-        assigned_to                  INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        created_by                   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        external_calendar_id         TEXT,
-        external_source              TEXT    NOT NULL DEFAULT 'local'
-                                             CHECK(external_source IN ('local', 'google', 'apple', 'ics', 'caldav')),
-        recurrence_rule              TEXT,
-        subscription_id              INTEGER REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
-        user_modified                INTEGER NOT NULL DEFAULT 0,
-        calendar_ref_id              INTEGER REFERENCES external_calendars(id) ON DELETE SET NULL,
-        icon                         TEXT    NOT NULL DEFAULT 'calendar',
-        attachment_name              TEXT,
-        attachment_mime              TEXT,
-        attachment_size              INTEGER,
-        attachment_data              TEXT,
-        target_caldav_account_id     INTEGER,
-        target_caldav_calendar_url   TEXT,
-        created_at                   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        updated_at                   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        attachment_document_id       INTEGER REFERENCES family_documents(id) ON DELETE SET NULL,
-        target_google_calendar_id    TEXT,
-        visibility                   TEXT    NOT NULL DEFAULT 'all',
-        tzid                         TEXT,
-        outbound_dirty               INTEGER NOT NULL DEFAULT 0,
-        outbound_attempts            INTEGER NOT NULL DEFAULT 0,
-        outbound_move_to             TEXT,
-        external_object_url          TEXT,
-        countdown                    INTEGER NOT NULL DEFAULT 0,
-        target_outlook_account_id    INTEGER,
-        target_outlook_calendar_id   TEXT
-      , color_modified INTEGER NOT NULL DEFAULT 0, recurrence_parent_id INTEGER
+          id                           INTEGER PRIMARY KEY AUTOINCREMENT,
+          title                        TEXT    NOT NULL,
+          description                  TEXT,
+          start_datetime               TEXT    NOT NULL,
+          end_datetime                 TEXT,
+          all_day                      INTEGER NOT NULL DEFAULT 0,
+          location                     TEXT,
+          color                        TEXT,
+          assigned_to                  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_by                   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          external_calendar_id         TEXT,
+          external_source              TEXT    NOT NULL DEFAULT 'local'
+                                               CHECK(external_source IN ('local', 'google', 'apple', 'ics', 'caldav', 'outlook')),
+          recurrence_rule              TEXT,
+          subscription_id              INTEGER REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
+          user_modified                INTEGER NOT NULL DEFAULT 0,
+          calendar_ref_id              INTEGER REFERENCES external_calendars(id) ON DELETE SET NULL,
+          icon                         TEXT    NOT NULL DEFAULT 'calendar',
+          attachment_name              TEXT,
+          attachment_mime              TEXT,
+          attachment_size              INTEGER,
+          attachment_data              TEXT,
+          target_caldav_account_id     INTEGER,
+          target_caldav_calendar_url   TEXT,
+          created_at                   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at                   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          attachment_document_id       INTEGER REFERENCES family_documents(id) ON DELETE SET NULL,
+          target_google_calendar_id    TEXT,
+          visibility                   TEXT    NOT NULL DEFAULT 'all',
+          tzid                        TEXT,
+          outbound_dirty               INTEGER NOT NULL DEFAULT 0,
+          outbound_attempts            INTEGER NOT NULL DEFAULT 0,
+          outbound_move_to             TEXT,
+          external_object_url          TEXT,
+          countdown                    INTEGER NOT NULL DEFAULT 0,
+          target_outlook_account_id    INTEGER,
+          target_outlook_calendar_id   TEXT
+        , color_modified INTEGER NOT NULL DEFAULT 0, reminder_suppressed INTEGER NOT NULL DEFAULT 0, recurrence_parent_id INTEGER
         REFERENCES calendar_events(id) ON DELETE CASCADE, recurrence_id TEXT, overridden_fields TEXT, caldav_account_id INTEGER
             REFERENCES caldav_accounts(id) ON DELETE SET NULL, local_calendar_id INTEGER
         REFERENCES local_calendars(id) ON DELETE SET NULL, series_authored INTEGER NOT NULL DEFAULT 0
-            CHECK(series_authored IN (0, 1)), outbound_snapshot TEXT, seen_on_server INTEGER NOT NULL DEFAULT 0, feed_original TEXT, provider_status TEXT CHECK(provider_status IS NULL OR provider_status IN ('TENTATIVE', 'CONFIRMED', 'CANCELLED')));
-CREATE INDEX idx_calendar_start ON calendar_events(start_datetime);
-CREATE INDEX idx_calendar_assigned ON calendar_events(assigned_to);
-CREATE INDEX idx_calendar_external_id ON calendar_events(external_calendar_id);
-CREATE INDEX idx_calendar_sub ON calendar_events(subscription_id);
+            CHECK(series_authored IN (0, 1)), outbound_snapshot TEXT, seen_on_server INTEGER NOT NULL DEFAULT 0, feed_original TEXT);
 CREATE INDEX idx_cal_events_ref ON calendar_events(calendar_ref_id);
-CREATE UNIQUE INDEX idx_calendar_sub_extid ON calendar_events (subscription_id, external_calendar_id);
+CREATE INDEX idx_calendar_assigned ON calendar_events(assigned_to);
 CREATE INDEX idx_calendar_attachment_document ON calendar_events(attachment_document_id);
-CREATE INDEX idx_calendar_recurring ON calendar_events(start_datetime) WHERE recurrence_rule IS NOT NULL;
-CREATE INDEX idx_calendar_outbound_dirty ON calendar_events(outbound_dirty) WHERE outbound_dirty = 1;
-CREATE TABLE health_visibility_defaults (
-        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        scope_key  TEXT    NOT NULL,
-        visibility TEXT    NOT NULL CHECK(visibility IN ('private', 'family')),
-        updated_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        PRIMARY KEY (user_id, scope_key)
+CREATE INDEX idx_calendar_external_id ON calendar_events(external_calendar_id);
+CREATE INDEX idx_calendar_outbound_dirty
+        ON calendar_events(outbound_dirty) WHERE outbound_dirty = 1;
+CREATE INDEX idx_calendar_recurring
+        ON calendar_events(start_datetime) WHERE recurrence_rule IS NOT NULL;
+CREATE INDEX idx_calendar_start ON calendar_events(start_datetime);
+CREATE INDEX idx_calendar_sub ON calendar_events(subscription_id);
+CREATE UNIQUE INDEX idx_calendar_sub_extid ON calendar_events (subscription_id, external_calendar_id);
+CREATE TABLE microsoft_todo_completion_intents (
+        task_id       INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+        completion_id INTEGER NOT NULL REFERENCES task_completions(id) ON DELETE CASCADE,
+        state         TEXT    NOT NULL DEFAULT 'patch'
+                              CHECK(state IN ('patch', 'delta')),
+        created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        UNIQUE(completion_id)
       );
+CREATE INDEX idx_microsoft_todo_completion_intents_state
+        ON microsoft_todo_completion_intents(state);
+CREATE TABLE inventory_item_assignments (
+        item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (item_id, user_id)
+      );
+CREATE INDEX idx_inventory_item_assignments_user
+        ON inventory_item_assignments(user_id);
 CREATE INDEX idx_birthdays_name_day_calendar_ref
         ON birthdays(name_day_calendar_event_id);
 CREATE TABLE "access_permissions" (
@@ -1635,6 +1727,24 @@ CREATE TABLE "access_permissions" (
       );
 CREATE INDEX idx_access_permissions_subject
         ON access_permissions(subject_type, subject_id);
+CREATE TABLE cycle_day_log_symptoms (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          day_log_id  INTEGER NOT NULL REFERENCES cycle_day_logs(id) ON DELETE CASCADE,
+          symptom_key TEXT    NOT NULL,
+          intensity   INTEGER CHECK(intensity IS NULL OR intensity BETWEEN 1 AND 3),
+          UNIQUE(day_log_id, symptom_key)
+        );
+CREATE INDEX idx_cycle_day_log_symptoms_day_log ON cycle_day_log_symptoms(day_log_id);
+CREATE UNIQUE INDEX idx_users_cycle_feed_token
+        ON users(cycle_feed_token)
+        WHERE cycle_feed_token IS NOT NULL;
+CREATE TABLE health_visibility_defaults (
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope_key  TEXT    NOT NULL,
+        visibility TEXT    NOT NULL CHECK(visibility IN ('private', 'family')),
+        updated_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (user_id, scope_key)
+      );
 CREATE TABLE note_categories (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         name          TEXT    NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 80),
@@ -1667,17 +1777,6 @@ CREATE INDEX idx_note_categories_visible
         ON note_categories(scope, owner_user_id, sort_order, name COLLATE NOCASE);
 CREATE INDEX idx_note_category_assignments_category
         ON note_category_assignments(category_id, note_id);
-CREATE TABLE cycle_day_log_symptoms (
-          id          INTEGER PRIMARY KEY AUTOINCREMENT,
-          day_log_id  INTEGER NOT NULL REFERENCES cycle_day_logs(id) ON DELETE CASCADE,
-          symptom_key TEXT    NOT NULL,
-          intensity   INTEGER CHECK(intensity IS NULL OR intensity BETWEEN 1 AND 3),
-          UNIQUE(day_log_id, symptom_key)
-        );
-CREATE INDEX idx_cycle_day_log_symptoms_day_log ON cycle_day_log_symptoms(day_log_id);
-CREATE UNIQUE INDEX idx_users_cycle_feed_token
-        ON users(cycle_feed_token)
-        WHERE cycle_feed_token IS NOT NULL;
 CREATE UNIQUE INDEX idx_users_schedule_feed_token
         ON users(schedule_feed_token)
         WHERE schedule_feed_token IS NOT NULL;
@@ -1747,6 +1846,15 @@ CREATE TABLE shopping_stores (
         UNIQUE (name)
       );
 CREATE INDEX idx_shopping_items_store ON shopping_items(store_id);
+CREATE TABLE calendar_event_completions (
+        event_id       INTEGER NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
+        occurrence_key TEXT    NOT NULL,
+        user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        completed_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (event_id, occurrence_key, user_id)
+      );
+CREATE INDEX idx_calendar_event_completions_user_event
+        ON calendar_event_completions(user_id, event_id, occurrence_key);
 CREATE UNIQUE INDEX idx_calendar_occurrence_override_slot
         ON calendar_events(recurrence_parent_id, recurrence_id)
         WHERE recurrence_parent_id IS NOT NULL;
@@ -1918,7 +2026,7 @@ CREATE TABLE display_accounts (
         user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
         created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-      , show_screensaver INTEGER NOT NULL DEFAULT 0 CHECK(show_screensaver IN (0, 1)), device_settings TEXT CHECK(device_settings IS NULL OR json_valid(device_settings)));
+      , show_screensaver INTEGER NOT NULL DEFAULT 0 CHECK(show_screensaver IN (0, 1)));
 CREATE TABLE display_pairing_codes (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2084,7 +2192,8 @@ CREATE TABLE inventory_item_service_log (
         created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       );
-CREATE INDEX idx_inventory_item_service_log_item ON inventory_item_service_log(item_id, performed_on DESC);
+CREATE INDEX idx_inventory_item_service_log_item
+        ON inventory_item_service_log(item_id, performed_on DESC);
 CREATE TABLE budget_series (
         anchor_id   INTEGER PRIMARY KEY REFERENCES budget_entries(id) ON DELETE CASCADE,
         title       TEXT    NOT NULL,
@@ -2106,7 +2215,8 @@ CREATE TABLE budget_series_responsibles (
       );
 CREATE INDEX idx_budget_series_responsibles_user
         ON budget_series_responsibles(user_id);
-CREATE INDEX idx_budget_parent_date ON budget_entries(recurrence_parent_id, date);
+CREATE INDEX idx_budget_parent_date
+          ON budget_entries(recurrence_parent_id, date);
 CREATE INDEX idx_reward_ledger_task ON reward_ledger(task_id, user_id);
 CREATE INDEX idx_reward_ledger_series ON reward_ledger(series_id, user_id, created_at);
 CREATE INDEX idx_reward_ledger_reverses ON reward_ledger(reverses_id);
@@ -2290,20 +2400,6 @@ CREATE TABLE task_rotation_pool (
         );
 CREATE INDEX idx_task_rotation_pool_order
           ON task_rotation_pool(task_id, position);
-CREATE TABLE shopping_purchases (
-        id               INTEGER PRIMARY KEY AUTOINCREMENT,
-        item_name        TEXT    NOT NULL,
-        price_cents      INTEGER NOT NULL CHECK(price_cents >= 0),
-        store_id         INTEGER REFERENCES shopping_stores(id) ON DELETE SET NULL,
-        shopping_item_id INTEGER REFERENCES shopping_items(id) ON DELETE SET NULL,
-        purchased_at     TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-        created_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-      );
-CREATE INDEX idx_shopping_purchases_name_date
-        ON shopping_purchases(item_name COLLATE NOCASE, purchased_at DESC, id DESC);
-CREATE UNIQUE INDEX idx_shopping_purchases_item
-        ON shopping_purchases(shopping_item_id)
-        WHERE shopping_item_id IS NOT NULL;
 
 INSERT INTO "sync_config" (rowid, "key", "value", "updated_at") VALUES (1, 'disabled_modules', '["inventory","schedule","waste"]', (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
 INSERT INTO "shopping_categories" ("id", "name", "icon", "sort_order", "created_at") VALUES (1, 'Obst & Gemüse', 'apple', 0, (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
@@ -2422,22 +2518,24 @@ INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (12, 'family_documents', 0
 INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (13, 'budget_loans', 0);
 INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (14, 'pantry_locations', 5);
 INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (15, 'pantry_items', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (16, 'tasks', 0);
 INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (20, 'inventory_categories', 5);
 INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (21, 'budget_entries', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (23, 'family_document_folders', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (24, 'calendar_events', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (28, 'schedule_pattern_days', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (29, 'waste_sources', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (31, 'waste_schedules', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (32, 'cycle_day_log_feelings', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (33, 'cycle_reminder_anchors', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (37, 'expense_ledger_entries', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (38, 'expense_activity', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (39, 'local_calendars', 1);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (40, 'reminders', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (41, 'waste_source_mappings', 0);
-INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (42, 'waste_imported_pickups', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (23, 'task_lists', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (24, 'tasks', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (25, 'family_document_folders', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (28, 'calendar_events', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (29, 'calendar_events', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (33, 'schedule_pattern_days', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (34, 'waste_sources', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (36, 'waste_schedules', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (37, 'cycle_day_log_feelings', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (38, 'cycle_reminder_anchors', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (42, 'expense_ledger_entries', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (43, 'expense_activity', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (44, 'local_calendars', 1);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (45, 'reminders', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (46, 'waste_source_mappings', 0);
+INSERT INTO sqlite_sequence (rowid, name, seq) VALUES (47, 'waste_imported_pickups', 0);
 
 CREATE TRIGGER trg_users_updated_at
         AFTER UPDATE ON users FOR EACH ROW
@@ -2493,6 +2591,32 @@ CREATE TRIGGER trg_settlements_updated_at
 CREATE TRIGGER trg_recurring_expenses_updated_at
         AFTER UPDATE ON recurring_expenses FOR EACH ROW
         BEGIN UPDATE recurring_expenses SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_notes_ai AFTER INSERT ON notes BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('note', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
+      END;
+CREATE TRIGGER trg_search_notes_ad AFTER DELETE ON notes BEGIN
+        DELETE FROM search_index WHERE entity = 'note' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_notes_au AFTER UPDATE ON notes BEGIN
+        DELETE FROM search_index WHERE entity = 'note' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('note', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
+      END;
+CREATE TRIGGER trg_search_contacts_ai AFTER INSERT ON contacts BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('contact', NEW.id, COALESCE(NEW.name, ''),
+                COALESCE(NEW.phone, '') || ' ' || COALESCE(NEW.email, ''));
+      END;
+CREATE TRIGGER trg_search_contacts_ad AFTER DELETE ON contacts BEGIN
+        DELETE FROM search_index WHERE entity = 'contact' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_contacts_au AFTER UPDATE ON contacts BEGIN
+        DELETE FROM search_index WHERE entity = 'contact' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('contact', NEW.id, COALESCE(NEW.name, ''),
+                COALESCE(NEW.phone, '') || ' ' || COALESCE(NEW.email, ''));
+      END;
 CREATE TRIGGER trg_budget_subscriptions_updated_at
         AFTER UPDATE ON budget_subscriptions FOR EACH ROW
         BEGIN UPDATE budget_subscriptions SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
@@ -2520,6 +2644,30 @@ CREATE TRIGGER trg_health_lab_reports_updated_at
 CREATE TRIGGER trg_health_activities_updated_at
         AFTER UPDATE ON health_activities FOR EACH ROW
         BEGIN UPDATE health_activities SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_meds_ai AFTER INSERT ON medications BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('medication', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.dosage_text, ''));
+      END;
+CREATE TRIGGER trg_search_meds_ad AFTER DELETE ON medications BEGIN
+        DELETE FROM search_index WHERE entity = 'medication' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_meds_au AFTER UPDATE ON medications BEGIN
+        DELETE FROM search_index WHERE entity = 'medication' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('medication', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.dosage_text, ''));
+      END;
+CREATE TRIGGER trg_search_activities_ai AFTER INSERT ON health_activities BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('activity', NEW.id, COALESCE(NEW.type, ''), COALESCE(NEW.note, ''));
+      END;
+CREATE TRIGGER trg_search_activities_ad AFTER DELETE ON health_activities BEGIN
+        DELETE FROM search_index WHERE entity = 'activity' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_activities_au AFTER UPDATE ON health_activities BEGIN
+        DELETE FROM search_index WHERE entity = 'activity' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('activity', NEW.id, COALESCE(NEW.type, ''), COALESCE(NEW.note, ''));
+      END;
 CREATE TRIGGER trg_cycle_periods_updated_at
         AFTER UPDATE ON cycle_periods FOR EACH ROW
         BEGIN UPDATE cycle_periods SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
@@ -2577,6 +2725,33 @@ CREATE TRIGGER trg_budget_loans_updated_at
 CREATE TRIGGER trg_pantry_items_updated_at
         AFTER UPDATE ON pantry_items FOR EACH ROW
         BEGIN UPDATE pantry_items SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_items_au AFTER UPDATE ON shopping_items BEGIN
+        DELETE FROM search_index WHERE entity = 'item' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'item', i.id, COALESCE(i.name, ''),
+               TRIM(COALESCE(i.notes, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
+        FROM shopping_items i WHERE i.id = NEW.id;
+      END;
+CREATE TRIGGER trg_search_items_ad AFTER DELETE ON shopping_items BEGIN
+        DELETE FROM search_index WHERE entity = 'item' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_item_tags_ai AFTER INSERT ON shopping_item_tags BEGIN
+        DELETE FROM search_index WHERE entity = 'item' AND entity_id = NEW.item_id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'item', i.id, COALESCE(i.name, ''),
+               TRIM(COALESCE(i.notes, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
+        FROM shopping_items i WHERE i.id = NEW.item_id;
+      END;
+CREATE TRIGGER trg_search_item_tags_ad AFTER DELETE ON shopping_item_tags BEGIN
+        DELETE FROM search_index WHERE entity = 'item' AND entity_id = OLD.item_id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'item', i.id, COALESCE(i.name, ''),
+               TRIM(COALESCE(i.notes, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
+        FROM shopping_items i WHERE i.id = OLD.item_id;
+      END;
 CREATE TRIGGER trg_mealie_accounts_updated_at
         AFTER UPDATE ON "recipe_provider_accounts" FOR EACH ROW
         BEGIN UPDATE "recipe_provider_accounts" SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
@@ -2597,16 +2772,67 @@ CREATE TRIGGER trg_inventory_items_updated_at
 CREATE TRIGGER trg_inventory_item_dates_updated_at
         AFTER UPDATE ON inventory_item_dates FOR EACH ROW
         BEGIN UPDATE inventory_item_dates SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_items_ai AFTER INSERT ON shopping_items BEGIN
+        DELETE FROM search_index WHERE entity = 'item' AND entity_id = NEW.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'item', i.id, COALESCE(i.name, ''),
+               TRIM(COALESCE(i.notes, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
+        FROM shopping_items i WHERE i.id = NEW.id;
+      END;
 CREATE TRIGGER trg_budget_entries_updated_at
         AFTER UPDATE ON budget_entries FOR EACH ROW
         BEGIN UPDATE budget_entries SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_tasks_updated_at
+        AFTER UPDATE ON tasks FOR EACH ROW
+        BEGIN UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_tasks_ai AFTER INSERT ON tasks BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'task', t.id, COALESCE(t.title, ''),
+               TRIM(COALESCE(t.description, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
+        FROM tasks t WHERE t.id = NEW.id;
+      END;
+CREATE TRIGGER trg_search_tasks_au AFTER UPDATE ON tasks BEGIN
+        DELETE FROM search_index WHERE entity = 'task' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'task', t.id, COALESCE(t.title, ''),
+               TRIM(COALESCE(t.description, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
+        FROM tasks t WHERE t.id = NEW.id;
+      END;
+CREATE TRIGGER trg_search_tasks_ad AFTER DELETE ON tasks BEGIN
+        DELETE FROM search_index WHERE entity = 'task' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_task_tags_ai AFTER INSERT ON task_tags BEGIN
+        DELETE FROM search_index WHERE entity = 'task' AND entity_id = NEW.task_id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'task', t.id, COALESCE(t.title, ''),
+               TRIM(COALESCE(t.description, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
+        FROM tasks t WHERE t.id = NEW.task_id;
+      END;
+CREATE TRIGGER trg_search_task_tags_ad AFTER DELETE ON task_tags BEGIN
+        DELETE FROM search_index WHERE entity = 'task' AND entity_id = OLD.task_id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        SELECT 'task', t.id, COALESCE(t.title, ''),
+               TRIM(COALESCE(t.description, '') || ' ' ||
+                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
+        FROM tasks t WHERE t.id = OLD.task_id;
+      END;
 CREATE TRIGGER trg_family_document_folders_updated_at
         AFTER UPDATE ON family_document_folders FOR EACH ROW
         BEGIN UPDATE family_document_folders SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
-CREATE TRIGGER trg_schedule_shift_types_updated_at AFTER UPDATE ON schedule_shift_types FOR EACH ROW BEGIN
-        UPDATE schedule_shift_types SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
-CREATE TRIGGER trg_schedule_patterns_updated_at AFTER UPDATE ON schedule_patterns FOR EACH ROW BEGIN
-        UPDATE schedule_patterns SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_schedule_shift_types_updated_at
+        AFTER UPDATE ON schedule_shift_types FOR EACH ROW
+        BEGIN
+          UPDATE schedule_shift_types SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id;
+        END;
+CREATE TRIGGER trg_schedule_patterns_updated_at
+        AFTER UPDATE ON schedule_patterns FOR EACH ROW
+        BEGIN
+          UPDATE schedule_patterns SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id;
+        END;
 CREATE TRIGGER trg_note_categories_updated_at
         AFTER UPDATE OF name, name_key, sort_order ON note_categories
       BEGIN
@@ -2671,6 +2897,18 @@ CREATE TRIGGER trg_waste_reminder_settings_updated_at AFTER UPDATE ON waste_remi
           UPDATE waste_reminder_settings SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
 CREATE TRIGGER trg_waste_schedules_updated_at AFTER UPDATE ON waste_schedules FOR EACH ROW BEGIN
           UPDATE waste_schedules SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_waste_types_ai AFTER INSERT ON waste_types BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('waste_type', NEW.id, COALESCE(NEW.name, ''), '');
+      END;
+CREATE TRIGGER trg_search_waste_types_ad AFTER DELETE ON waste_types BEGIN
+        DELETE FROM search_index WHERE entity = 'waste_type' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_waste_types_au AFTER UPDATE ON waste_types BEGIN
+        DELETE FROM search_index WHERE entity = 'waste_type' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('waste_type', NEW.id, COALESCE(NEW.name, ''), '');
+      END;
 CREATE TRIGGER trg_health_prevention_types_updated_at AFTER UPDATE ON health_prevention_types FOR EACH ROW BEGIN
         UPDATE health_prevention_types SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
 CREATE TRIGGER trg_health_prevention_records_updated_at AFTER UPDATE ON health_prevention_records FOR EACH ROW BEGIN
@@ -2690,8 +2928,12 @@ CREATE TRIGGER trg_health_nutrition_entries_updated_at
         AFTER UPDATE ON health_nutrition_entries FOR EACH ROW BEGIN
           UPDATE health_nutrition_entries SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
           WHERE id = OLD.id; END;
-CREATE TRIGGER trg_inventory_item_service_log_updated_at AFTER UPDATE ON inventory_item_service_log FOR EACH ROW BEGIN
-        UPDATE inventory_item_service_log SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_inventory_item_service_log_updated_at
+        AFTER UPDATE ON inventory_item_service_log FOR EACH ROW BEGIN
+          UPDATE inventory_item_service_log
+          SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+          WHERE id = OLD.id;
+        END;
 CREATE TRIGGER trg_budget_series_on_stop
         AFTER UPDATE OF is_recurring ON budget_entries
         WHEN OLD.is_recurring = 1 AND NEW.is_recurring = 0
@@ -2703,8 +2945,7 @@ CREATE TRIGGER trg_budget_series_on_insert
           WHEN NEW.is_recurring = 1 AND NEW.recurrence_parent_id IS NULL
         BEGIN
           INSERT OR IGNORE INTO budget_series
-            (anchor_id, title, amount, full_amount, category, subcategory, account_id, visibility,
-             start_date)
+            (anchor_id, title, amount, full_amount, category, subcategory, account_id, visibility, start_date)
           VALUES (NEW.id, NEW.title, NEW.amount, NEW.recurrence_full_amount, NEW.category,
                   NEW.subcategory, NEW.account_id, NEW.visibility, NEW.date);
         END;
@@ -2713,8 +2954,7 @@ CREATE TRIGGER trg_budget_series_on_start
           WHEN OLD.is_recurring = 0 AND NEW.is_recurring = 1 AND NEW.recurrence_parent_id IS NULL
         BEGIN
           INSERT OR IGNORE INTO budget_series
-            (anchor_id, title, amount, full_amount, category, subcategory, account_id, visibility,
-             start_date)
+            (anchor_id, title, amount, full_amount, category, subcategory, account_id, visibility, start_date)
           VALUES (NEW.id, NEW.title, NEW.amount, NEW.recurrence_full_amount, NEW.category,
                   NEW.subcategory, NEW.account_id, NEW.visibility, NEW.date);
         END;
@@ -2722,8 +2962,62 @@ CREATE TRIGGER trg_local_calendars_updated_at
         AFTER UPDATE ON local_calendars FOR EACH ROW
         BEGIN UPDATE local_calendars SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
 CREATE TRIGGER trg_calendar_events_updated_at
-        AFTER UPDATE ON calendar_events FOR EACH ROW
-        BEGIN UPDATE calendar_events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+          AFTER UPDATE ON calendar_events FOR EACH ROW
+          BEGIN UPDATE calendar_events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
+CREATE TRIGGER trg_search_events_ai AFTER INSERT ON calendar_events BEGIN
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('event', NEW.id,
+          CASE WHEN NEW.recurrence_parent_id IS NULL
+                 OR EXISTS (SELECT 1 FROM json_each(
+                      CASE WHEN json_valid(NEW.overridden_fields) THEN
+                        CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                      END) WHERE type = 'text' AND value = 'title')
+               THEN COALESCE(NEW.title, '') ELSE '' END,
+          TRIM(
+            CASE WHEN NEW.recurrence_parent_id IS NULL
+                    OR EXISTS (SELECT 1 FROM json_each(
+                         CASE WHEN json_valid(NEW.overridden_fields) THEN
+                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                         END) WHERE type = 'text' AND value = 'description')
+                 THEN COALESCE(NEW.description, '') ELSE '' END
+            || ' ' ||
+            CASE WHEN NEW.recurrence_parent_id IS NULL
+                    OR EXISTS (SELECT 1 FROM json_each(
+                         CASE WHEN json_valid(NEW.overridden_fields) THEN
+                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                         END) WHERE type = 'text' AND value = 'location')
+                 THEN COALESCE(NEW.location, '') ELSE '' END));
+      END;
+CREATE TRIGGER trg_search_events_ad AFTER DELETE ON calendar_events BEGIN
+        DELETE FROM search_index WHERE entity = 'event' AND entity_id = OLD.id;
+      END;
+CREATE TRIGGER trg_search_events_au
+        AFTER UPDATE OF title, description, location, recurrence_parent_id, overridden_fields
+        ON calendar_events BEGIN
+        DELETE FROM search_index WHERE entity = 'event' AND entity_id = OLD.id;
+        INSERT INTO search_index (entity, entity_id, title, body)
+        VALUES ('event', NEW.id,
+          CASE WHEN NEW.recurrence_parent_id IS NULL
+                 OR EXISTS (SELECT 1 FROM json_each(
+                      CASE WHEN json_valid(NEW.overridden_fields) THEN
+                        CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                      END) WHERE type = 'text' AND value = 'title')
+               THEN COALESCE(NEW.title, '') ELSE '' END,
+          TRIM(
+            CASE WHEN NEW.recurrence_parent_id IS NULL
+                    OR EXISTS (SELECT 1 FROM json_each(
+                         CASE WHEN json_valid(NEW.overridden_fields) THEN
+                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                         END) WHERE type = 'text' AND value = 'description')
+                 THEN COALESCE(NEW.description, '') ELSE '' END
+            || ' ' ||
+            CASE WHEN NEW.recurrence_parent_id IS NULL
+                    OR EXISTS (SELECT 1 FROM json_each(
+                         CASE WHEN json_valid(NEW.overridden_fields) THEN
+                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
+                         END) WHERE type = 'text' AND value = 'location')
+                 THEN COALESCE(NEW.location, '') ELSE '' END));
+      END;
 CREATE TRIGGER trg_event_local_calendar_insert
       BEFORE INSERT ON calendar_events
       WHEN NEW.local_calendar_id IS NOT NULL AND (NEW.external_source IS NOT 'local'
@@ -2763,212 +3057,9 @@ CREATE TRIGGER trg_waste_source_mappings_updated_at AFTER UPDATE ON waste_source
         UPDATE waste_source_mappings SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
 CREATE TRIGGER trg_waste_imported_pickups_updated_at AFTER UPDATE ON waste_imported_pickups FOR EACH ROW BEGIN
         UPDATE waste_imported_pickups SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
-CREATE TRIGGER trg_caldav_accounts_release_rows
-          AFTER DELETE ON caldav_accounts FOR EACH ROW
-          BEGIN
-            UPDATE tasks
-               SET external_account_id = NULL, outbound_dirty = 0, outbound_attempts = 0
-             WHERE external_account_id = OLD.id;
-            UPDATE tasks
-               SET target_caldav_account_id = NULL, target_caldav_list_url = NULL
-             WHERE target_caldav_account_id = OLD.id;
-            UPDATE shopping_items
-               SET external_account_id = NULL, outbound_dirty = 0, outbound_attempts = 0,
-                   outbound_move = 0, outbound_move_attempts = 0, outbound_move_since = NULL, outbound_move_by = NULL
-             WHERE external_account_id = OLD.id;
-            UPDATE calendar_events
-               SET target_caldav_account_id = NULL, target_caldav_calendar_url = NULL
-             WHERE target_caldav_account_id = OLD.id;
-          END;
 CREATE TRIGGER trg_pantry_products_updated_at
         AFTER UPDATE ON pantry_products FOR EACH ROW
         BEGIN UPDATE pantry_products SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
-CREATE TRIGGER trg_tasks_updated_at
-        AFTER UPDATE ON tasks FOR EACH ROW
-        BEGIN UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = OLD.id; END;
-CREATE TRIGGER trg_search_tasks_ai AFTER INSERT ON tasks BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((1 << 40) + t.id), 'task', t.id, COALESCE(t.title, ''),
-               TRIM(COALESCE(t.description, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
-        FROM tasks t WHERE t.id = NEW.id;
-      END;
-CREATE TRIGGER trg_search_tasks_au AFTER UPDATE ON tasks BEGIN
-        DELETE FROM search_index WHERE rowid = ((1 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((1 << 40) + t.id), 'task', t.id, COALESCE(t.title, ''),
-               TRIM(COALESCE(t.description, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
-        FROM tasks t WHERE t.id = NEW.id;
-      END;
-CREATE TRIGGER trg_search_tasks_ad AFTER DELETE ON tasks BEGIN
-        DELETE FROM search_index WHERE rowid = ((1 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_task_tags_ai AFTER INSERT ON task_tags BEGIN
-        DELETE FROM search_index WHERE rowid = ((1 << 40) + NEW.task_id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((1 << 40) + t.id), 'task', t.id, COALESCE(t.title, ''),
-               TRIM(COALESCE(t.description, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
-        FROM tasks t WHERE t.id = NEW.task_id;
-      END;
-CREATE TRIGGER trg_search_task_tags_ad AFTER DELETE ON task_tags BEGIN
-        DELETE FROM search_index WHERE rowid = ((1 << 40) + OLD.task_id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((1 << 40) + t.id), 'task', t.id, COALESCE(t.title, ''),
-               TRIM(COALESCE(t.description, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM task_tags WHERE task_id = t.id), ''))
-        FROM tasks t WHERE t.id = OLD.task_id;
-      END;
-CREATE TRIGGER trg_search_events_ai AFTER INSERT ON calendar_events BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((2 << 40) + NEW.id), 'event', NEW.id,
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'title')
-                 THEN COALESCE(NEW.title, '') ELSE '' END,
-          TRIM(
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'description')
-                 THEN COALESCE(NEW.description, '') ELSE '' END
-            || ' ' ||
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'location')
-                 THEN COALESCE(NEW.location, '') ELSE '' END));
-      END;
-CREATE TRIGGER trg_search_events_au
-        AFTER UPDATE OF title, description, location, recurrence_parent_id, overridden_fields
-        ON calendar_events BEGIN
-        DELETE FROM search_index WHERE rowid = ((2 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((2 << 40) + NEW.id), 'event', NEW.id,
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'title')
-                 THEN COALESCE(NEW.title, '') ELSE '' END,
-          TRIM(
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'description')
-                 THEN COALESCE(NEW.description, '') ELSE '' END
-            || ' ' ||
-            CASE WHEN NEW.recurrence_parent_id IS NULL
-                    OR EXISTS (SELECT 1 FROM json_each(
-                         CASE WHEN json_valid(NEW.overridden_fields) THEN
-                           CASE WHEN json_type(NEW.overridden_fields) = 'array' THEN NEW.overridden_fields END
-                         END) WHERE type = 'text' AND value = 'location')
-                 THEN COALESCE(NEW.location, '') ELSE '' END));
-      END;
-CREATE TRIGGER trg_search_events_ad AFTER DELETE ON calendar_events BEGIN
-        DELETE FROM search_index WHERE rowid = ((2 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_items_ai AFTER INSERT ON shopping_items BEGIN
-        DELETE FROM search_index WHERE rowid = ((5 << 40) + NEW.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((5 << 40) + i.id), 'item', i.id, COALESCE(i.name, ''),
-               TRIM(COALESCE(i.notes, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
-        FROM shopping_items i WHERE i.id = NEW.id;
-      END;
-CREATE TRIGGER trg_search_items_au AFTER UPDATE ON shopping_items BEGIN
-        DELETE FROM search_index WHERE rowid = ((5 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((5 << 40) + i.id), 'item', i.id, COALESCE(i.name, ''),
-               TRIM(COALESCE(i.notes, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
-        FROM shopping_items i WHERE i.id = NEW.id;
-      END;
-CREATE TRIGGER trg_search_items_ad AFTER DELETE ON shopping_items BEGIN
-        DELETE FROM search_index WHERE rowid = ((5 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_item_tags_ai AFTER INSERT ON shopping_item_tags BEGIN
-        DELETE FROM search_index WHERE rowid = ((5 << 40) + NEW.item_id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((5 << 40) + i.id), 'item', i.id, COALESCE(i.name, ''),
-               TRIM(COALESCE(i.notes, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
-        FROM shopping_items i WHERE i.id = NEW.item_id;
-      END;
-CREATE TRIGGER trg_search_item_tags_ad AFTER DELETE ON shopping_item_tags BEGIN
-        DELETE FROM search_index WHERE rowid = ((5 << 40) + OLD.item_id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        SELECT ((5 << 40) + i.id), 'item', i.id, COALESCE(i.name, ''),
-               TRIM(COALESCE(i.notes, '') || ' ' ||
-                    COALESCE((SELECT group_concat(tag, ' ') FROM shopping_item_tags WHERE item_id = i.id), ''))
-        FROM shopping_items i WHERE i.id = OLD.item_id;
-      END;
-CREATE TRIGGER trg_search_notes_ai AFTER INSERT ON notes BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((3 << 40) + NEW.id), 'note', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
-      END;
-CREATE TRIGGER trg_search_notes_au AFTER UPDATE ON notes BEGIN
-        DELETE FROM search_index WHERE rowid = ((3 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((3 << 40) + NEW.id), 'note', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.content, ''));
-      END;
-CREATE TRIGGER trg_search_notes_ad AFTER DELETE ON notes BEGIN
-        DELETE FROM search_index WHERE rowid = ((3 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_contacts_ai AFTER INSERT ON contacts BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((4 << 40) + NEW.id), 'contact', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.phone, '') || ' ' || COALESCE(NEW.email, ''));
-      END;
-CREATE TRIGGER trg_search_contacts_au AFTER UPDATE ON contacts BEGIN
-        DELETE FROM search_index WHERE rowid = ((4 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((4 << 40) + NEW.id), 'contact', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.phone, '') || ' ' || COALESCE(NEW.email, ''));
-      END;
-CREATE TRIGGER trg_search_contacts_ad AFTER DELETE ON contacts BEGIN
-        DELETE FROM search_index WHERE rowid = ((4 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_meds_ai AFTER INSERT ON medications BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((6 << 40) + NEW.id), 'medication', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.dosage_text, ''));
-      END;
-CREATE TRIGGER trg_search_meds_au AFTER UPDATE ON medications BEGIN
-        DELETE FROM search_index WHERE rowid = ((6 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((6 << 40) + NEW.id), 'medication', NEW.id, COALESCE(NEW.name, ''), COALESCE(NEW.dosage_text, ''));
-      END;
-CREATE TRIGGER trg_search_meds_ad AFTER DELETE ON medications BEGIN
-        DELETE FROM search_index WHERE rowid = ((6 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_activities_ai AFTER INSERT ON health_activities BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((7 << 40) + NEW.id), 'activity', NEW.id, COALESCE(NEW.type, ''), COALESCE(NEW.note, ''));
-      END;
-CREATE TRIGGER trg_search_activities_au AFTER UPDATE ON health_activities BEGIN
-        DELETE FROM search_index WHERE rowid = ((7 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((7 << 40) + NEW.id), 'activity', NEW.id, COALESCE(NEW.type, ''), COALESCE(NEW.note, ''));
-      END;
-CREATE TRIGGER trg_search_activities_ad AFTER DELETE ON health_activities BEGIN
-        DELETE FROM search_index WHERE rowid = ((7 << 40) + OLD.id);
-      END;
-CREATE TRIGGER trg_search_waste_types_ai AFTER INSERT ON waste_types BEGIN
-        INSERT OR REPLACE INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((8 << 40) + NEW.id), 'waste_type', NEW.id, COALESCE(NEW.name, ''), '');
-      END;
-CREATE TRIGGER trg_search_waste_types_au AFTER UPDATE ON waste_types BEGIN
-        DELETE FROM search_index WHERE rowid = ((8 << 40) + OLD.id);
-        INSERT INTO search_index (rowid, entity, entity_id, title, body)
-        VALUES (((8 << 40) + NEW.id), 'waste_type', NEW.id, COALESCE(NEW.name, ''), '');
-      END;
-CREATE TRIGGER trg_search_waste_types_ad AFTER DELETE ON waste_types BEGIN
-        DELETE FROM search_index WHERE rowid = ((8 << 40) + OLD.id);
-      END;
 
 INSERT INTO schema_migrations (version, description) VALUES (1, 'Initial schema');
 INSERT INTO schema_migrations (version, description) VALUES (2, 'Sync configuration table for Google/Apple Calendar');
@@ -3132,125 +3223,125 @@ INSERT INTO schema_migrations (version, description) VALUES (159, 'Two-factor au
 INSERT INTO schema_migrations (version, description) VALUES (160, 'Quick links: household links as a tile row on the overview (#469)');
 INSERT INTO schema_migrations (version, description) VALUES (161, 'Task completions: erledigen wird ein Ereignis, nicht nur ein Zustand (#791)');
 INSERT INTO schema_migrations (version, description) VALUES (162, 'Pantry: widen reminders for pantry_item so a best-before date can notify (#811)');
-INSERT INTO schema_migrations (version, description) VALUES (163, 'Quick links: a built-in symbol as a third face, next to image and monogram (#873)');
-INSERT INTO schema_migrations (version, description) VALUES (164, 'Document folders: a folder may live inside a folder (#785)');
-INSERT INTO schema_migrations (version, description) VALUES (165, 'Schedule: cycle patterns and per-day overrides (#786)');
-INSERT INTO schema_migrations (version, description) VALUES (166, 'Calendar: an event may have no colour of its own, so the assignee can lend theirs (#891)');
-INSERT INTO schema_migrations (version, description) VALUES (167, 'Calendar: color_modified tells a local recolour apart from any other edit (#899)');
-INSERT INTO schema_migrations (version, description) VALUES (168, 'Users: onboarding walkthrough remembered per account instead of per browser');
-INSERT INTO schema_migrations (version, description) VALUES (169, 'Reminders: a reminder on a shared event reaches its assignees, not only its author (#921)');
-INSERT INTO schema_migrations (version, description) VALUES (170, 'Subscriptions: seed categories and payment methods carry a label key, so they speak the reader language (#950)');
-INSERT INTO schema_migrations (version, description) VALUES (171, 'Invites carry the starting permissions the admin chose, applied at first login (#869)');
-INSERT INTO schema_migrations (version, description) VALUES (172, 'Personal default visibility per health area, so new entries follow a choice instead of a fixed value (#958)');
-INSERT INTO schema_migrations (version, description) VALUES (173, 'Users: the changelog marks are remembered per account instead of per browser (#496)');
-INSERT INTO schema_migrations (version, description) VALUES (174, 'Birthdays: optional name day with its own generated calendar event');
-INSERT INTO schema_migrations (version, description) VALUES (175, 'Permissions: allow fine-grained capability resources');
-INSERT INTO schema_migrations (version, description) VALUES (176, 'Notes: user-defined personal and household categories');
-INSERT INTO schema_migrations (version, description) VALUES (177, 'Health: cycle reminders - widen reminders for cycle_period/cycle_log_nudge, add an anchor table');
-INSERT INTO schema_migrations (version, description) VALUES (178, 'Health: graded symptom logging - normalized cycle_day_log_symptoms table, backfilled from the legacy CSV column');
-INSERT INTO schema_migrations (version, description) VALUES (179, 'Health: optional basal body temperature per day log, for temperature-shift ovulation confirmation');
-INSERT INTO schema_migrations (version, description) VALUES (180, 'Health: per-user read-only predicted-cycle ICS feed token');
-INSERT INTO schema_migrations (version, description) VALUES (181, 'Budget: materialisierte Serien-Instanzen erben das Konto ihrer Serie nach (#973)');
-INSERT INTO schema_migrations (version, description) VALUES (182, 'Schedule: an optional icon alongside a shift type''s color (#786 follow-up)');
-INSERT INTO schema_migrations (version, description) VALUES (183, 'add per-user read-only schedule feed token');
-INSERT INTO schema_migrations (version, description) VALUES (184, 'Schedule: shift-start reminders - widen reminders for schedule_entry, add an anchor table for pattern days');
-INSERT INTO schema_migrations (version, description) VALUES (185, 'Schedule: a personal weekly-hours target for the overtime flag');
-INSERT INTO schema_migrations (version, description) VALUES (186, 'Schedule: extra shifts, additive to the primary pattern/override slot (on-call alongside a regular shift)');
-INSERT INTO schema_migrations (version, description) VALUES (187, 'Reminders: widen for schedule_extra_entry, extra shifts get their own independent reminders');
-INSERT INTO schema_migrations (version, description) VALUES (188, 'Schedule: multiple pattern days at the same cycle position (timetables, not just one shift/day)');
-INSERT INTO schema_migrations (version, description) VALUES (189, 'Schedule: custom field registry, per-shift-type assignment, and per-occurrence values');
-INSERT INTO schema_migrations (version, description) VALUES (190, 'account username on inventory items and subscriptions');
-INSERT INTO schema_migrations (version, description) VALUES (191, 'responsible members per budget entry');
-INSERT INTO schema_migrations (version, description) VALUES (192, 'own image for recipes typed into yuvomi');
-INSERT INTO schema_migrations (version, description) VALUES (193, 'price and shop on a shopping item, managed shop list');
-INSERT INTO schema_migrations (version, description) VALUES (194, 'Calendar: linked overrides for local recurring occurrences (#975)');
-INSERT INTO schema_migrations (version, description) VALUES (195, 'heal contacts auto-created for family/guest members with the legacy Sonstiges category (#1140)');
-INSERT INTO schema_migrations (version, description) VALUES (196, 'change counter per shopping list, fed by triggers, for live updates');
-INSERT INTO schema_migrations (version, description) VALUES (197, 'Waste collection: types, manual schedules, per-occurrence overrides, and one-off pickups (#1063)');
-INSERT INTO schema_migrations (version, description) VALUES (198, 'ship the Waste collection module disabled by default (households opt in, #1063)');
-INSERT INTO schema_migrations (version, description) VALUES (199, 'Waste collection: ICS import sources with health tracking (#1063 Phase 3)');
-INSERT INTO schema_migrations (version, description) VALUES (200, 'Waste collection: ICS source label-to-type mappings (#1063 Phase 3)');
-INSERT INTO schema_migrations (version, description) VALUES (201, 'Waste collection: committed imported pickups (#1063 Phase 3)');
-INSERT INTO schema_migrations (version, description) VALUES (202, 'Waste collection: automatic ICS URL sources (#1063 Phase 7)');
-INSERT INTO schema_migrations (version, description) VALUES (203, 'Waste collection: per-user, per-type pickup reminders (#1063 Phase 8)');
-INSERT INTO schema_migrations (version, description) VALUES (204, 'Waste collection: ordinal-weekday monthly schedules (#1063 Phase 9)');
-INSERT INTO schema_migrations (version, description) VALUES (205, 'Waste collection: revocable read-only ICS feed (#1063 Phase 10)');
-INSERT INTO schema_migrations (version, description) VALUES (206, 'Waste collection: index waste types in the global FTS5 search_index (#1063 Phase 10)');
-INSERT INTO schema_migrations (version, description) VALUES (207, 'Waste collection: covering index for per-source pickup-health lookups (audit finding, no data change)');
-INSERT INTO schema_migrations (version, description) VALUES (208, 'Schedule: an explicit toggle to turn overtime tracking off entirely (UX audit S-24)');
-INSERT INTO schema_migrations (version, description) VALUES (209, 'Health: fasting records, sparse settings, and safety acknowledgement');
-INSERT INTO schema_migrations (version, description) VALUES (210, 'Health: cervical mucus, LH/pregnancy test results and intimacy as optional day-log scalars');
-INSERT INTO schema_migrations (version, description) VALUES (211, 'Health: multi-select feelings per day log - normalized cycle_day_log_feelings table, backfilled from the legacy mood column');
-INSERT INTO schema_migrations (version, description) VALUES (212, 'Health: cycle_settings extensions - contraception, perimenopause mode, PMS toggle, opt-in partner notification');
-INSERT INTO schema_migrations (version, description) VALUES (213, 'Health: widen cycle_reminder_anchors.kind to add partner_period');
-INSERT INTO schema_migrations (version, description) VALUES (214, 'Tasks: record who did a completed task, next to who ticked it off (#1205)');
-INSERT INTO schema_migrations (version, description) VALUES (215, 'Display accounts: a non-member users row that only a paired device can use (#1208)');
-INSERT INTO schema_migrations (version, description) VALUES (216, 'Display devices remember when their cookie was last re-dated, separate from last seen (#1208)');
-INSERT INTO schema_migrations (version, description) VALUES (217, 'Reminders of a deleted task or event are removed with it');
-INSERT INTO schema_migrations (version, description) VALUES (218, 'Documents: optional expiry date + reminder lead, widen reminders for document_expiry');
-INSERT INTO schema_migrations (version, description) VALUES (219, 'Health: preventive care & vaccinations log (household type registry + per-person records)');
-INSERT INTO schema_migrations (version, description) VALUES (220, 'Health: configurable fasting reminders and reminder entity types');
-INSERT INTO schema_migrations (version, description) VALUES (221, 'rewards: per-reward quantity for the household plus a machine-readable rejection reason');
-INSERT INTO schema_migrations (version, description) VALUES (222, 'Recipes: the household can confirm which stock row an ingredient means (#1314)');
-INSERT INTO schema_migrations (version, description) VALUES (223, 'Health: daily nutrition target per person and a logged intake (#1326)');
-INSERT INTO schema_migrations (version, description) VALUES (224, 'Inventory: recurring tracked dates, a service log, and a manual odometer');
-INSERT INTO schema_migrations (version, description) VALUES (225, 'Split: ledger rows carry the author of the record they book');
-INSERT INTO schema_migrations (version, description) VALUES (226, 'Split: rebuild ledger rows of active expenses lost to an account deletion');
-INSERT INTO schema_migrations (version, description) VALUES (227, 'Split: remove ledger rows of expenses that no longer exist');
-INSERT INTO schema_migrations (version, description) VALUES (228, 'Budget: a series keeps its own definition, the first booking is an ordinary entry (#1035)');
-INSERT INTO schema_migrations (version, description) VALUES (229, 'Budget: a series keeps its own start date (#1545)');
-INSERT INTO schema_migrations (version, description) VALUES (230, 'Rewards: reversal instead of deletion on reopen, series id on tasks and earnings (#1607, #1603)');
-INSERT INTO schema_migrations (version, description) VALUES (231, 'Users: a deactivated account keeps its row (#1381)');
-INSERT INTO schema_migrations (version, description) VALUES (232, 'Users: one household member order (#1644)');
-INSERT INTO schema_migrations (version, description) VALUES (233, 'Budget loans: an optional due day of the month (#1631)');
-INSERT INTO schema_migrations (version, description) VALUES (234, 'Recurring shared expenses: the series keeps its anchor day (#1721)');
-INSERT INTO schema_migrations (version, description) VALUES (235, 'Meal plan: one member as the cook of a meal and of a series (#1679)');
-INSERT INTO schema_migrations (version, description) VALUES (236, 'Rewards: pocket money - a unit per ledger row, money requests and a credit plan (#1734)');
-INSERT INTO schema_migrations (version, description) VALUES (237, 'Subscriptions: optional payment reminder (#1708, from D#1226)');
-INSERT INTO schema_migrations (version, description) VALUES (238, 'CalDAV: a mirrored event and its pending deletion carry their account (#1860)');
-INSERT INTO schema_migrations (version, description) VALUES (239, 'Calendar: the search index update trigger fires only on the indexed columns (#1860)');
-INSERT INTO schema_migrations (version, description) VALUES (240, 'Calendar: a pending deletion can carry the ETag of the entry it was queued for (#1883)');
-INSERT INTO schema_migrations (version, description) VALUES (241, 'CalDAV: an upload is noted before it is sent, so a lost answer leaves a trace (#1882)');
-INSERT INTO schema_migrations (version, description) VALUES (242, 'Tasks: manual order within a category (tasks.sort_order)');
-INSERT INTO schema_migrations (version, description) VALUES (243, 'Shopping: a mirrored item waits to be carried to the list it was moved to');
-INSERT INTO schema_migrations (version, description) VALUES (244, 'Displays: the photo screensaver is switched on per display by an administrator (#1766)');
-INSERT INTO schema_migrations (version, description) VALUES (245, 'Calendar: first-class local calendars with per-calendar feeds');
-INSERT INTO schema_migrations (version, description) VALUES (246, 'Calendar: an event remembers that its start and rule were written in Yuvomi (#1935)');
-INSERT INTO schema_migrations (version, description) VALUES (247, 'waste: a source remembers the case of its last failed fetch');
-INSERT INTO schema_migrations (version, description) VALUES (248, 'calendar: an event remembers what its last aligned push sent');
-INSERT INTO schema_migrations (version, description) VALUES (249, 'Birthdays: independently revocable ICS subscriptions');
-INSERT INTO schema_migrations (version, description) VALUES (250, 'housekeeping: open payment tasks belong to the adults who pay');
-INSERT INTO schema_migrations (version, description) VALUES (251, 'users: avatar_key, a random key per profile picture for its address');
-INSERT INTO schema_migrations (version, description) VALUES (252, 'task_completions: source, so a completion taken over by the CalDAV sync is told apart (#1836)');
-INSERT INTO schema_migrations (version, description) VALUES (253, 'Pantry: a household product above the batch, every batch belongs to one (#1448)');
-INSERT INTO schema_migrations (version, description) VALUES (254, 'Birthdays and contacts: a birthday without a year (#2095)');
-INSERT INTO schema_migrations (version, description) VALUES (255, 'recipe providers: an account remembers the case of its last failed sync');
-INSERT INTO schema_migrations (version, description) VALUES (256, 'push_subscriptions: wall_paused_at timestamp pauses delivery while the wall is shown (#1904)');
-INSERT INTO schema_migrations (version, description) VALUES (257, 'Budget transfers: linked account entries (#781)');
-INSERT INTO schema_migrations (version, description) VALUES (258, 'health: existing child accounts start without the cycle tab (#2148)');
-INSERT INTO schema_migrations (version, description) VALUES (259, 'Shopping: a waiting move of a mirrored item remembers when it began (#1911)');
-INSERT INTO schema_migrations (version, description) VALUES (260, 'Shopping: tell whoever moved a mirrored item when the move was taken back (#1912)');
-INSERT INTO schema_migrations (version, description) VALUES (261, 'CalDAV: remember whether a calendar or list takes new entries (#1840)');
-INSERT INTO schema_migrations (version, description) VALUES (262, 'notes: a visibility of their own and a lock on a single note (#1514, #1602)');
-INSERT INTO schema_migrations (version, description) VALUES (263, 'split expenses: a recurring expense remembers when it started failing (#1746)');
-INSERT INTO schema_migrations (version, description) VALUES (264, 'subscriptions: an account as the default for every payment it books (#1277)');
-INSERT INTO schema_migrations (version, description) VALUES (265, 'sync: several default assignees per calendar, subscription and reminder list (#1897, #1221)');
-INSERT INTO schema_migrations (version, description) VALUES (266, 'sync: a mirrored row is marked once a sync run has seen its object (#1839)');
-INSERT INTO schema_migrations (version, description) VALUES (267, 'waste: one import label can map to several types (#2273)');
-INSERT INTO schema_migrations (version, description) VALUES (268, 'CalDAV: one task or shopping row per UID across accounts, and a deleted account releases its rows (#1906, #1885)');
-INSERT INTO schema_migrations (version, description) VALUES (269, 'users: a member colour is #RRGGBB or the default');
-INSERT INTO schema_migrations (version, description) VALUES (270, 'recipes: servings count');
-INSERT INTO schema_migrations (version, description) VALUES (271, 'split expenses: budget category');
-INSERT INTO schema_migrations (version, description) VALUES (272, 'Documents: optional household member the document is about');
-INSERT INTO schema_migrations (version, description) VALUES (273, 'ICS subscriptions: feed values kept for reset (D#2330), ETag cleared for backfill');
-INSERT INTO schema_migrations (version, description) VALUES (274, 'api_tokens: kind, platform, device_id for signed-in devices');
-INSERT INTO schema_migrations (version, description) VALUES (275, 'device_pairing_codes: pairing a signed-in device');
-INSERT INTO schema_migrations (version, description) VALUES (276, 'Pantry: the minimum moves to the product, low and out are read over its total (#1448)');
-INSERT INTO schema_migrations (version, description) VALUES (277, 'tasks: rotation for recurring series');
-INSERT INTO schema_migrations (version, description) VALUES (278, 'Wall displays: centrally managed night hours and screensaver options (#2436)');
-INSERT INTO schema_migrations (version, description) VALUES (279, 'tasks: external_rrule keeps the recurrence rule another app owns');
-INSERT INTO schema_migrations (version, description) VALUES (280, 'Shopping: purchase price history (#1003)');
-INSERT INTO schema_migrations (version, description) VALUES (281, 'calendar_events: provider_status keeps a cancellation the provider reports');
-INSERT INTO schema_migrations (version, description) VALUES (282, 'rewards: late completion decay audit fields');
-INSERT INTO schema_migrations (version, description) VALUES (283, 'tasks: restore the updated_at trigger lost to the table rebuilds');
-INSERT INTO schema_migrations (version, description) VALUES (284, 'search index: every row is found by a rowid derived from entity and id');
+INSERT INTO schema_migrations (version, description) VALUES (163, 'First-class task lists for CalDAV VTODO collections');
+INSERT INTO schema_migrations (version, description) VALUES (164, 'Microsoft To Do task lists, delta cursors, and outbound deletion tombstones');
+INSERT INTO schema_migrations (version, description) VALUES (165, 'Track Microsoft To Do full consistency checks');
+INSERT INTO schema_migrations (version, description) VALUES (166, 'Quick links: a built-in symbol as a third face, next to image and monogram (#873)');
+INSERT INTO schema_migrations (version, description) VALUES (167, 'Document folders: a folder may live inside a folder (#785)');
+INSERT INTO schema_migrations (version, description) VALUES (168, 'Outlook Calendar: bidirectional delta sync, date window, and conflict choices');
+INSERT INTO schema_migrations (version, description) VALUES (169, 'Schedule: cycle patterns and per-day overrides');
+INSERT INTO schema_migrations (version, description) VALUES (170, 'Calendar: allow events to inherit a color from their assignee or calendar');
+INSERT INTO schema_migrations (version, description) VALUES (171, 'Calendar: track explicit event color changes');
+INSERT INTO schema_migrations (version, description) VALUES (172, 'Users: remember onboarding walkthrough per account');
+INSERT INTO schema_migrations (version, description) VALUES (173, 'Reminders: inherit shared event reminders for assignees');
+INSERT INTO schema_migrations (version, description) VALUES (174, 'Persist Microsoft To Do completion reconciliation intents');
+INSERT INTO schema_migrations (version, description) VALUES (175, 'Inventory: store asset cost lifecycle fields');
+INSERT INTO schema_migrations (version, description) VALUES (176, 'Inventory: add family and personal asset visibility');
+INSERT INTO schema_migrations (version, description) VALUES (177, 'Calendar: persist reminder suppression and refresh provider reminder state');
+INSERT INTO schema_migrations (version, description) VALUES (178, 'Calendar: remove stale reminders imported after their trigger time');
+INSERT INTO schema_migrations (version, description) VALUES (179, 'Birthdays: optional name day with its own generated calendar event');
+INSERT INTO schema_migrations (version, description) VALUES (180, 'Permissions: allow fine-grained capability resources');
+INSERT INTO schema_migrations (version, description) VALUES (181, 'Health: cycle reminders - widen reminders for cycle_period/cycle_log_nudge, add an anchor table');
+INSERT INTO schema_migrations (version, description) VALUES (182, 'Health: graded symptom logging - normalized cycle_day_log_symptoms table, backfilled from the legacy CSV column');
+INSERT INTO schema_migrations (version, description) VALUES (183, 'Health: optional basal body temperature per day log, for temperature-shift ovulation confirmation');
+INSERT INTO schema_migrations (version, description) VALUES (184, 'Health: per-user read-only predicted-cycle ICS feed token');
+INSERT INTO schema_migrations (version, description) VALUES (185, 'Personal default visibility per health area, so new entries follow a choice instead of a fixed value (#958)');
+INSERT INTO schema_migrations (version, description) VALUES (186, 'Notes: user-defined personal and household categories');
+INSERT INTO schema_migrations (version, description) VALUES (187, 'Schedule: an optional icon alongside a shift type''s color (#786 follow-up)');
+INSERT INTO schema_migrations (version, description) VALUES (188, 'add per-user read-only schedule feed token');
+INSERT INTO schema_migrations (version, description) VALUES (189, 'Schedule: shift-start reminders - widen reminders for schedule_entry, add an anchor table for pattern days');
+INSERT INTO schema_migrations (version, description) VALUES (190, 'Schedule: a personal weekly-hours target for the overtime flag');
+INSERT INTO schema_migrations (version, description) VALUES (191, 'Schedule: extra shifts, additive to the primary pattern/override slot (on-call alongside a regular shift)');
+INSERT INTO schema_migrations (version, description) VALUES (192, 'Reminders: widen for schedule_extra_entry, extra shifts get their own independent reminders');
+INSERT INTO schema_migrations (version, description) VALUES (193, 'Schedule: multiple pattern days at the same cycle position (timetables, not just one shift/day)');
+INSERT INTO schema_migrations (version, description) VALUES (194, 'Schedule: custom field registry, per-shift-type assignment, and per-occurrence values');
+INSERT INTO schema_migrations (version, description) VALUES (195, 'Budget: materialisierte Serien-Instanzen erben das Konto ihrer Serie nach (#973)');
+INSERT INTO schema_migrations (version, description) VALUES (196, 'Users: remember changelog marks per account instead of per browser (#496)');
+INSERT INTO schema_migrations (version, description) VALUES (197, 'Invites carry the starting permissions the admin chose, applied at first login (#869)');
+INSERT INTO schema_migrations (version, description) VALUES (198, 'Inventory and subscriptions: store the account username');
+INSERT INTO schema_migrations (version, description) VALUES (199, 'responsible members per budget entry');
+INSERT INTO schema_migrations (version, description) VALUES (200, 'own image for recipes typed into yuvomi');
+INSERT INTO schema_migrations (version, description) VALUES (201, 'price and shop on a shopping item, managed shop list');
+INSERT INTO schema_migrations (version, description) VALUES (202, 'personal completion state for calendar event occurrences');
+INSERT INTO schema_migrations (version, description) VALUES (203, 'Subscriptions: preserve translated labels for seeded metadata');
+INSERT INTO schema_migrations (version, description) VALUES (204, 'Calendar: linked overrides for local recurring occurrences (#975)');
+INSERT INTO schema_migrations (version, description) VALUES (205, 'heal contacts auto-created for family/guest members with the legacy Sonstiges category (#1140)');
+INSERT INTO schema_migrations (version, description) VALUES (206, 'Shopping: change counter per list, fed by triggers, for live updates');
+INSERT INTO schema_migrations (version, description) VALUES (207, 'Waste collection: types, manual schedules, per-occurrence overrides, and one-off pickups (#1063)');
+INSERT INTO schema_migrations (version, description) VALUES (208, 'ship the Waste collection module disabled by default (households opt in, #1063)');
+INSERT INTO schema_migrations (version, description) VALUES (209, 'Waste collection: ICS import sources with health tracking (#1063 Phase 3)');
+INSERT INTO schema_migrations (version, description) VALUES (210, 'Waste collection: ICS source label-to-type mappings (#1063 Phase 3)');
+INSERT INTO schema_migrations (version, description) VALUES (211, 'Waste collection: committed imported pickups (#1063 Phase 3)');
+INSERT INTO schema_migrations (version, description) VALUES (212, 'Waste collection: automatic ICS URL sources (#1063 Phase 7)');
+INSERT INTO schema_migrations (version, description) VALUES (213, 'Waste collection: per-user, per-type pickup reminders (#1063 Phase 8)');
+INSERT INTO schema_migrations (version, description) VALUES (214, 'Waste collection: ordinal-weekday monthly schedules (#1063 Phase 9)');
+INSERT INTO schema_migrations (version, description) VALUES (215, 'Waste collection: revocable read-only ICS feed (#1063 Phase 10)');
+INSERT INTO schema_migrations (version, description) VALUES (216, 'Waste collection: index waste types in the global FTS5 search_index (#1063 Phase 10)');
+INSERT INTO schema_migrations (version, description) VALUES (217, 'Waste collection: covering index for per-source pickup-health lookups (audit finding, no data change)');
+INSERT INTO schema_migrations (version, description) VALUES (218, 'Schedule: an explicit toggle to turn overtime tracking off entirely (UX audit S-24)');
+INSERT INTO schema_migrations (version, description) VALUES (219, 'Health: fasting records, sparse settings, and safety acknowledgement');
+INSERT INTO schema_migrations (version, description) VALUES (220, 'Health: cervical mucus, LH/pregnancy test results and intimacy as optional day-log scalars');
+INSERT INTO schema_migrations (version, description) VALUES (221, 'Health: multi-select feelings per day log - normalized cycle_day_log_feelings table, backfilled from the legacy mood column');
+INSERT INTO schema_migrations (version, description) VALUES (222, 'Health: cycle_settings extensions - contraception, perimenopause mode, PMS toggle, opt-in partner notification');
+INSERT INTO schema_migrations (version, description) VALUES (223, 'Health: widen cycle_reminder_anchors.kind to add partner_period');
+INSERT INTO schema_migrations (version, description) VALUES (224, 'Tasks: record who did a completed task, next to who ticked it off (#1205)');
+INSERT INTO schema_migrations (version, description) VALUES (225, 'Display accounts: a non-member users row that only a paired device can use (#1208)');
+INSERT INTO schema_migrations (version, description) VALUES (226, 'Display devices remember when their cookie was last re-dated, separate from last seen (#1208)');
+INSERT INTO schema_migrations (version, description) VALUES (227, 'Reminders of a deleted task or event are removed with it');
+INSERT INTO schema_migrations (version, description) VALUES (228, 'Documents: optional expiry date + reminder lead, widen reminders for document_expiry');
+INSERT INTO schema_migrations (version, description) VALUES (229, 'Health: preventive care & vaccinations log (household type registry + per-person records)');
+INSERT INTO schema_migrations (version, description) VALUES (230, 'Health: configurable fasting reminders and reminder entity types');
+INSERT INTO schema_migrations (version, description) VALUES (231, 'rewards: per-reward quantity for the household plus a machine-readable rejection reason');
+INSERT INTO schema_migrations (version, description) VALUES (232, 'Recipes: the household can confirm which stock row an ingredient means (#1314)');
+INSERT INTO schema_migrations (version, description) VALUES (233, 'Health: daily nutrition target per person and a logged intake (#1326)');
+INSERT INTO schema_migrations (version, description) VALUES (234, 'Split: ledger rows carry the author of the record they book');
+INSERT INTO schema_migrations (version, description) VALUES (235, 'Split: rebuild ledger rows of active expenses lost to an account deletion');
+INSERT INTO schema_migrations (version, description) VALUES (236, 'Inventory: recurring tracked dates, service log, and odometer');
+INSERT INTO schema_migrations (version, description) VALUES (237, 'Split: remove ledger rows of expenses that no longer exist');
+INSERT INTO schema_migrations (version, description) VALUES (238, 'Budget: a series keeps its own definition, the first booking is an ordinary entry (#1035)');
+INSERT INTO schema_migrations (version, description) VALUES (239, 'Budget: a series keeps its own start date and freezes the old grid (#1545, #1585)');
+INSERT INTO schema_migrations (version, description) VALUES (240, 'Rewards: reversal instead of deletion on reopen, series id on tasks and earnings (#1607, #1603)');
+INSERT INTO schema_migrations (version, description) VALUES (241, 'Users: a deactivated account keeps its row (#1381)');
+INSERT INTO schema_migrations (version, description) VALUES (242, 'Users: one household member order (#1644)');
+INSERT INTO schema_migrations (version, description) VALUES (243, 'Budget loans: an optional due day of the month (#1631)');
+INSERT INTO schema_migrations (version, description) VALUES (244, 'Recurring shared expenses: the series keeps its anchor day (#1721)');
+INSERT INTO schema_migrations (version, description) VALUES (245, 'Meal plan: one member as the cook of a meal and of a series (#1679)');
+INSERT INTO schema_migrations (version, description) VALUES (246, 'Rewards: pocket money - a unit per ledger row, money requests and a credit plan (#1734)');
+INSERT INTO schema_migrations (version, description) VALUES (247, 'Subscriptions: optional payment reminder (#1708, from D#1226)');
+INSERT INTO schema_migrations (version, description) VALUES (248, 'CalDAV: a mirrored event and its pending deletion carry their account (#1860)');
+INSERT INTO schema_migrations (version, description) VALUES (249, 'Calendar: the search index update trigger fires only on the indexed columns (#1860)');
+INSERT INTO schema_migrations (version, description) VALUES (250, 'Calendar: a pending deletion can carry the ETag of the entry it was queued for (#1883)');
+INSERT INTO schema_migrations (version, description) VALUES (251, 'CalDAV: an upload is noted before it is sent, so a lost answer leaves a trace (#1882)');
+INSERT INTO schema_migrations (version, description) VALUES (252, 'Tasks: manual order within a category (tasks.sort_order)');
+INSERT INTO schema_migrations (version, description) VALUES (253, 'Shopping: a mirrored item waits to be carried to the list it was moved to');
+INSERT INTO schema_migrations (version, description) VALUES (254, 'Displays: the photo screensaver is switched on per display by an administrator (#1766)');
+INSERT INTO schema_migrations (version, description) VALUES (255, 'Calendar: first-class local calendars with per-calendar feeds');
+INSERT INTO schema_migrations (version, description) VALUES (256, 'Calendar: an event remembers that its start and rule were written in Yuvomi (#1935)');
+INSERT INTO schema_migrations (version, description) VALUES (257, 'waste: a source remembers the case of its last failed fetch');
+INSERT INTO schema_migrations (version, description) VALUES (258, 'calendar: an event remembers what its last aligned push sent');
+INSERT INTO schema_migrations (version, description) VALUES (259, 'Birthdays: independently revocable ICS subscriptions');
+INSERT INTO schema_migrations (version, description) VALUES (260, 'housekeeping: open payment tasks belong to the adults who pay');
+INSERT INTO schema_migrations (version, description) VALUES (261, 'users: avatar_key, a random key per profile picture for its address');
+INSERT INTO schema_migrations (version, description) VALUES (262, 'task_completions: source, so a completion taken over by the CalDAV sync is told apart (#1836; upstream v252)');
+INSERT INTO schema_migrations (version, description) VALUES (263, 'Pantry: a household product above the batch, every batch belongs to one (#1448)');
+INSERT INTO schema_migrations (version, description) VALUES (264, 'Birthdays and contacts: a birthday without a year (#2095)');
+INSERT INTO schema_migrations (version, description) VALUES (265, 'recipe providers: an account remembers the case of its last failed sync');
+INSERT INTO schema_migrations (version, description) VALUES (266, 'push_subscriptions: wall_paused_at timestamp pauses delivery while the wall is shown (#1904; upstream v256)');
+INSERT INTO schema_migrations (version, description) VALUES (267, 'Budget transfers: linked account entries (#781; upstream v257)');
+INSERT INTO schema_migrations (version, description) VALUES (268, 'health: existing child accounts start without the cycle tab (#2148; upstream v258)');
+INSERT INTO schema_migrations (version, description) VALUES (269, 'Shopping: a waiting move of a mirrored item remembers when it began (#1911; upstream v259)');
+INSERT INTO schema_migrations (version, description) VALUES (270, 'Shopping: tell whoever moved a mirrored item when the move was taken back (#1912; upstream v260)');
+INSERT INTO schema_migrations (version, description) VALUES (271, 'CalDAV: remember whether a calendar or list takes new entries (#1840)');
+INSERT INTO schema_migrations (version, description) VALUES (272, 'notes: a visibility of their own and a lock on a single note (#1514, #1602)');
+INSERT INTO schema_migrations (version, description) VALUES (273, 'split expenses: a recurring expense remembers when it started failing (#1746)');
+INSERT INTO schema_migrations (version, description) VALUES (274, 'subscriptions: an account as the default for every payment it books (#1277)');
+INSERT INTO schema_migrations (version, description) VALUES (275, 'sync: several default assignees per calendar, subscription and reminder list (#1897, #1221)');
+INSERT INTO schema_migrations (version, description) VALUES (276, 'sync: a mirrored row is marked once a sync run has seen its object (#1839)');
+INSERT INTO schema_migrations (version, description) VALUES (277, 'waste: one import label can map to several types (#2273)');
+INSERT INTO schema_migrations (version, description) VALUES (278, 'users: a member colour is #RRGGBB or the default');
+INSERT INTO schema_migrations (version, description) VALUES (279, 'Documents: optional household member the document is about (upstream v272)');
+INSERT INTO schema_migrations (version, description) VALUES (280, 'ICS subscriptions: feed values kept for reset (upstream v273, D#2330), ETag cleared for backfill');
+INSERT INTO schema_migrations (version, description) VALUES (281, 'api_tokens: kind, platform, device_id for signed-in devices');
+INSERT INTO schema_migrations (version, description) VALUES (282, 'device_pairing_codes: pairing a signed-in device');
+INSERT INTO schema_migrations (version, description) VALUES (283, 'Pantry: the minimum moves to the product, low and out are read over its total (#1448)');
+INSERT INTO schema_migrations (version, description) VALUES (284, 'tasks: rotation for recurring series');

@@ -22,48 +22,56 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-11-24 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `40a3f13e4154ae057d08dfe4d027d69188439c63`. The selective
-integration started from `custom` at `3c995cb482101fab70ca1814b82c1b9c0950eb59`,
-reviewed and adopted all 33 upstream commits after the semantic baseline
-`17171ed1a`, and reached code integration commit `d20da6a2f` before this
-documentation update.
+Last verified: **2026-11-27 UTC**. Local `main` is fast-forwarded to
+`upstream/main` at `e68027b21ddeceefdf253aa3f2d6750d571f661b` (v2.96.0). The
+selective integration started from local `custom` at
+`0c09b16cb41819f0322777b0e631c8779546b349`, used `40a3f13e4` as the semantic
+upstream baseline, reviewed and adopted all 33 commits through v2.96.0, and
+reached code integration commit `1407c6233` before this documentation update.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `40a3f13e4154ae057d08dfe4d027d69188439c63` | Local upstream-compatible baseline matches the current upstream tip. |
-| `custom` | fast-forward target includes `d20da6a2f` and this record | Product branch after the selective integration; it is not pushed by this run. |
+| `main`, `upstream/main` | `e68027b21ddeceefdf253aa3f2d6750d571f661b` | Local upstream-compatible baseline matches the current upstream tip (v2.96.0). |
+| `custom` | fast-forward target includes the integration record | Product branch after the selective integration; it is not pushed by this run. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
 | temporary integration | removed after fast-forward | Used only to review and validate the 33 upstream commits. |
 
-The integration includes every upstream commit through `40a3f13`, including
-the API validation groups, password-hashing documentation, feed/OpenAPI
-validation, MCP refusal fields, and validator relocation. It preserves the
-custom task-list and Microsoft To Do paths, bidirectional Outlook behavior,
-Google/CalDAV/ICS provider contracts, local calendar display customization,
-notification ownership, inventory/assets, dashboard widgets, device pairing,
-and split-guest boundaries. The overlap repairs also retain the custom
-Outlook `syncStartDate` patch, add validation to the custom task/calendar
-routes, and keep their named OpenAPI request schemas and account errors
-consistent with the handlers.
+The integration includes every upstream commit from `a0ecf4f28` through
+`e68027b21`, including the migration/schema-baseline refactor, transaction
+wrapper conversion, password safety fixes, serialized provider sync, storage
+target checks, and v2.96.0 release metadata. It preserves the custom task-list
+and Microsoft To Do paths, bidirectional Outlook behavior, Google/CalDAV/ICS
+provider contracts, local calendar display customization, notification
+ownership, inventory/assets, dashboard widgets, device pairing, and
+split-guest boundaries. The overlap repairs also retain the custom Outlook
+`syncStartDate` patch, custom CalDAV task-list identities, multi-calendar/To Do
+state, and named OpenAPI request schemas and account errors consistent with
+their handlers. The Outlook conflict was repaired after detecting stale
+conflict markers in the earlier integration commit; the final code has one
+serialized sync entry point and rechecks the account, event, and target
+calendar after external waits.
 
-The upstream recipes and split-expense migration definitions were appended as
-local migrations 290 and 291; released custom migrations remain in their
-original positions. The budget-category routes and tests, calendar color
-picker, account labels, complete locale key set, Pantry product semantics, and
-the notification fetch guard were all reconciled and validated.
+The modular migration layout is preserved with append-only custom history:
+migrations 285–289 retain the custom/upstream reconciliation, 290 and 291
+append the upstream recipes and split-expense definitions, and 292–294 retain
+the custom CalDAV/search-index additions. The budget-category routes and tests,
+calendar color picker, account labels, complete locale key set, Pantry product
+semantics, and notification fetch guard were all reconciled.
 
 Focused validation was run as requested; the full `npm test` suite was not
-run. The affected groups passed: request coverage (8), calendar providers
-(15), calendar core (14), tasks (16), preferences (14), feeds (26), OpenAPI
-structure (24), AJV (5), OpenAPI coverage (3), and OpenAPI reasons (5), in
-addition to the earlier health validation (27). `git diff --check`, JavaScript
-syntax checks, and package/lock version consistency also passed. The password
-hash test remains environment-blocked on this runner's Node `v22.23.2`, which
-does not expose `crypto.argon2`; the package requires Node `^24.12.0 || >=26.0.0`
-and the container image uses Node 24. No code change was made to hide that
-runtime mismatch. Product-specific behavior remains authoritative on `custom`;
-the full list is maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
+run. The synchronization paths passed: Outlook sync (54/54), Outlook target
+routes (6/6), CardDAV (170/170), CalDAV writable-target compatibility (22/22),
+calendar routes (228/228), CalDAV reminders (39/39), and CalDAV To Do outbound
+(1/1). The transaction, sync-lock, append-only migration, locale JSON, and
+schema-baseline consistency checks also passed. `git diff --check`, JavaScript
+syntax checks, and package/lock version consistency passed.
+
+`test/test-schema-baseline.js` was also run after regenerating the baseline:
+19/22 subtests passed; its three retry/race assertions differ under this
+runner's Node `v22.23.2` and experimental `node:sqlite` behavior (the package
+requires Node `^24.12.0 || >=26.0.0`). They are recorded as a runtime mismatch,
+not hidden by a code change. Product-specific behavior remains authoritative on
+`custom`; the full list is maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
 
 ## Image publication and verification
 
