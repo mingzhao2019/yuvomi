@@ -114,7 +114,7 @@ test('synced source catalog keeps empty calendars, local aliases survive provide
     assert.equal(resolveEventColor(event), '#CC5500');
     assert.equal(resolveEventColor({ ...event, color_modified: 1, color: '#EE0000' }), '#EE0000',
       'an explicit event color still takes precedence');
-    const range = await call('GET', '/api/v1/calendar?from=2035-05-01&to=2035-05-31');
+    const range = await call('GET', '/?from=2035-05-01&to=2035-05-31');
     assert.equal(range.status, 200);
     assert.equal(range.body.data.find((row) => row.id === eventId).source_calendar_name, 'Personal Google');
 

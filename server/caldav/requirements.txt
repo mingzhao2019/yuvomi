@@ -1,0 +1,2 @@
+# Pinned protocol engine. Radicale is GPLv3; see docs/THIRD-PARTY-SERVER-NOTICES.md.
+radicale==3.9.2

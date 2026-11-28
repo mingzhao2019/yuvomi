@@ -3052,6 +3052,14 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
     // Wiederkehrende Aufgabe: nächste Instanz erstellen wenn erledigt
     if (status === 'done' && prev.status !== 'done') {
       spawned = spawnRecurrenceFollowup(db.get().prepare('SELECT * FROM tasks WHERE id = ?').get(pathId(req)));
+      if (prev.external_source === 'caldav-server') {
+        const followup = recurrenceFollowupOf(prev.id);
+        if (followup) handoffNativeTodoSeries(
+          req.authUserId || req.session.userId,
+          prev.id,
+          followup.id,
+        );
+      }
     }
     // Nach dem Spawn, in derselben Transaktion; die Regel steht im Helfer.
     nextDueDate = nextDueDateAfter(req, prev.id, prev.status, status);

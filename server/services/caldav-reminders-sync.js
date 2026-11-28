@@ -26,7 +26,6 @@ import { createRefusalStop } from './calendar-outbound.js';
 import { runSerialized } from '../utils/sync-lock.js';
 import { calendarDisplayName } from '../utils/calendar-meta.js';
 import { readAllDefaultAssignees, readDefaultAssignees, writeDefaultAssignees } from './default-assignees.js';
-<<<<<<< HEAD
 import { REMINDER_LIST_TARGETS } from './calendar-fields.js';
 import { accountGoneError, sameConnection } from '../utils/caldav-account-check.js';
 import {
