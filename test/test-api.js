@@ -946,7 +946,6 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/inventory/items.js: result.reason', { sites: 3, at403: [], why: 'Inventory-Link- und Tracking-Fehler: 400, 404 oder 409' }],
   ['routes/split-expenses.js: err.reason', { sites: 1, at403: [],
     why: 'Refusal: ein Grund nur an 409 (email_in_use, group_archived); die 403 dort tragen keinen' }],
-  ['auth/routes/two-factor.ts: err.code', { sites: 1, at403: [], why: 'feste 409 (2FA)' }],
   ['routes/system.js: backup?.lastError?.reason ?? null', { sites: 1, at403: [],
     why: 'Diagnose (Phase 1b F): Feld `backup.reason` einer festen 200, der Grund des letzten Backup-Fehlschlags aus der geschlossenen Menge' }],
   // Gravatar-Import: GravatarError traegt seinen Grund, die Route schlaegt den
