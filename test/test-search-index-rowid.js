@@ -4,7 +4,7 @@
  *        `search_index` ist eine FTS5-Tabelle, und fuer UNINDEXED-Spalten hat
  *        FTS5 keinen Index: jede geaenderte oder geloeschte Zeile las den ganzen
  *        Index, Massenoperationen wurden quadratisch (4000 Einkaufsartikel
- *        umbenennen: 5,5 s). Seit Migration 284 traegt jede Zeile das rowid
+ *        umbenennen: 5,5 s). Seit Migration 294 traegt jede Zeile das rowid
  *        `(code << 40) + id`, und alle Trigger lesen und schreiben darueber.
  *
  *        Geprueft wird:
@@ -34,9 +34,9 @@ process.env.SESSION_SECRET = 'search-index-rowid-test-secret';
 
 const { MIGRATIONS } = await import('../server/db.js');
 
-const FIX_VERSION = 284;
+const FIX_VERSION = 294;
 
-/** Die feste Codetabelle aus Migration 284 (docs/SPEC.md). Nie neu vergeben. */
+/** Die feste Codetabelle aus Migration 294 (docs/SPEC.md). Nie neu vergeben. */
 const CODES = { task: 1, event: 2, note: 3, contact: 4, item: 5, medication: 6, activity: 7, waste_type: 8 };
 const keyOf = (/** @type {keyof typeof CODES} */ entity, /** @type {number} */ id) => CODES[entity] * 2 ** 40 + id;
 
@@ -167,7 +167,7 @@ test('Kein Suchindex-Trigger loescht ohne rowid, jedes INSERT in search_index ne
 // --------------------------------------------------------------------------
 // 2. Gleichwertigkeit der Migration
 // --------------------------------------------------------------------------
-test('Migration 284: derselbe Index-Inhalt wie davor, jedes rowid ist sein Schluessel', () => {
+test('Migration 294: derselbe Index-Inhalt wie davor, jedes rowid ist sein Schluessel', () => {
   const db = buildDatabase(FIX_VERSION - 1);
   try {
     seed(db);

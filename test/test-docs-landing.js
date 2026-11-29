@@ -3199,12 +3199,11 @@ const FAQ_CLAIMS = [
   { where: 'long_a6', says: { en: /ticking something off while offline is refused with a note/, de: /Abhaken ohne Netz lehnt Yuvomi mit einem Hinweis ab/ },
     holds: (s) => /err\?\.status === 0\) return 'common\.errorOfflineMutation'/.test(s.friendlyErrorModule),
     what: 'Offline-Hinweis bei Aenderungen (public/utils/friendly-error.js common.errorOfflineMutation)' },
-  { where: 'long_a7', says: { en: /It is not a CalDAV server itself/, de: /Ein CalDAV-Server ist es selbst aber nicht/ },
-    // `client.propfind(...)` in cardav-sync.js ist der ausgehende Abgleich und
-    // zaehlt nicht; gesucht ist ein Endpunkt, der selbst DAV beantwortet.
-    holds: (s) => !s.serverSources.some((src) => /well-known\/(caldav|carddav)|\b(app|router)\.propfind\(|req\.method === 'PROPFIND'/.test(src)),
-    what: 'kein CalDAV-/CardDAV-Endpunkt unter server/ (kein .well-known, kein PROPFIND-Handler)' },
-  { where: 'long_a7', says: { en: /events both ways, tasks and shopping items through CalDAV reminders, and contacts it fetches over CardDAV/, de: /Termine in beide Richtungen, Aufgaben und Einkauf über CalDAV-Erinnerungen, Kontakte holt es per CardDAV/ },
+  { where: 'long_a7', says: { en: /can optionally serve it through its own CalDAV\/VTODO endpoint/, de: /kann Kalender und Erinnerungen optional über seinen eigenen CalDAV\/VTODO-Endpunkt anbieten/ },
+    holds: (s) => s.serverSources.some((src) => /well-known\/caldav/.test(src))
+      && s.serverSources.some((src) => /\['ACL', 'MKCALENDAR', 'PROPFIND', 'PROPPATCH', 'REPORT'\]\.includes/.test(src)),
+    what: 'eigener CalDAV-/VTODO-Endpunkt mit Discovery und DAV-Proxy (server/routes/caldav-server.js, server/index.js)' },
+  { where: 'long_a7', says: { en: /sync with your external CalDAV server, with events in both directions and tasks and shopping items through CalDAV reminders, while contacts are fetched over CardDAV/, de: /mit eurem externen CalDAV-Server synchronisieren, Termine in beide Richtungen und Aufgaben und Einkauf über CalDAV-Erinnerungen, während Kontakte über CardDAV geholt werden/ },
     holds: (s) => s.caldavOutbound && /Tasks & Shopping/.test(s.caldavReminders) && s.carddavSync,
     what: 'CalDAV hin und zurueck, VTODO in Aufgaben/Einkauf, CardDAV-Abgleich (server/services/caldav-outbound.js, caldav-reminders-sync.js, cardav-sync.js)' },
   { where: 'long_a7', says: { en: /its ICS feed is enough/, de: /reicht sein ICS-Feed/ },
@@ -3299,10 +3298,16 @@ test('der Guard aus (16b) erkennt den Schaden, gegen den er gebaut ist', () => {
   const noShopCache = { ...real, sw: real.sw.replace("'/shopping', ", '') };
   assert.notEqual(noShopCache.sw, real.sw, "Vorbedingung: '/shopping' steht in API_CACHE_WHITELIST");
   assert.ok(hit(faqFindings(html, noShopCache), /long_a6 \(de\): haengt an Read-only-Cache/), 'Offline-Guard blind');
-  const davServer = { ...real, serverSources: [...real.serverSources, "app.use('/.well-known/caldav', dav);"] };
-  assert.ok(hit(faqFindings(html, davServer), /long_a7 \(en\): haengt an kein CalDAV/), 'CalDAV-Server-Guard blind');
-  const propfind = { ...real, serverSources: [...real.serverSources, "router.propfind('/dav/:user', handler);"] };
-  assert.ok(hit(faqFindings(html, propfind), /long_a7 \(de\): haengt an kein CalDAV/), 'PROPFIND-Guard blind');
+  const noDiscovery = {
+    ...real,
+    serverSources: real.serverSources.filter((src) => !/well-known\/caldav/.test(src)),
+  };
+  assert.ok(hit(faqFindings(html, noDiscovery), /long_a7 \(en\): haengt an eigener CalDAV/), 'CalDAV-Discovery-Guard blind');
+  const noProxy = {
+    ...real,
+    serverSources: real.serverSources.filter((src) => !/\['ACL', 'MKCALENDAR', 'PROPFIND', 'PROPPATCH', 'REPORT'\]\.includes/.test(src)),
+  };
+  assert.ok(hit(faqFindings(html, noProxy), /long_a7 \(de\): haengt an eigener CalDAV/), 'CalDAV-Proxy-Guard blind');
   const noFeed = { ...real, icsExport: real.icsExport.replace('function getFeedToken(', 'function getToken(') };
   assert.ok(hit(faqFindings(html, noFeed), /long_a7 \(en\): haengt an ICS-Export-Feed/), 'Feed-Guard blind');
   const noScopes = { ...real, scopes: real.scopes.replaceAll('`${key}:write`', '`${key}:all`') };

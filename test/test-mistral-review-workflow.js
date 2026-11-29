@@ -24,6 +24,21 @@ const ohneKommentare = workflow
   .join('\n');
 
 /**
+ * npm exposes its configured prefix to lifecycle children.  When the test is
+ * started through nvm, forwarding that value to a bash probe makes nvm reject
+ * the shell before the workflow fragment can run.  The probes do not need npm
+ * configuration, so keep that host-only setting out of their environment.
+ * @param {Record<string, string>} [extra]
+ */
+function shellEnv(extra = {}) {
+  const env = { ...process.env };
+  delete env.npm_config_prefix;
+  delete env.NPM_CONFIG_PREFIX;
+  delete env.PREFIX;
+  return { ...env, ...extra };
+}
+
+/**
  * Die Rumpfe aller run:-Bloecke (mehrzeilig per `|` oder einzeilig).
  * @param {string} text
  */
@@ -154,7 +169,7 @@ test('der Diff-Zaun ist laenger als jede Backtick-Folge in Diff und Beschreibung
     writeFileSync(join(dir, 'diff.patch'), diff);
     writeFileSync(join(dir, 'body.txt'), beschreibung);
     return execFileSync('bash', ['-euo', 'pipefail', '-c', `${zaunSkript}\nprintf '%s' "$zaun"`], {
-      env: { ...process.env, RUNNER_TEMP: dir },
+      env: shellEnv({ RUNNER_TEMP: dir }),
       encoding: 'utf8',
     });
   };
@@ -183,7 +198,7 @@ test('ein zu grosser Diff wird an einer Zeilengrenze gekuerzt, nie mitten in ein
   const kuerze = (diff) => {
     writeFileSync(join(dir, 'diff.patch'), diff);
     const marke = execFileSync('bash', ['-euo', 'pipefail', '-c', `${kuerzung}\nprintf '%s' "$abgeschnitten"`], {
-      env: { ...process.env, RUNNER_TEMP: dir },
+      env: shellEnv({ RUNNER_TEMP: dir }),
       encoding: 'utf8',
     });
     return { marke, rest: readFileSync(join(dir, 'diff.patch')) };
@@ -224,7 +239,7 @@ test('gepostet wird nur eine vollstaendige Antwort (finish_reason stop)', (t) =>
   const laeuft = (grund, content) => {
     writeFileSync(join(dir, 'antwort.json'), JSON.stringify({ choices: [{ finish_reason: grund, message: { content } }] }));
     try {
-      execFileSync('bash', ['-euo', 'pipefail', '-c', pruefung], { env: { ...process.env, RUNNER_TEMP: dir }, stdio: 'ignore' });
+      execFileSync('bash', ['-euo', 'pipefail', '-c', pruefung], { env: shellEnv({ RUNNER_TEMP: dir }), stdio: 'ignore' });
       return true;
     } catch {
       return false;
@@ -270,7 +285,7 @@ test('die Antwort kommt gestreamt, eine lange Denkphase laeuft nicht ins Zeitlim
     writeFileSync(join(dir, 'antwort.sse'), zeilen.join('\n'));
     try {
       return execFileSync('bash', ['-euo', 'pipefail', '-c', `${stream}\n${pruefung}\nprintf '%s' "$text"`], {
-        env: { ...process.env, RUNNER_TEMP: dir }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        env: shellEnv({ RUNNER_TEMP: dir }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch {
       return null;

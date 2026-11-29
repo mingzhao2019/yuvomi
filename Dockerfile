@@ -61,8 +61,8 @@ FROM node:24-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf
 # Basis-Image setpriv nicht mehr mitbringt, bricht der Build hier ab statt erst
 # der Start des Containers.
 RUN apt-get update && apt-get install -y python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && setpriv --version
+    && rm -rf /var/lib/apt/lists/*
+RUN setpriv --version
 
 WORKDIR /app
 

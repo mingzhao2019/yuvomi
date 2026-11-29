@@ -9,6 +9,7 @@
  */
 import { createLogger } from '../logger.js';
 import * as dbModule from '../db.js';
+import { withTx } from '../db/tx.ts';
 import { runExternalJob } from '../utils/restore-state.js';
 import {
   ensureAccessToken,
@@ -835,7 +836,7 @@ async function refreshTaskLists(account, { database, fetchImpl = fetch, accessTo
   const token = accessToken || await ensureAccessToken(account, fetchImpl, activeDb);
   const { values } = await fetchRemoteLists(token, fetchImpl);
   const ownerId = accountOwner(activeDb, account);
-  const rows = activeDb.transaction(() => upsertRemoteLists(activeDb, account.id, values, ownerId))();
+  const rows = withTx(activeDb, () => upsertRemoteLists(activeDb, account.id, values, ownerId));
   return { rows, remoteIds: new Set(values.map((list) => String(list.id))) };
 }
 
@@ -904,7 +905,7 @@ export function setTaskListSelection(accountId, listIds, { database, transaction
          AND external_list_id IN (${ids.map(() => '?').join(', ')})
     `).run(MICROSOFT_TODO_PROVIDER, accountId, ...ids);
   };
-  if (transactional) activeDb.transaction(apply)();
+  if (transactional) withTx(activeDb, apply);
   else apply();
   return { success: true };
 }
@@ -1447,7 +1448,7 @@ async function applyTaskDeltaRound({
   const completedFullResync = startFresh || changes.fullResync;
   const syncedAt = nowIso();
   const nextLastFullSync = completedFullResync ? syncedAt : lastFullSync;
-  const counts = database.transaction(() => {
+  const counts = withTx(database, () => {
     const applied = applyRemoteTasks(database, account, list, changes, timeZone, {
       preserveTaskIds,
     });
@@ -1463,7 +1464,7 @@ async function applyTaskDeltaRound({
       list.id,
     );
     return applied;
-  })();
+  });
   return {
     ...counts,
     cursor: changes.deltaLink,
@@ -1636,7 +1637,7 @@ async function syncInternal(options = {}) {
                 safeError(lastRefillError),
               );
             } else if (observedCompletionIds.size) {
-              activeDb.transaction(() => {
+              withTx(activeDb, () => {
                 for (const intent of completionIntents) {
                   if (!observedCompletionIds.has(intent.completionId)) continue;
                   clearMicrosoftTodoCompletionIntent(
@@ -1645,7 +1646,7 @@ async function syncInternal(options = {}) {
                     intent.completionId,
                   );
                 }
-              })();
+              });
             }
             for (const intent of completionIntents) {
               if (observedCompletionIds.has(intent.completionId)) continue;

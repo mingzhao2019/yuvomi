@@ -230,6 +230,17 @@ const INTENTIONALLY_NOT_IN_INSTALLER = {
     'Notfallschalter, keine Installationsentscheidung: laesst eine aeltere App auf einer '
     + 'neueren Datenbank starten, obwohl das dabei Geschriebene beim naechsten Update verloren '
     + 'gehen kann. Im Wizard waere er eine Einladung, ihn vorsorglich zu setzen.',
+
+  // Native CalDAV runs the embedded Radicale adapter as an optional service.
+  // These values are advanced/manual operations settings, not first-install
+  // questions; the public enable switch also exists in the admin UI.
+  CALDAV_SERVER_ENABLED: 'Native CalDAV is enabled from the admin settings; the env switch is an advanced deployment override.',
+  YUVOMI_CALDAV_PYTHON: 'Advanced path override for the embedded Radicale Python runtime; production images provide the default path.',
+  PYTHONPATH: 'Advanced Python module-path override for the embedded Radicale runtime, maintained by the operator.',
+  CALDAV_RADICALE_LOG_LEVEL: 'Advanced logging detail for the embedded Radicale process, not an installation decision.',
+  CALDAV_RADICALE_BACKTRACE: 'Advanced Radicale debug backtraces, disabled by default and not an installation decision.',
+  YUVOMI_CALDAV_INTERNAL_SECRET: 'Generated per-process boundary secret for the embedded CalDAV adapter; never supplied by the installer.',
+  YUVOMI_CALDAV_INTERNAL_URL: 'Generated loopback endpoint for the embedded CalDAV adapter; never supplied by the installer.',
 };
 
 /** Alle in .env.example dokumentierten Variablennamen, auch die auskommentierten. */

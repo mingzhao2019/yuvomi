@@ -343,6 +343,7 @@ test('beim Deaktivieren enden alle Abo-Adressen, auch neue', () => {
 const SECRET_COLUMNS = {
   'local_calendars.feed_token': 'household: the calendar belongs to the household; its feed stays when its creator leaves and can be revoked or rotated by an admin',
   'users.password_hash': 'kept: nur POST /auth/login (canSignIn) und PATCH /auth/me/password (requireAuth) lesen ihn',
+  'caldav_server_credentials.password_hash': 'ended: native CalDAV app passwords are revoked when their owning account is deactivated',
   'users.oidc_sub': 'kept: der SSO-Rueckweg muss das Konto finden, um es abzuweisen statt ein neues anzulegen',
   'users.calendar_feed_token': 'ended: auf NULL gesetzt',
   'users.birthday_feed_token': 'ended: cleared on account deactivation; birthday exports use active-account token lookup',
@@ -453,6 +454,9 @@ const COLUMN_HOMES = new Map([
   ['server/services/user-removal.js', null],
   // Die Migrationen, eine Datei je Version: zaehlen als EIN Zuhause.
   ['server/migrations/', null],
+  // Die reduzierte Schema-Kopie enthält dieselbe users-Erweiterung für
+  // Suites, die ohne den normalen Migrationslauf starten.
+  ['server/db-schema-test.js', 1],
   // publicUser(): `deactivated_at: row.deactivated_at ?? null` - das Feld der Antwort.
   ['server/auth.js', 2],
   // Die Beschreibung desselben Felds an GET /auth/users.

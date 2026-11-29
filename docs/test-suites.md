@@ -4,7 +4,20 @@ Vollständige, annotierte Liste aller `npm run test:*`-Suiten - welche Suite dec
 
 Testinfrastruktur: echtes SQLite, im Speicher oder als Temp-Datei aus `freshTestDbPath()`, Node >= 24.12 (`engines` in `package.json`). Vorher muss nur der Build laufen (`npm run build`, Phase 1a Abschnitt D): `npm test` und `npm run test-parallel` bauen ihn selbst (`pretest`, `pretest-parallel`), eine einzelne Suite, die `dist/` liest oder den Server startet, meldet ohne ihn `zuerst npm run build`. Suiten, die Routen über HTTP prüfen, starten ihren eigenen Express-Server auf einem freien lokalen Port und rufen ihn per `fetch()` auf. Netz nur über Loopback.
 
-Neue Suite - drei Schritte, alle drei Pflicht: (1) `test/test-[module].js` anlegen, (2) `test:[module]`-Skript in `package.json` eintragen, (3) das Skript in die `test`-Kette (`package.json`, Script `test`) einhängen - sonst läuft die Suite weder unter `npm test` noch in CI. Genau so sind fünf Suiten monatelang CI-blind geblieben. Ausnahme: eine Suite, die `puppeteer` oder `test/document-guards-harness.js` importiert, hängt in Schritt 3 statt an `test` am Script `test:document-guards` - `npm run test:suite-chain` weist sie in der `test`-Kette ab. Imports von App-Code (`server/`, `public/`, `tools/`) und Root-Dateien via `../`. Braucht eine Suite Umgebungsvariablen, setzt ihr Script sie ueber den Starter: `node scripts/with-env.mjs DB_PATH=:memory: node --test test/test-x.js` statt `DB_PATH=:memory: node ...` - npm faehrt Scripts unter Windows durch `cmd.exe`, und das kennt keine Praefixe (`npm run test:with-env`).
+Neue Suite - drei Schritte, alle drei Pflicht: (1) `test/test-[module].js` anlegen, (2) `test:[module]`-Skript in `package.json` eintragen, (3) das Skript in die `test`-Kette (`package.json`, Script `test`) einhängen - sonst läuft die Suite weder unter `npm test` noch in CI. Genau so sind fünf Suiten monatelang CI-blind geblieben. Ausnahme: eine Suite, die `puppeteer` oder `test/document-guards-harness.js` importiert, hängt in Schritt 3 statt an `test` am Script `test:document-guards` - `npm run test:suite-chain` weist sie in der `test`-Kette ab. Die isolierten CalDAV-Server-Suiten laufen als `pretest`-Lebenszyklus direkt vor der übrigen `npm test`-Kette. Imports von App-Code (`server/`, `public/`, `tools/`) und Root-Dateien via `../`. Braucht eine Suite Umgebungsvariablen, setzt ihr Script sie ueber den Starter: `node scripts/with-env.mjs DB_PATH=:memory: node --test test/test-x.js` statt `DB_PATH=:memory: node ...` - npm faehrt Scripts unter Windows durch `cmd.exe`, und das kennt keine Praefixe (`npm run test:with-env`).
+
+```bash
+npm run test:caldav-server       # 原生 CalDAV/CardDAV/VTODO 服务端的集合、认证、读写和隔离
+npm run test:caldav-server-http  # 服务端 HTTP 适配、健康检查与 Radicale 不可用时的降级
+npm run test:calendar-event-reminders # 日历事件提醒的创建、更新、删除与事务边界
+npm run test:inventory-asset-visibility # Inventory 资产可见性与权限过滤
+npm run test:inventory-image-search # Inventory 图片搜索与结果权限
+npm run test:page-search          # 页面搜索索引、权限和结果渲染
+npm run test:lunar                # 农历日期转换与日历显示边界
+npm run test:message-pusher       # 消息推送配置、发送和失败处理
+npm run test:microsoft-todo       # Microsoft To Do 同步与任务映射
+npm run test:calendar-toolbar-browser # 日历工具栏在真实浏览器中的交互
+```
 
 ## Fasten: Journal, Auswertung, Erinnerungen und Dashboard
 

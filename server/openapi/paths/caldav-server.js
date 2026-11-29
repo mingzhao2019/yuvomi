@@ -99,7 +99,7 @@ export function caldavServerPaths() {
         tag: 'CalDAV Server',
         params: [stringPathParam('href', 'Client-facing collection path segment.')],
         stateChanging: true,
-        requestBody: jsonBody(null, 'Optional body: { component?: "VEVENT"|"VTODO" } to guard against a stale collection inventory.'),
+        requestBody: { ...jsonBody(null, 'Optional body: { component?: "VEVENT"|"VTODO" } to guard against a stale collection inventory.'), required: false },
         responses: {
           200: { description: 'Collection deleted' },
           400: { $ref: '#/components/responses/BadRequest' },
@@ -142,7 +142,7 @@ export function caldavServerPaths() {
         summary: 'Create a native CalDAV app password',
         tag: 'CalDAV Server',
         stateChanging: true,
-        requestBody: jsonBody(null, 'Optional body: { name: string }. The generated username and password are returned once; store the password in the native client immediately.'),
+        requestBody: { ...jsonBody(null, 'Optional body: { name: string }. The generated username and password are returned once; store the password in the native client immediately.'), required: false },
         responses: {
           201: { description: 'CalDAV app password created' },
           401: { $ref: '#/components/responses/Unauthorized' },

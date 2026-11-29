@@ -29,7 +29,10 @@
  *          local-calendars, feed, sync-targets, subscriptions; and the
  *          dashboard) and 10b (the provider routes under
  *          server/routes/calendar/: google, apple, caldav, outlook) and 11a
- *          (tasks) and 11b (preferences, push).
+ *          (tasks) and 11b (preferences, push). Native CalDAV management is
+ *          also migrated as a public API; its loopback adapter remains on
+ *          NOT_MIGRATED because it is an internal Radicale protocol, not a
+ *          public OpenAPI operation.
  *
  *          Beside server/routes the guard reads server/auth.js (EXTRA_FILES):
  *          the auth router, with the routes its builders (buildResetRoutes,
@@ -47,8 +50,8 @@
  *          End state since group 13 (a): the birthday feed administration
  *          (server/routes/birthday-feed.js) and the six ICS feeds, moved out
  *          of server/index.js into server/routes/ics-feeds.js, carry it too;
- *          NOT_MIGRATED is empty and stays as a ratchet for a route file that
- *          a later PR adds without the check. Two more checks keep a route
+ *          NOT_MIGRATED stays a ratchet for a route file that a later PR adds
+ *          without the check. Two more checks keep a route
  *          from hiding where the stack walk above does not look:
  *            - every `Router()` under server/ stands in a file the guard reads
  *              (server/routes/**, EXTRA_FILES) or on ROUTER_OUTSIDE with a
@@ -94,7 +97,7 @@ const PARTIAL = {};
  * entry; it stays as a ratchet - a new route file goes straight to MIGRATED.
  * @type {string[]}
  */
-const NOT_MIGRATED = [];
+const NOT_MIGRATED = ['server/routes/caldav-server.js'];
 
 /**
  * Files under server/ with a `Router()` that the guard does not read, each
@@ -160,6 +163,7 @@ const MIGRATED = [
   'server/routes/calendar/outlook.js',
   'server/routes/tasks.js',
   'server/routes/preferences.js', 'server/routes/push.js',
+  'server/routes/caldav-server-management.js',
   'server/auth.js',
   'server/routes/birthday-feed.js', 'server/routes/ics-feeds.js',
 ];

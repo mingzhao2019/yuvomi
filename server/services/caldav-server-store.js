@@ -9,6 +9,7 @@
 
 import { createHash } from 'node:crypto';
 import * as db from '../db.js';
+import { withTx } from '../db/tx.ts';
 import {
   localCalendarIdSql,
   ensureDefaultCalendar,
@@ -1158,7 +1159,7 @@ function snapshotCollection(database, userId, key, { clientProfile = null } = {}
   if (key === 'tasks:local') reconcileTaskRelations(database);
   const sources = sourceRows(database, userId, key);
   const activeHrefs = new Set(sources.map((source) => source.href));
-  const objects = database.transaction(() => {
+  const objects = withTx(database, () => {
     const result = sources.map((source) => upsertSnapshot(
       database,
       key,
@@ -1189,7 +1190,7 @@ function snapshotCollection(database, userId, key, { clientProfile = null } = {}
       journal(database, key, row.href, 'delete', null);
     }
     return result;
-  })();
+  });
   return { info, objects };
 }
 
@@ -1833,7 +1834,7 @@ export function replaceCollectionAccessByHref(userId, href, grants, component = 
     }
   }
 
-  database.transaction(() => {
+  withTx(database, () => {
     database.prepare(
       'DELETE FROM caldav_server_collection_access WHERE collection_id = ?',
     ).run(path.id);
@@ -1856,7 +1857,7 @@ export function replaceCollectionAccessByHref(userId, href, grants, component = 
         grants: normalized.map((grant) => ({ user_id: grant.userId, access: grant.access })),
       },
     });
-  })();
+  });
 
   return collectionAccessPayload(database, info, path);
 }
@@ -1900,7 +1901,7 @@ export function createCollection(userId, principal, path, props = {}, { clientPr
     throw new CaldavStoreError(400, displayName.error, 'caldav_display_name_invalid');
   }
 
-  const result = database.transaction(() => {
+  const result = withTx(database, () => {
     if (uniqueComponents[0] === 'VEVENT') {
       const colorCandidate = props['ICAL:calendar-color'] || '#007AFF';
       const color = validateCaldavCalendarColor(colorCandidate);
@@ -1950,7 +1951,7 @@ export function createCollection(userId, principal, path, props = {}, { clientPr
       details: { display_name: info.displayName, color: null },
     });
     return info;
-  })();
+  });
   return { info: result };
 }
 
@@ -2094,7 +2095,7 @@ export function writeObject(userId, key, rawInput, {
   const taskParentId = todo
     ? resolveTaskParentId(database, userId, todo, existing?.entity_id)
     : null;
-  const result = database.transaction(() => {
+  const result = withTx(database, () => {
     let row;
     let entityType;
     let entityId;
@@ -2224,7 +2225,7 @@ export function writeObject(userId, key, rawInput, {
       entity_type: entityType,
       entity_id: entityId,
     };
-  })();
+  });
   return { info, object: result };
 }
 
@@ -2315,7 +2316,7 @@ export function moveObject(
     assertWritableOwner(database, userId, target.entity_type, target.entity_id, targetInfo);
   }
 
-  const result = database.transaction(() => {
+  const result = withTx(database, () => {
     if (target && (target.entity_type !== source.entity_type
         || Number(target.entity_id) !== Number(source.entity_id))) {
       database.prepare(
@@ -2382,7 +2383,7 @@ export function moveObject(
       entity_type: source.entity_type,
       entity_id: source.entity_id,
     };
-  })();
+  });
 
   return { info: targetInfo, object: result };
 }
@@ -2393,7 +2394,7 @@ export function deleteObject(userId, key, href, { ifMatch = null, clientProfile 
   const existing = found.object;
   assertCollectionWritable(database, userId, found.info);
   ensureIfMatch(existing, ifMatch, null);
-  database.transaction(() => {
+  withTx(database, () => {
     assertWritableOwner(database, userId, existing.entity_type, existing.entity_id, found.info);
     database.prepare(
       `DELETE FROM ${existing.entity_type === 'event' ? 'calendar_events' : 'tasks'} WHERE id = ?`
@@ -2402,7 +2403,7 @@ export function deleteObject(userId, key, href, { ifMatch = null, clientProfile 
       'DELETE FROM caldav_server_objects WHERE collection_key = ? AND href = ?'
     ).run(key, existing.href);
     journal(database, key, existing.href, 'delete', null);
-  })();
+  });
   return { href: existing.href };
 }
 
@@ -2959,7 +2960,7 @@ export function deleteCollection(userId, key, { clientProfile = null } = {}) {
     created_by: info.createdBy == null ? null : Number(info.createdBy),
     created_via: path?.created_via ?? 'application',
   };
-  return database.transaction(() => {
+  return withTx(database, () => {
     if (calendarId) {
       const calendar = database.prepare(
         'SELECT id, is_default FROM local_calendars WHERE id = ?'
@@ -3022,7 +3023,7 @@ export function deleteCollection(userId, key, { clientProfile = null } = {}) {
     }
 
     throw new CaldavStoreError(400, 'This CalDAV collection cannot be deleted.', 'caldav_collection_protected');
-  })();
+  });
 }
 
 export {

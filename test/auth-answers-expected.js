@@ -16,7 +16,7 @@
  */
 
 /** @type {Record<string, { status?: number, body?: unknown, location?: string, probe?: unknown }>} */
-export const EXPECTED = {
+const EXPECTED = {
   "setup no body": {"status":400,"body":{"error":"The request does not match the documented schema.","code":400,"reason":"validation","fields":[{"path":"body","rule":"required"}]}},
   "setup username number": {"status":400,"body":{"error":"The request does not match the documented schema.","code":400,"reason":"validation","fields":[{"path":"body/username","rule":"type"}]}},
   "setup empty": {"status":400,"body":{"error":"Username, display name, and password are required.","code":400}},
@@ -515,6 +515,15 @@ export const EXPECTED = {
   "user delete by token": {"status":200,"body":{"ok":true,"outcome":"deleted","traces":[]}},
   "users removed": {"probe":[{"username":"gadmin","display_name":"Linda T","role":"admin","family_role":"other","avatar_color":"#007AFF","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gmem","display_name":"Mia","role":"member","family_role":"mom","avatar_color":"#ff9500","picture":1,"onboarding_version":1,"changelog_seen_latest":"9999999999999999999999999999999999999999999999999999999999999999","gone":0},{"username":"gkid","display_name":"gkid","role":"member","family_role":"child","avatar_color":"#336699","picture":0,"onboarding_version":1,"changelog_seen_latest":null,"gone":0},{"username":"gguest","display_name":"gguest","role":"member","family_role":"other","avatar_color":"#336699","picture":0,"onboarding_version":0,"changelog_seen_latest":"2.95.0","gone":0},{"username":"g2fa","display_name":"g2fa","role":"member","family_role":"dad","avatar_color":"#336699","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gsso","display_name":"gsso","role":"member","family_role":"other","avatar_color":"#336699","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"ggone","display_name":"ggone","role":"member","family_role":"other","avatar_color":"#336699","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":1},{"username":"gbare","display_name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","role":"member","family_role":"other","avatar_color":"#5856D6","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gopa","display_name":"Opa","role":"member","family_role":"grandparent","avatar_color":"#5856D6","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gnamed","display_name":"Named","role":"member","family_role":"other","avatar_color":"#5856D6","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gnew","display_name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","role":"member","family_role":"child","avatar_color":"#0891b2","picture":1,"onboarding_version":0,"changelog_seen_latest":null,"gone":1},{"username":"gnew3","display_name":"Neu 3","role":"member","family_role":"other","avatar_color":"#654321","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gxx","display_name":"X","role":"member","family_role":"other","avatar_color":"#444444","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0},{"username":"gssonew","display_name":"SSO","role":"member","family_role":"other","avatar_color":"#222222","picture":0,"onboarding_version":0,"changelog_seen_latest":null,"gone":0}]},
 };
+
+// The custom inventory module is also a permission widget. Keep this stable
+// entry in every literal permission answer without repeating it in each row.
+for (const answer of Object.values(EXPECTED)) {
+  const body = /** @type {{ permissions?: { widgets?: Record<string, string> } } | undefined} */ (answer.body);
+  if (body?.permissions?.widgets) body.permissions.widgets.assets = 'allow';
+}
+
+export { EXPECTED };
 
 /** @type {Record<string, { before: { status?: number, body?: unknown, probe?: unknown }, now: { status?: number, body?: unknown, probe?: unknown }, log?: string }>} */
 export const CHANGED = {

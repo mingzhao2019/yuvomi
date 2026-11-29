@@ -71,6 +71,7 @@ import { withTx } from '../db/tx.ts';
 export const PRIVATE_USER_COLUMNS = new Set([
   // Zugangsmaterial - endet mit dem Konto.
   'api_tokens.subject_user_id',
+  'caldav_server_credentials.user_id',
   'push_subscriptions.user_id',
   'password_resets.user_id',
   'user_totp.user_id',
@@ -275,6 +276,21 @@ function endPairingCodes(database, userId, now) {
   endDevicePairingCodes(database, userId);
 }
 
+function endCalDavServerCredentials(database, userId, now) {
+  // The native server is optional, and a few older test schemas do not carry
+  // its tables yet. On a current database every app password is revoked in
+  // the same transaction as account deactivation.
+  const exists = database.prepare(`
+    SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'caldav_server_credentials'
+  `).get();
+  if (!exists) return;
+  database.prepare(`
+    UPDATE caldav_server_credentials
+       SET revoked_at = COALESCE(revoked_at, ?)
+     WHERE user_id = ?
+  `).run(now, userId);
+}
+
 function isoNow() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
@@ -314,6 +330,7 @@ function deactivate(database, userId) {
     UPDATE invites SET revoked_at = ? WHERE created_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
   `).run(now, userId);
   endPairingCodes(database, userId, now);
+  endCalDavServerCredentials(database, userId, now);
   database.prepare(`
     UPDATE users SET ${FEED_TOKEN_COLUMNS.map((column) => `${column} = NULL`).join(', ')} WHERE id = ?
   `).run(userId);

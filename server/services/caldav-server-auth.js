@@ -77,7 +77,7 @@ export async function authenticateCaldavRequest(req, { touch = true } = {}) {
 
   const row = database.prepare(`
     SELECT c.*, u.username AS account_username, u.display_name, u.role,
-           u.avatar_color, u.deactivated_at
+           u.avatar_color
       FROM caldav_server_credentials c
       JOIN users u ON u.id = c.user_id
      WHERE c.username = ? AND ${activeAccountSql('u')}

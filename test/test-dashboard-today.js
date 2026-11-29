@@ -350,7 +350,7 @@ test('#1569: die Uebersicht liefert archivierte Termine mit persoenlichem Status
     VALUES (?, 'single', ?)
   `).run(eventId, ADMIN);
 
-  const { upcomingEvents } = await getJson('/');
+  const { upcomingEvents } = await getJson('/api/v1/dashboard/');
   const event = upcomingEvents.find((item) => Number(item.id) === eventId);
   assert.equal(event?.completed, true, 'GET /dashboard muss den persoenlichen Archivstatus mitliefern');
   assert.match(dash.renderUpcomingEvents(upcomingEvents, { now: new Date() }), /event-item--done/,

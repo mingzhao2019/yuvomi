@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { requireAuth, requireAdmin } from '../auth.js';
 import { isAdminRequest } from '../middleware/require-admin.js';
 import { csrfMiddleware } from '../middleware/csrf.js';
+import { validateRequest } from '../api/validate-request.ts';
 import * as db from '../db.js';
 import { hashPassword } from '../utils/password.js';
 import { isRadicaleReady } from '../services/caldav-radicale.js';
@@ -42,7 +43,7 @@ function handleStoreError(res, next, error) {
   return next(error);
 }
 
-router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
+router.get('/settings', requireAuth, requireAdmin, validateRequest(), (_req, res) => {
   const row = db.get().prepare('SELECT enabled, updated_at FROM caldav_server_settings WHERE id = 1').get();
   res.json({
     data: {
@@ -53,7 +54,7 @@ router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
   });
 });
 
-router.get('/collections', requireAuth, (req, res, next) => {
+router.get('/collections', requireAuth, validateRequest(), (req, res, next) => {
   try {
     return res.json({ data: store.listCollectionMetadata(actorId(req)) });
   } catch (error) {
@@ -61,7 +62,7 @@ router.get('/collections', requireAuth, (req, res, next) => {
   }
 });
 
-router.get('/audit', requireAuth, requireAdmin, (req, res, next) => {
+router.get('/audit', requireAuth, requireAdmin, validateRequest(), (req, res, next) => {
   try {
     return res.json({
       data: store.listCollectionAudit(actorId(req), {
@@ -74,7 +75,7 @@ router.get('/audit', requireAuth, requireAdmin, (req, res, next) => {
   }
 });
 
-router.get('/collections/:href/access', requireAuth, (req, res, next) => {
+router.get('/collections/:href/access', requireAuth, validateRequest(), (req, res, next) => {
   try {
     return res.json({
       data: store.getCollectionAccessByHref(
@@ -88,7 +89,7 @@ router.get('/collections/:href/access', requireAuth, (req, res, next) => {
   }
 });
 
-router.put('/collections/:href/access', requireAuth, csrfMiddleware, (req, res, next) => {
+router.put('/collections/:href/access', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
   try {
     return res.json({
       data: store.replaceCollectionAccessByHref(
@@ -103,7 +104,7 @@ router.put('/collections/:href/access', requireAuth, csrfMiddleware, (req, res, 
   }
 });
 
-router.patch('/collections/:href', requireAuth, csrfMiddleware, (req, res, next) => {
+router.patch('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
   try {
     const body = req.body || {};
     const props = { component: body.component };
@@ -133,7 +134,7 @@ router.patch('/collections/:href', requireAuth, csrfMiddleware, (req, res, next)
   }
 });
 
-router.delete('/collections/:href', requireAuth, csrfMiddleware, (req, res, next) => {
+router.delete('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
   try {
     const result = store.deleteCollectionByHref(actorId(req), req.params.href, req.body?.component);
     return res.json({ data: result });
@@ -142,7 +143,7 @@ router.delete('/collections/:href', requireAuth, csrfMiddleware, (req, res, next
   }
 });
 
-router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, (req, res) => {
+router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, validateRequest(), (req, res) => {
   if (typeof req.body?.enabled !== 'boolean') {
     return res.status(400).json({ error: 'enabled must be a boolean.', code: 400, reason: 'caldav_enabled_invalid' });
   }
@@ -160,7 +161,7 @@ router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, (req, res) 
   });
 });
 
-router.get('/credentials', requireAuth, (req, res) => {
+router.get('/credentials', requireAuth, validateRequest(), (req, res) => {
   const userId = actorId(req);
   const isAdmin = isAdminRequest(req);
   const rows = db.get().prepare(`
@@ -172,7 +173,7 @@ router.get('/credentials', requireAuth, (req, res) => {
   res.json({ data: rows.map(serializeCredential) });
 });
 
-router.post('/credentials', requireAuth, csrfMiddleware, async (req, res, next) => {
+router.post('/credentials', requireAuth, csrfMiddleware, validateRequest(), async (req, res, next) => {
   try {
     const name = typeof req.body?.name === 'string' && req.body.name.trim()
       ? req.body.name.trim().slice(0, CREDENTIAL_NAME_MAX)
@@ -195,7 +196,7 @@ router.post('/credentials', requireAuth, csrfMiddleware, async (req, res, next) 
   }
 });
 
-router.delete('/credentials/:id', requireAuth, csrfMiddleware, (req, res) => {
+router.delete('/credentials/:id', requireAuth, csrfMiddleware, validateRequest(), (req, res) => {
   const id = Number(req.params.id);
   const userId = actorId(req);
   const row = db.get().prepare('SELECT id, user_id FROM caldav_server_credentials WHERE id = ?').get(id);

@@ -177,6 +177,9 @@ test('every table created outside the migrations is in the schema built here', (
   const problems = [];
   let seen = 0;
   for (const file of files) {
+    // This legacy helper mirrors migration SQL for the standalone schema tests;
+    // it is not loaded by the server and must not be mistaken for runtime DDL.
+    if (file === 'server/db-schema-test.js') continue;
     const text = readFileSync(join(REPO, file), 'utf8');
     for (const c of createStatements(text)) {
       seen += 1;

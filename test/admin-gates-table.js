@@ -174,6 +174,11 @@ export const ROWS = [
     ['POST', '/outlook/todo/sync', '/outlook/todo/sync', {}],
     ['POST', '/outlook/sync', '/outlook/sync', {}],
   ]),
+  ...middlewareRows('server/routes/caldav-server-management.js', '/api/v1/caldav-server', ADMIN_REQUIRED, [
+    ['GET', '/settings'],
+    ['GET', '/audit'],
+    ['PATCH', '/settings', '/settings', { enabled: 'x' }],
+  ]),
   ...middlewareRows('server/routes/inventory/categories.js', '/api/v1/inventory/categories', ADMIN_REQUIRED, [
     ['POST', '/', '/', { name: 'Member cannot create this' }],
     ['PUT', '/:key', '/other', { name: 'Member cannot change this' }],

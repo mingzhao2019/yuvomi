@@ -109,8 +109,8 @@ function insertAfter(object, key, extra) {
 }
 
 /** Die Antwort von GET (`withWeatherSource`) und PUT. */
-function settingsAnswer(database, userId, { withWeatherSource = false } = {}) {
-  const settings = withVisibleNoteCategories(readSettings(database, userId), database, userId);
+function settingsAnswer(database, userId, { withWeatherSource = false, role = null } = {}) {
+  const settings = withVisibleNoteCategories(readSettings(database, userId, role), database, userId);
   return withWeatherSource
     ? insertAfter(settings, 'weather_user', { weather_source: householdWeatherSource(settings) })
     : settings;
@@ -143,7 +143,7 @@ function sendRefusal(req, res, refusal) {
 // --------------------------------------------------------
 
 router.get('/', validateRequest(), (req, res) => {
-  const data = settingsAnswer(db.get(), req.authUserId, { withWeatherSource: true });
+  const data = settingsAnswer(db.get(), req.authUserId, { withWeatherSource: true, role: req.authRole });
   // A derived flag (#1766): true when Immich is configured and, for a
   // paired display, when an admin has switched the screensaver on for it.
   data.screensaver_enabled = isScreensaverEnabled() && (req.authMethod !== 'display' || req.displayShowsScreensaver === true);
@@ -245,8 +245,17 @@ router.put('/', validateRequest(), (req, res) => {
 // GET /api/v1/preferences/holidays/countries
 router.get('/holidays/countries', validateRequest(), async (_req, res) => {
   try {
-    const countries = await holidays.getCountries();
-    res.json({ data: countries });
+    const catalog = await holidays.getCountryCatalog();
+    const configured = readSetting(db.get(), 'holiday_country');
+    const countries = catalog.countries.slice();
+    // Keep a previously selected provider country visible while the catalog
+    // request is incomplete; otherwise a transient outage can make the
+    // current setting appear invalid and force an accidental change.
+    if (catalog.partial && configured && !countries.some((country) => country.isoCode === configured)) {
+      countries.push({ isoCode: configured, name: configured });
+      countries.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    res.json({ data: countries, partial: catalog.partial });
   } catch (err) {
     log.error('GET /holidays/countries', err);
     res.status(502).json({ error: 'The country list could not be loaded.', code: 502 });

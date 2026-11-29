@@ -11752,7 +11752,7 @@ test('split activity feed translates every type the backend writes', () => {
     // Migrationen sind, sagt server/migrations/index.ts (die Laufliste).
     ...(() => {
       const index = read('../server/migrations/index.ts');
-      const files = [...index.matchAll(/^import m\d{4} from '\.\/(\d{4}\.ts)';$/gm)].map((m) => m[1]);
+      const files = [...index.matchAll(/^import m\d{4} from ["']\.\/(\d{4}\.ts)["'];$/gm)].map((m) => m[1]);
       assert.ok(files.length >= 284, `server/migrations/index.ts nennt nur ${files.length} Migrationen - Leser passt nicht mehr`);
       const writers = {};
       for (const file of files) {

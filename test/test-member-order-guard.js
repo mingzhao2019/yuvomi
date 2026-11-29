@@ -49,6 +49,10 @@ const ALLOWED = {
     count: 1,
     reason: 'Inventory assigned_users belong to one asset record; the existing saved assignment order is intentionally preserved, as with other people stored on a single record.',
   },
+  'server/services/caldav-server-store.js': {
+    count: 1,
+    reason: 'CalDAV collection access is an administrative grant list; stable display-name ordering keeps permissions understandable without changing household member order.',
+  },
 };
 
 function sourceFiles(dir) {

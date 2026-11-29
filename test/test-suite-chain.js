@@ -26,10 +26,13 @@ const customChains = [
   pkg.scripts['pretest:custom'],
   pkg.scripts['posttest:custom'],
 ].filter(Boolean);
+const lifecycleChains = [pkg.scripts.pretest, pkg.scripts.posttest].filter(Boolean);
 // custom 保留一条包含定制模块测试的独立链；上游的根 test 链和并行
 // test-chain 是两种互斥执行方式，分别检查每条根链内部不重复。npm 会自动
 // 执行 custom 的 pre/test/post 生命周期，因此它们作为实际附加链单独计数。
-const testChains = [...rootChains, ...customChains];
+// CalDAV 服务端的启动/HTTP 探针属于 npm test 的 pretest 生命周期，因而也
+// 需要纳入“确实执行”的覆盖检查，但不能加入 rootChains 的逐项一次性计数。
+const testChains = [...rootChains, ...customChains, ...lifecycleChains];
 
 test('fasting slices execute each owned suite exactly once', () => {
   for (const [script, file] of [
@@ -96,6 +99,7 @@ const suiteFile = (name) => pkg.scripts[name].match(/test\/[\w.-]+\.js/)?.[0];
  * es hier einmal benannt und nicht in einer Liste, die wachsen könnte.
  */
 const BROWSER_CHAIN = 'test:document-guards';
+const CHAIN_SCRIPTS = new Set([BROWSER_CHAIN, 'test:custom']);
 
 function needsBrowser(name) {
   const file = suiteFile(name);
@@ -141,7 +145,7 @@ test('jedes test:*-Script hängt in genau einer Kette', () => {
   // direktes node-Kommando - dann genügt der Testdatei-Pfad als Nachweis.
   const wrong = [];
   for (const name of suiteScripts) {
-    if (name === BROWSER_CHAIN) continue; // die Kette selbst, siehe oben
+    if (CHAIN_SCRIPTS.has(name)) continue; // die Kette selbst, siehe oben
     const browser = needsBrowser(name);
     const inChain = inAnyChain(name);
     if (browser && inChain) {
@@ -155,7 +159,7 @@ test('jedes test:*-Script hängt in genau einer Kette', () => {
 });
 
 test('die Browser-Suiten laufen unter test:document-guards', () => {
-  const browserSuites = suiteScripts.filter((n) => n !== BROWSER_CHAIN && needsBrowser(n));
+  const browserSuites = suiteScripts.filter((n) => !CHAIN_SCRIPTS.has(n) && needsBrowser(n));
   const entry = pkg.scripts[BROWSER_CHAIN];
   assert.ok(entry, `${BROWSER_CHAIN} fehlt - die Browser-Kette braucht einen Einstieg.`);
 
@@ -587,7 +591,7 @@ const SUITE_DOC = new URL('../docs/test-suites.md', import.meta.url);
 
 test('jede Suite steht in docs/test-suites.md', () => {
   const doc = readFileSync(SUITE_DOC, 'utf8');
-  const undocumented = suiteScripts.filter(
+  const undocumented = suiteScripts.filter((name) => !CHAIN_SCRIPTS.has(name)).filter(
     (name) => !new RegExp(`npm run ${escapeRe(name)}${nameEnd}`).test(doc),
   );
   assert.deepEqual(

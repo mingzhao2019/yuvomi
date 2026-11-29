@@ -2,9 +2,11 @@ import { api } from '/api.js';
 import { t } from '/i18n.js';
 import { esc } from '/utils/html.js';
 import { safeHexColor } from '/utils/color.js';
+import { colorPickerHtml, wireColorPicker } from '/utils/color-picker.js';
 import { confirmModal } from '/components/modal.js';
 import { createRetryState } from '/settings/components.js';
 import { errorSentence, loadErrorSentence } from '/utils/friendly-error.js';
+import { reloadAfterSave } from '/utils/reload-after-save.js';
 
 function showToast(message, tone = 'default') {
   window.yuvomi?.showToast(message, tone);
@@ -18,10 +20,12 @@ function collectionCard(collection) {
   const canManage = collection.can_manage === true;
   const isCalendar = collection.component === 'VEVENT';
   const color = safeHexColor(collection.color, '#8E8E93');
+  const nameId = `native-caldav-name-${encodeURIComponent(String(collection.href))}`;
+  const colorId = `native-caldav-color-${encodeURIComponent(String(collection.href))}`;
   const card = document.createElement('article');
   card.className = 'settings-card';
   card.dataset.collectionHref = collection.href;
-  card.innerHTML = `
+  card.insertAdjacentHTML('beforeend', `
     <div class="settings-card__header">
       <div>
         <h3 class="settings-card__title">${esc(collection.display_name || collection.href)}</h3>
@@ -30,18 +34,32 @@ function collectionCard(collection) {
       <span class="settings-card__status">${esc(String(collection.object_count ?? 0))}</span>
     </div>
     <div class="row-carrier settings-group">
-      <label class="form-label" for="native-caldav-name-${esc(collection.href)}">${esc(t('calendar.localCalendarName'))}</label>
-      <input class="form-input js-native-caldav-name" id="native-caldav-name-${esc(collection.href)}" value="${esc(collection.display_name || '')}" maxlength="80"${canManage ? '' : ' disabled'}>
+      <label class="form-label" for="${esc(nameId)}">${esc(t('calendar.localCalendarName'))}</label>
+      <input class="form-input js-native-caldav-name" id="${esc(nameId)}" value="${esc(collection.display_name || '')}" maxlength="80"${canManage ? '' : ' disabled'}>
       ${isCalendar ? `
-        <label class="form-label" for="native-caldav-color-${esc(collection.href)}">${esc(t('calendar.localCalendarColor'))}</label>
-        <input class="form-input js-native-caldav-color" id="native-caldav-color-${esc(collection.href)}" type="color" value="${esc(color)}"${canManage ? '' : ' disabled'}>` : ''}
+        <label class="form-label" id="${esc(`${colorId}-label`)}">${esc(t('calendar.localCalendarColor'))}</label>
+        ${colorPickerHtml({
+          id: colorId,
+          value: color,
+          labelledBy: `${colorId}-label`,
+          inputClass: 'js-native-caldav-color',
+        })}` : ''}
     </div>
     ${canManage ? `
       <div class="settings-form-actions">
         <button type="button" class="btn btn--secondary js-native-caldav-save">${esc(t('common.save'))}</button>
         ${collection.is_default ? '' : `<button type="button" class="btn btn--danger js-native-caldav-delete">${esc(t('common.delete'))}</button>`}
       </div>` : ''}
-  `;
+  `);
+  if (isCalendar) {
+    wireColorPicker(card);
+    if (!canManage) {
+      card.querySelectorAll('.color-picker__native, .color-swatch').forEach((control) => {
+        control.disabled = true;
+        control.setAttribute('aria-disabled', 'true');
+      });
+    }
+  }
   return card;
 }
 
@@ -72,11 +90,11 @@ async function loadCollections(section) {
 function buildSection() {
   const section = document.createElement('section');
   section.className = 'settings-section';
-  section.innerHTML = `
+  section.insertAdjacentHTML('beforeend', `
     <h2 class="settings-section__title">${esc(t('settings.caldavTitle'))}</h2>
     <p class="settings-card-description">${esc(t('settings.caldavDescription'))}</p>
     <div id="native-caldav-collections" class="settings-sync-accounts"></div>
-  `;
+  `);
   return section;
 }
 
@@ -90,12 +108,16 @@ function bindEvents(section) {
     if (!save && !remove) return;
 
     if (remove) {
-      if (!await confirmModal(t('common.delete'), { danger: true, confirmLabel: t('common.delete') })) return;
+      if (!await confirmModal(t('common.delete'), {
+        danger: true,
+        confirmLabel: t('common.delete'),
+        detail: t('settings.caldavCollectionDeleteDetail'),
+      })) return;
       remove.disabled = true;
       try {
         await api.delete(collectionPath(href));
         showToast(t('calendar.localCalendarDeleted'), 'success');
-        await loadCollections(section);
+        await reloadAfterSave(() => loadCollections(section));
       } catch (error) {
         showToast(errorSentence(error), 'danger');
         remove.disabled = false;
@@ -111,7 +133,7 @@ function bindEvents(section) {
     try {
       await api.patch(collectionPath(href), body);
       showToast(t('calendar.localCalendarSaved'), 'success');
-      await loadCollections(section);
+      await reloadAfterSave(() => loadCollections(section));
     } catch (error) {
       showToast(errorSentence(error), 'danger');
       save.disabled = false;

@@ -346,7 +346,7 @@ test('external_source-Constraint (ungültiger Wert)', () => {
   let threw = false;
   try {
     db.prepare(`INSERT INTO calendar_events (title, start_datetime, external_source, created_by)
-      VALUES ('Test', '2026-03-24', 'outlook', ?)`).run(uid);
+      VALUES ('Test', '2026-03-24', 'not-a-provider', ?)`).run(uid);
   } catch { threw = true; }
   assert(threw, 'Constraint muss verletzt werden');
 });
@@ -7675,4 +7675,3 @@ test('R24 S13: der klebende Wochentitel deckt die Zeitzeile, die unter ihm durch
 // --------------------------------------------------------
 const { failed } = await finish();
 if (failed > 0) process.exit(1);
-

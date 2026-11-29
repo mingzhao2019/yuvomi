@@ -933,7 +933,7 @@ const server = app.listen(PORT, BIND_ADDRESS, () => {
   // CALDAV_SERVER_ENABLED=true deployment switch). A missing Python/Radicale
   // runtime must not make the ordinary Yuvomi app unavailable; DAV then
   // returns a visible 503 until the runtime is repaired.
-  startRadicale({ internalPort: server.address()?.port ?? PORT })
+  runExternalJob(() => startRadicale({ internalPort: server.address()?.port ?? PORT }))
     .catch((err) => logYuvomi.error('Native CalDAV server failed to start:', err.message));
 
   // Ein Sicherheitsschalter, der still nicht greift, ist schlimmer als keiner:

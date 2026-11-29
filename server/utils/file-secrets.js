@@ -37,6 +37,7 @@ export const FILE_SECRET_VARS = Object.freeze([
   'VAPID_PRIVATE_KEY',
   'EMAIL_SMTP_PASS',
   'IMMICH_API_KEY',
+  'YUVOMI_CALDAV_INTERNAL_SECRET',
 ]);
 
 /**

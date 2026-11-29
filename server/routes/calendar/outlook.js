@@ -17,6 +17,7 @@ import * as outlookCalendar from '../../services/outlook-calendar.js';
 import * as microsoftTodo from '../../services/microsoft-todo.js';
 import { requireAdmin } from '../../auth.js';
 import * as db from '../../db.js';
+import { withTx } from '../../db/tx.ts';
 import { remoteFailure } from '../../utils/http.js';
 
 const log = createLogger('Calendar');
@@ -360,13 +361,13 @@ router.put('/outlook/accounts/:id/selections', requireAdmin, validateRequest(), 
     // Both services use the same SQLite connection. Validate all identifiers
     // before changing either table, then commit both selections together.
     const connection = db.get();
-    connection.transaction(() => {
+    withTx(connection, () => {
       outlookCalendar.setCalendarSelection(accountId, calendarIds, connection, { transactional: false });
       microsoftTodo.setTaskListSelection(accountId, todoListIds, {
         database: connection,
         transactional: false,
       });
-    })();
+    });
     res.json({ data: { success: true } });
   } catch (err) {
     log.error('Outlook selection update failed:', err);

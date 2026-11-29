@@ -62,7 +62,7 @@ export function schemaFromDbSource(source) {
  * @param {string} source
  */
 export function schemaFromMigrationIndex(source) {
-  const versions = [...source.matchAll(/^import m(\d{4}) from '\.\/(\d{4})\.ts';$/gm)]
+  const versions = [...source.matchAll(/^import m(\d{4}) from ["']\.\/(\d{4})\.ts["'];$/gm)]
     .filter((m) => m[1] === m[2]).map((m) => Number(m[1]));
   if (versions.length === 0) throw new Error('no migration found in server/migrations/index.ts');
   return Math.max(...versions);

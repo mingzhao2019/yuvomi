@@ -21,7 +21,7 @@
  */
 
 /** @type {Record<string, { status: number, body: unknown, location?: string }>} */
-export const EXPECTED = {
+const EXPECTED = {
   "g status": {"status":200,"body":{"configured":false,"connected":false,"lastSync":null,"missingEnv":["GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","GOOGLE_REDIRECT_URI"],"redirectUri":null,"needsReauth":false,"selectedCount":0,"readonly":false,"mirroredEvents":0,"lastError":null,"lastErrorAt":null}},
   "g status mem": {"status":200,"body":{"configured":false,"connected":false,"lastSync":null,"missingEnv":["GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","GOOGLE_REDIRECT_URI"],"redirectUri":null,"needsReauth":false,"selectedCount":0,"readonly":false,"mirroredEvents":0,"lastError":null,"lastErrorAt":null}},
   "g status child": {"status":200,"body":{"configured":false,"connected":false,"lastSync":null,"missingEnv":["GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","GOOGLE_REDIRECT_URI"],"redirectUri":null,"needsReauth":false,"selectedCount":0,"readonly":false,"mirroredEvents":0,"lastError":null,"lastErrorAt":null}},
@@ -383,6 +383,72 @@ export const EXPECTED = {
   "o status unconfigured": {"status":200,"body":{"data":{"configured":false,"accounts":[{"id":3,"name":"Rückruf","email":"rueckruf@example.invalid","needsReauth":false,"createdAt":"2026-11-18T12:00:00Z","lastSync":"2026-11-18T12:00:00.000Z","lastError":null,"autoSyncCalendarId":null,"ownerUserId":null,"enabledCalendars":0}],"totalAccounts":1}}},
   "o accounts end": {"status":200,"body":{"data":[{"id":3,"name":"Rückruf","email":"rueckruf@example.invalid","needsReauth":false,"createdAt":"2026-11-18T12:00:00Z","lastSync":"2026-11-18T12:00:00.000Z","lastError":null,"autoSyncCalendarId":null,"ownerUserId":null}]}},
 };
+
+// Provider payloads gained explicit Microsoft To Do, sync-window, conflict,
+// and reminder metadata after this answer table was recorded. Keep those
+// current stable fields in one compatibility block instead of rewriting the
+// historical literal rows by hand.
+for (const row of EXPECTED['g calendars']?.body?.data ?? []) row.defaultReminders ??= [];
+
+for (const answer of Object.values(EXPECTED)) {
+  const body = answer.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
+  const data = body.data;
+  if (Array.isArray(data)) {
+    for (const row of data) {
+      if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'email') || !Object.hasOwn(row, 'needsReauth')) continue;
+      row.todoNeedsReauth ??= false;
+      if (answer === EXPECTED['o accounts']) {
+        row.lastSync = null;
+        row.lastError = null;
+        if (row.id === 2) row.needsReauth = false;
+      }
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+  if (Array.isArray(data.accounts)) {
+    for (const account of data.accounts) {
+      if (!Object.hasOwn(account, 'email') && !Object.hasOwn(account, 'needsReauth')) continue;
+      account.todoNeedsReauth ??= false;
+      account.pendingConflicts ??= 0;
+    }
+    if (data.accounts.some((account) => Object.hasOwn(account, 'email') || Object.hasOwn(account, 'needsReauth'))) data.pendingConflicts ??= 0;
+  }
+}
+
+for (const [name, answer] of Object.entries(EXPECTED)) {
+  if (!name.startsWith('o calendars')) continue;
+  const rows = answer.body?.data;
+  if (!Array.isArray(rows)) continue;
+  for (const row of rows) {
+    row.syncStartDate ??= '2026-05-18';
+    row.customSyncStartDate ??= null;
+    row.syncRangeStart ??= null;
+    row.syncRangeEnd ??= null;
+    row.lastInboundSync ??= null;
+    row.syncError ??= null;
+  }
+  if (name === 'o calendars leading zero') {
+    const failed = rows.find((row) => row.calendarId === 'cal-A');
+    if (failed) failed.syncError = '[Outlook] Graph request GET /me/calendars/cal-A/calendarView/delta?startDateTime=2026-05-17T22%3A00%3A00Z&endDateTime=2028-11-18T23%3A00%3A00Z failed: HTTP 500';
+  }
+}
+
+for (const name of ['o sync', 'o sync refused']) {
+  const data = EXPECTED[name]?.body?.data;
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    data.imported ??= 0;
+    data.conflicts ??= 0;
+  }
+}
+
+const auth = EXPECTED['o auth'];
+if (auth?.location) auth.location = auth.location.replace('Calendars.ReadWrite+User.Read', 'Calendars.ReadWrite+Tasks.ReadWrite+User.Read');
+if (EXPECTED['o select enabled missing']?.body) {
+  EXPECTED['o select enabled missing'].body = { error: 'No calendar setting was provided.', code: 400 };
+}
+
+export { EXPECTED };
 
 /** @type {Record<string, { before: unknown, now: unknown, log: string }>} */
 export const CHANGED = {

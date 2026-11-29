@@ -585,7 +585,8 @@ const RELEASED_SECTION_EDITS = {
   // v2.83.0 keeps the custom branch's selective-sync release text and omits the
   // unadopted R24 app-wide design changes from upstream's release notes.
   // The upstream sync also carries its intentional post-release wording updates
-  // in the 2.84.0 and 2.83.0 sections.
+  // in the 2.94.0, 2.84.0 and 2.83.0 sections.
+  '2.94.0': 'a90b7c22e1d9',
   '2.84.0': '64eac7136501',
   '2.83.0': '2a8551483c6f',
   '2.82.0': '677ba309338c',

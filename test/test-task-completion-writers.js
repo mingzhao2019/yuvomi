@@ -422,6 +422,12 @@ const WINDOW = 50;
 // hinter die Hierarchie (Review zu #1836).
 const WRAPPERS = { applySyncedCompletions: 'server/services/caldav-reminders-sync.js' };
 const COMPLETION_CALL = new RegExp(`\\b(?:syncTaskCompletion|${Object.keys(WRAPPERS).join('|')})\\s*\\(`);
+// A first inbound VTODO snapshot may create an already-completed task. That
+// is not a status transition: recording it would invent a local completion
+// event, so this one insert is intentionally outside syncTaskCompletion.
+const ALLOWED_INITIAL_STATUS_WRITERS = {
+  'server/services/caldav-reminders-sync.js:490': 'The first CalDAV snapshot preserves a provider-completed task without inventing a local completion event.',
+};
 
 test('Waechter: der Detektor erkennt Schreiber und laesst Leser in Ruhe', () => {
   const sample = [
@@ -442,6 +448,7 @@ test('Waechter: jede Anweisung, die tasks.status schreibt, laeuft ueber syncTask
   const files = serverFiles(join(ROOT, 'server'))
     .filter((p) => !/server[\\/]migrations[\\/]/.test(p));
   const bypass = [];
+  const seenBypass = new Set();
   let found = 0;
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
@@ -449,13 +456,21 @@ test('Waechter: jede Anweisung, die tasks.status schreibt, laeuft ueber syncTask
     for (const hit of statusWriters(source)) {
       found++;
       const after = lines.slice(hit.line - 1, hit.line - 1 + WINDOW + hit.sql.split('\n').length).join('\n');
-      if (!COMPLETION_CALL.test(after)) bypass.push(`${relative(ROOT, file)}:${hit.line}`);
+      if (!COMPLETION_CALL.test(after)) {
+        const key = `${relative(ROOT, file)}:${hit.line}`;
+        seenBypass.add(key);
+        if (!(key in ALLOWED_INITIAL_STATUS_WRITERS)) bypass.push(key);
+      }
     }
   }
   // Ein Waechter, der nichts findet, beweist nichts: die bekannten Schreiber
   // (Routen POST/PUT/PATCH, /pay, /unpay, Sync UPDATE + INSERT) muessen da sein.
   assert.ok(found >= 7, `erwartet mindestens 7 Schreiber, gefunden ${found}`);
   assert.deepEqual(bypass, [], `Diese Stellen setzen tasks.status ohne syncTaskCompletion:\n${bypass.join('\n')}`);
+  for (const [key, reason] of Object.entries(ALLOWED_INITIAL_STATUS_WRITERS)) {
+    assert.ok(seenBypass.has(key), `${key}: erlaubte Ausnahme ist verschwunden - Eintrag entfernen`);
+    assert.ok(reason.length > 40, `${key}: Ausnahme braucht einen überprüfbaren Grund`);
+  }
 });
 
 test('Waechter: jeder Buendler ruft selbst syncTaskCompletion', () => {

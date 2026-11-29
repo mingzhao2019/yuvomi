@@ -10,6 +10,7 @@
  */
 
 import { fanOutEventReminders } from './event-reminder-fanout.js';
+import { withTx } from '../db/tx.ts';
 import {
   householdTimeZone,
   hasExplicitZone,
@@ -485,7 +486,7 @@ export function backfillCalendarEventReminders(database, {
 } = {}) {
   if (configValue(database, marker)) return { ran: false, updated: 0 };
   let updated = 0;
-  database.transaction(() => {
+  withTx(database, () => {
     const events = database.prepare('SELECT * FROM calendar_events').all();
     for (const event of events) {
       if (ensureDefaultEventReminders(database, event, { onlyFuture: true, nowMs })) updated++;
@@ -496,7 +497,7 @@ export function backfillCalendarEventReminders(database, {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                                      updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
     `).run(marker);
-  })();
+  });
   return { ran: true, updated };
 }
 

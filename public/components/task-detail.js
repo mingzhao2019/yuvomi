@@ -1744,35 +1744,35 @@ function openNativeTodoOccurrenceEditor(task, occurrence, etag, onSaved) {
       <form id="${formId}" class="form-stack" novalidate>
         <div class="form-group">
           <div class="form-field">
-            <label class="label" for="${formId}-title">${esc(t('tasks.titleLabel'))}</label>
-            <input class="input" type="text" id="${formId}-title" name="title"
+            <label class="form-label" for="${formId}-title">${esc(t('tasks.titleLabel'))}</label>
+            <input class="form-input" type="text" id="${formId}-title" name="title"
                    value="${esc(title)}" maxlength="200" required autocomplete="off">
             <div class="form-field__error">${esc(t('common.titleRequired'))}</div>
           </div>
         </div>
         <div class="modal-grid form-pair">
           <div class="form-group">
-            <label class="label" for="${formId}-due-date">${esc(t('tasks.dueDateLabel'))}</label>
-            <input class="input" type="date" id="${formId}-due-date" name="due_date" value="${esc(dueDate)}">
+            <label class="form-label" for="${formId}-due-date">${esc(t('tasks.dueDateLabel'))}</label>
+            <yuvomi-datepicker type="date" id="${formId}-due-date" name="due_date" value="${esc(dueDate)}"></yuvomi-datepicker>
           </div>
           <div class="form-group">
-            <label class="label" for="${formId}-due-time">${esc(t('tasks.dueTimeLabel'))}</label>
-            <input class="input" type="time" id="${formId}-due-time" name="due_time" value="${esc(dueTime)}">
+            <label class="form-label" for="${formId}-due-time">${esc(t('tasks.dueTimeLabel'))}</label>
+            <input class="form-input" type="time" id="${formId}-due-time" name="due_time" value="${esc(dueTime)}">
           </div>
         </div>
         <div class="modal-grid modal-grid--2">
           <div class="form-group">
-            <label class="label" for="${formId}-priority">${esc(t('tasks.priorityLabel'))}</label>
-            <select class="input" id="${formId}-priority" name="priority">${priorityOptions}</select>
+            <label class="form-label" for="${formId}-priority">${esc(t('tasks.priorityLabel'))}</label>
+            <select class="form-input" id="${formId}-priority" name="priority">${priorityOptions}</select>
           </div>
           <div class="form-group">
-            <label class="label" for="${formId}-status">${esc(t('tasks.statusLabel'))}</label>
-            <select class="input" id="${formId}-status" name="status">${statusOptions}</select>
+            <label class="form-label" for="${formId}-status">${esc(t('tasks.statusLabel'))}</label>
+            <select class="form-input" id="${formId}-status" name="status">${statusOptions}</select>
           </div>
         </div>
         <div class="form-group">
-          <label class="label" for="${formId}-description">${esc(t('tasks.descriptionLabel'))}</label>
-          <textarea class="input" id="${formId}-description" name="description" rows="5"
+          <label class="form-label" for="${formId}-description">${esc(t('tasks.descriptionLabel'))}</label>
+          <textarea class="form-input" id="${formId}-description" name="description" rows="5"
                     maxlength="5000" placeholder="${esc(t('tasks.descriptionPlaceholder'))}">${esc(description)}</textarea>
         </div>
         <div class="modal-panel__footer modal-panel__footer--plain">
@@ -1817,6 +1817,7 @@ function openNativeTodoOccurrenceEditor(task, occurrence, etag, onSaved) {
           if (!isModalContextCurrent(dialog)) return;
           await closeModal({ force: true, context: dialog });
           await onSaved?.();
+          refocusAfterRender();
         } catch (err) {
           if (!isModalContextCurrent(dialog)) return;
           if (save) save.disabled = false;
