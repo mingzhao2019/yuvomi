@@ -458,7 +458,7 @@ const COLUMN_HOMES = new Map([
   // Suites, die ohne den normalen Migrationslauf starten.
   ['server/db-schema-test.js', 1],
   // publicUser(): `deactivated_at: row.deactivated_at ?? null` - das Feld der Antwort.
-  ['server/auth.js', 2],
+  ['server/auth/users-shared.ts', 2],
   // Die Beschreibung desselben Felds an GET /auth/users.
   ['server/openapi/paths/auth.js', 1],
   // Dasselbe Feld im Schema `User`.
