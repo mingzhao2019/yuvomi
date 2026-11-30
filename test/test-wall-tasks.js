@@ -1168,7 +1168,7 @@ test('Erinnerungen: Glocke und Uebersicht teilen sich beim Start EINEN Abruf', a
   const bellSrc = readFileSync(new URL('../public/reminders.js', import.meta.url), 'utf8');
   assert.match(bellSrc, /await fetchPendingReminders\(dashboardRequest\('\/reminders\/pending', \{ wall \}\), \{ get: \(path\) => api\.get\(path\), fresh \}\)/);
   assert.doesNotMatch(bellSrc, /api\.get\(dashboardRequest\('\/reminders\/pending'/);
-  assert.match(bellSrc, /function refresh\(\) \{\s*(?:return\s+)?poll\(\{ fresh: true \}\);/);
+  assert.match(bellSrc, /function refresh\(\) \{\s*poll\(\{ fresh: true \}\);/);
   assert.match(bellSrc, /\/dismiss`, \{\}\);\s*forgetPendingReminders\(\);/);
   assert.match(bellSrc, /function stop\(\) \{[\s\S]*?forgetPendingReminders\(\);[\s\S]*?\n\}/);
 });
@@ -1237,7 +1237,7 @@ test('Persoenliches: die Glocke der Shell fragt ueber einer Wand die Haushaltsfa
       };
       // An der Wand: Schalter an, Route der Uebersicht.
       store.set('yuvomi-wall-mode', '1');
-      await bell.init();
+      bell.init();
       await settle();
       assert.deepEqual(asked, ['/reminders/pending?audience=household']);
       assert.equal(surface.children.length, 0, 'kein Toast ueber der Wand');
@@ -1245,7 +1245,7 @@ test('Persoenliches: die Glocke der Shell fragt ueber einer Wand die Haushaltsfa
 
       // Dieselbe Sitzung auf einer anderen Seite: der Schalter allein macht keine Wand.
       globalThis.location.pathname = '/tasks';
-      await bell.refresh();
+      bell.refresh();
       await settle();
       assert.equal(asked.at(-1), '/reminders/pending');
       assert.equal(surface.children.length, 1, 'Reichweite: ausserhalb der Wand kommt der Toast - und er war nicht als gezeigt verbucht');
@@ -1254,7 +1254,7 @@ test('Persoenliches: die Glocke der Shell fragt ueber einer Wand die Haushaltsfa
       // Und ohne den Schalter auf der Uebersicht ebenso persoenlich.
       store.delete('yuvomi-wall-mode');
       globalThis.location.pathname = '/';
-      await bell.refresh();
+      bell.refresh();
       await settle();
       assert.equal(asked.at(-1), '/reminders/pending');
 
@@ -1272,14 +1272,14 @@ test('Persoenliches: die Glocke der Shell fragt ueber einer Wand die Haushaltsfa
         globalThis.location.pathname = '/';
         return answer;
       };
-      await bell.refresh();
+      bell.refresh();
       await settle();
       assert.equal(asked.at(-1), '/reminders/pending', 'Reichweite: gefragt wurde persoenlich');
       assert.equal(surface.children.length, 0, 'die unterwegs gewesene Antwort wird ueber der Wand kein Toast');
       assert.equal(notifications.length, 0);
       globalThis.__apiStub.get = direct;
       globalThis.location.pathname = '/tasks';
-      await bell.refresh();
+      bell.refresh();
       await settle();
       assert.equal(surface.children.length, 1, 'und sie war nicht verbraucht: zurueck auf der Seite kommt der Toast');
     })();
@@ -1439,8 +1439,6 @@ const DELIBERATELY_EMPTY_ON_THE_WALL = Object.freeze({
   pinnedNotes: 'notes', pinnedNotesCount: 'notes', notesTotal: 'notes',
   // Geld steht an keiner Wand.
   budget: 'budget', splitBalance: 'budget',
-  // Inventar: die Kennzahlen stehen nicht an der Wand.
-  assets: 'inventory',
   // Was nur dem Betrachter gilt (#1900).
   rewards: 'rewards', health: 'health', fasting: 'health', nutrition: 'health', myShiftsToday: 'schedule',
   // Keinem Modul zugeordnet: nach der anfragenden Person geschnitten.
@@ -1593,3 +1591,132 @@ test('Allowlist: das Display ohne den Parameter bekommt, was es bekam', withCloc
   assert.deepEqual(wall.weekEvents, []);
   assert.ok(titles(wall.urgentTasks).includes('Tisch decken'), 'Reichweite: das Programm steht');
 }));
+
+test('Wand-Display: ein haushaltsweit abgeschaltetes Modul bleibt leer - auch am Display (#1903)', withClock(NOON_BERLIN, 'Europe/Berlin', async () => {
+  seedWallSources();
+  // Mahlzeiten fuer den Haushalt abschalten.
+  db.prepare("INSERT INTO sync_config (key, value) VALUES ('disabled_modules', '[\"meals\"]') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+  const displayWall = await asCoupledDisplay(() => overview(DISPLAY, '?audience=household'));
+  assert.deepEqual(displayWall.todayMeals, [], 'abgeschaltete Mahlzeiten kommen leer an');
+  // Die anderen vier Quellen laufen weiter.
+  assert.ok(displayWall.shoppingOpenCount > 0, 'Einkauf laueft weiter');
+  assert.ok(displayWall.housekeeping?.present === true, 'Haushaltshilfe laeuft weiter');
+  // Zustand zuruecksetzen.
+  db.prepare("INSERT INTO sync_config (key, value) VALUES ('disabled_modules', '[]') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+}));
+
+test('Wand-Display: gleiche Programm-Zeilen und gleicher Ueberlauf wie das Mitglied (#1903)', async () => {
+  let memberWall;
+  let displayWall;
+  await withClock(NOON_BERLIN, 'Europe/Berlin', async () => {
+    seedWallSources();
+    memberWall = await overview(ANNA, householdQuery());
+    displayWall = await asCoupledDisplay(() => overview(DISPLAY, '?audience=household'));
+  })();
+  // Server-seitig: alle fuenf Quellen muessen beim Display ankommen.
+  assert.ok(Array.isArray(displayWall.todayMeals) && displayWall.todayMeals.length > 0, 'Mahlzeiten kommen an');
+  assert.ok(displayWall.shoppingOpenCount > 0, 'Einkauf kommt an');
+  assert.ok(displayWall.housekeeping?.present === true, 'Haushaltshilfe kommt an');
+  assert.ok(Array.isArray(displayWall.wastePickups) && displayWall.wastePickups.length > 0, 'Abfuhr kommt an');
+  assert.ok(Array.isArray(displayWall.pantryExpiring?.todayItems) && displayWall.pantryExpiring.todayItems.length > 0, 'Vorrat kommt an');
+  // Pantry-Artikel: nur name, keine internen Kennzahlen.
+  for (const item of displayWall.pantryExpiring.todayItems) {
+    assert.deepEqual(Object.keys(item), ['name'], 'Pantry-Artikel hat nur name');
+  }
+  // Server-seitig: keine privaten Zahlen in der Display-Antwort.
+  const displayText = JSON.stringify(displayWall);
+  for (const word of OFF_WALL_WORDS) {
+    assert.ok(!displayText.includes(word), `Display-Antwort enthaelt „${word}" nicht (#1903)`);
+  }
+  // Browser-seitig: dieselben Zeilen und derselbe Ueberlauf.
+  await onWallAt(NOON_BERLIN, () => {
+    const now = new Date();
+    const day = (data, opts = {}) => {
+      const model = dash.buildTodayCockpitModel(data, [], { cap: dash.WALL_ROW_CAP, now, groupOverdue: false, ...opts });
+      return { rows: model.allRows.map((row) => [row.kind, row.title]), overflow: model.overflow };
+    };
+    // Basis: beide Datensaetze ergeben dieselben Zeilen bei Admin-Rechten.
+    const memberDay = day(memberWall);
+    assert.deepEqual(day(displayWall), memberDay, 'Programm und Ueberlauf stimmen ueberein');
+
+    // Display-Berechtigung: die fuenf Wand-Module auf none, wie ein echtes Display-Credential.
+    const displayModulePerms = { meals: 'none', shopping: 'none', housekeeping: 'none', waste: 'none', pantry: 'none' };
+    setPermissions({ admin: false, modules: displayModulePerms, widgets: {}, capabilities: {} });
+
+    // none-Rechte + isDisplay: dieselben Zeilen wie mit Admin-Rechten (gemessener Baseline).
+    assert.deepEqual(
+      day(displayWall, { isDisplay: true }),
+      memberDay,
+      'Browser: none-Rechte + isDisplay ergibt dieselben Zeilen wie mit vollen Rechten (#1903)',
+    );
+
+    // isModuleDisabled schweigt auch am Display (Haushaltsschalter geht vor).
+    const prevDisabled = global.window.yuvomi.isModuleDisabled;
+    global.window.yuvomi.isModuleDisabled = (m) => m === 'waste';
+    const withWasteOff = day(displayWall, { isDisplay: true });
+    global.window.yuvomi.isModuleDisabled = prevDisabled;
+    assert.ok(
+      !withWasteOff.rows.some((r) => r[0] === 'waste'),
+      'Browser: isModuleDisabled(waste) schweigt auch am Display (#1903)',
+    );
+
+    // Ohne isDisplay (Cockpit): keine der drei Sheet-Quellen mit none-Recht.
+    const cockpit = day(displayWall, { isDisplay: false });
+    const sheetKinds = new Set(['waste', 'pantry', 'housekeeping']);
+    assert.ok(
+      !cockpit.rows.some((r) => sheetKinds.has(r[0])),
+      'Browser: Cockpit ohne isDisplay zeigt keine der drei gesperrten Sheet-Quellen (#1903)',
+    );
+
+    // Admin-Rechte wiederherstellen.
+    setPermissions({ admin: true, modules: {}, widgets: {}, capabilities: {} });
+  })();
+});
+
+test('Wand-Display: mit den echten Display-Rechten (Widgets erben `none`) bleiben Abfuhr, Vorrat und Haushaltshilfe stehen (#2753)', async () => {
+  /** @type {any} */ let memberWall;
+  /** @type {any} */ let displayWall;
+  await withClock(NOON_BERLIN, 'Europe/Berlin', async () => {
+    seedWallSources();
+    memberWall = await overview(ANNA, householdQuery());
+    displayWall = await asCoupledDisplay(() => overview(DISPLAY, '?audience=household'));
+  })();
+  // Die Rechte, die ein gekoppeltes Display wirklich bekommt - nicht `widgets: {}`.
+  const displayUser = db.prepare('SELECT id, role, family_role FROM users WHERE id = ?').get(DISPLAY);
+  const displayPerms = resolvePermissions(db, displayUser, { isDisplay: true });
+  const sheetKinds = ['waste', 'pantry', 'housekeeping'];
+  for (const kind of sheetKinds) {
+    assert.equal(displayPerms.widgets[kind], 'none', `Reichweite: das Display erbt widgets.${kind} = 'none'`);
+  }
+  await onWallAt(NOON_BERLIN, () => {
+    const now = new Date();
+    const kinds = (/** @type {any} */ data, opts = {}) => new Set(dash.buildTodayCockpitModel(data, [], {
+      cap: dash.WALL_ROW_CAP, now, groupOverdue: false, ...opts,
+    }).allRows.map((/** @type {{ kind: string }} */ row) => row.kind));
+    const prevDisabled = global.window.yuvomi.isModuleDisabled;
+    try {
+      // Die Wand des Displays traegt dieselben drei Quellen wie die des Mitglieds.
+      const member = kinds(memberWall);
+      for (const kind of sheetKinds) assert.ok(member.has(kind), `Reichweite: die Wand des Mitglieds zeigt ${kind}`);
+      setPermissions(displayPerms);
+      const wall = kinds(displayWall, { isDisplay: true });
+      for (const kind of sheetKinds) {
+        assert.ok(wall.has(kind), `die Wand des Displays zeigt ${kind} trotz widgets.${kind} = 'none' (#2753)`);
+      }
+      // Der Haushaltsschalter geht weiter vor.
+      global.window.yuvomi.isModuleDisabled = (m) => m === 'waste';
+      assert.ok(!kinds(displayWall, { isDisplay: true }).has('waste'), 'eine haushaltsweit abgeschaltete Abfuhr schweigt auch am Display');
+      global.window.yuvomi.isModuleDisabled = prevDisabled;
+      // Ohne Wand (Cockpit) bleibt das Widget-Recht ein Riegel - fuer das Display
+      // wie fuer ein Mitglied, dem nur die Widgets gesperrt sind.
+      const cockpit = kinds(displayWall, { isDisplay: false });
+      for (const kind of sheetKinds) assert.ok(!cockpit.has(kind), `das Cockpit des Displays zeigt ${kind} nicht`);
+      setPermissions({ admin: false, modules: {}, widgets: { waste: 'none', pantry: 'none', housekeeping: 'none' }, capabilities: {} });
+      const locked = kinds(memberWall);
+      for (const kind of sheetKinds) assert.ok(!locked.has(kind), `ein gesperrtes Widget ${kind} schweigt fuer ein Mitglied weiter`);
+    } finally {
+      global.window.yuvomi.isModuleDisabled = prevDisabled;
+      setPermissions({ admin: true, modules: {}, widgets: {}, capabilities: {} });
+    }
+  })();
+});
