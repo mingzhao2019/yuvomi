@@ -9,11 +9,13 @@ import * as db from '../db.js';
 import { createLogger } from '../logger.js';
 import { isAdminRequest } from '../middleware/require-admin.js';
 import { validateRequest } from '../api/validate-request.ts';
-import { createNotificationChannelStore, NOTIFICATION_PROVIDERS } from '../services/notification-channels.js';
+import { createNotificationChannelStore, NOTIFICATION_PROVIDERS, PRIVATE_NETWORK_MESSAGE } from '../services/notification-channels.js';
 import { notificationService as defaultNotificationService, formatNotificationWallTime } from '../services/notifications.js';
 import { NotificationProviderError } from '../services/notification-providers/provider-error.js';
+import { ENV_ALLOW_PRIVATE_NETWORK } from '../services/notification-providers/guarded-fetch.js';
 import { remoteFailure } from '../utils/http.js';
 import { householdTimeZone } from '../utils/timezone.js';
+import { BlockedAddressError } from '../utils/ssrf.js';
 
 const log = createLogger('NotificationRoutes');
 
@@ -28,6 +30,8 @@ function parseId(value) {
  */
 function storedTestError(err) {
   if (err instanceof NotificationProviderError) return err.message;
+  // The deployment's refusal says what to do, like the answer (#2837).
+  if (err instanceof BlockedAddressError) return PRIVATE_NETWORK_MESSAGE;
   const failure = remoteFailure(err);
   if (failure?.reason === 'remote_unreachable') return failure.detail;
   return 'The test notification could not be delivered.';
@@ -38,13 +42,17 @@ function storedTestError(err) {
  * as a 400 - SQLite's included (Phase 0 section H). The channel checks mark
  * their own sentences (`notification_channel_invalid`); everything else goes
  * on to the central error handler, which logs it and answers 500 with its fixed
- * sentence (#2810).
+ * sentence (#2810). A URL in a private network carries its case as well, so
+ * the page can name the switch in the admin's language (#2837).
  */
 function sendChannelWriteFailure(res, err) {
   // Keep the custom personal-channel ownership boundary visible to the caller.
   // It is an application-level refusal, not a database or provider failure.
   if (Number.isInteger(err?.statusCode) && err.statusCode < 500) {
     return res.status(err.statusCode).json({ error: err.message || 'Permission denied.', code: err.statusCode });
+  }
+  if (err?.code === 'notification_channel_invalid' && err.reason === 'notifications_private_network') {
+    return res.status(400).json({ error: PRIVATE_NETWORK_MESSAGE, code: 400, reason: 'notifications_private_network' });
   }
   if (err?.code === 'notification_channel_invalid') return res.status(400).json({ error: err.message, code: 400 });
   throw err;
@@ -229,6 +237,10 @@ export function buildRouter({
       }
       if (Number.isInteger(err?.statusCode) && err.statusCode < 500) {
         return res.status(err.statusCode).json({ error: err.message || 'Permission denied.', code: err.statusCode });
+      }
+      if (err instanceof BlockedAddressError) {
+        log.warn(`Channel test refused: the URL resolves to a private or local network address and ${ENV_ALLOW_PRIVATE_NETWORK} is not set.`);
+        return res.status(400).json({ error: PRIVATE_NETWORK_MESSAGE, code: 400, reason: 'notifications_private_network' });
       }
       throw err;
     }
