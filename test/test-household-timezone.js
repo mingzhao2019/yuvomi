@@ -16,8 +16,10 @@
  *            (Gegenprobe: mit UTC waere die Zusicherung falsch)
  *          - `storedToInstantMs` liest die zwei Speicherformen, die in
  *            `calendar_events.start_datetime` nebeneinander liegen
- *          - der Guard: kein Server-Modul ausser timezone.js ruft direkt
- *            `serverTimeZone()`, und keines leitet "heute" aus `toISOString()` ab
+ *          Dass kein Server-Modul ausser timezone.js `serverTimeZone()` ruft,
+ *          "heute" aus `toISOString()` ableitet, `null` statt der Verbindung
+ *          reicht oder eine Zone fest verdrahtet, haelt die Lint-Regel
+ *          HOUSEHOLD-ZONE (scripts/generate-oxlint-overrides.mjs).
  *
  *        Die Zeitzone wird explizit gesetzt. In der UTC-CI faellt kein
  *        Kalendertag um, ein Test ohne Vorgabe waere gruen und blind - dieselbe
@@ -30,9 +32,6 @@ process.env.DB_PATH = ':memory:';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const {
   householdTimeZone, isValidTimeZone, localToUTC, localToUTCPrecise, serverTimeZone,

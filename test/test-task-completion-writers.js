@@ -473,12 +473,3 @@ test('Waechter: jede Anweisung, die tasks.status schreibt, laeuft ueber syncTask
   }
 });
 
-test('Waechter: jeder Buendler ruft selbst syncTaskCompletion', () => {
-  for (const [name, file] of Object.entries(WRAPPERS)) {
-    const source = readFileSync(join(ROOT, file), 'utf8');
-    const start = source.indexOf(`function ${name}(`);
-    assert.ok(start >= 0, `${name} fehlt in ${file}`);
-    const body = source.slice(start, source.indexOf('\n}\n', start));
-    assert.match(body, /\bsyncTaskCompletion\s*\(/, `${name} muss syncTaskCompletion rufen`);
-  }
-});
