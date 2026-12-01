@@ -576,6 +576,7 @@
     "test:family-contacts": "node test/test-family-contacts.js",
     "test:contact-identity-guard": "node test/test-contact-identity-guard.js",
     "test:family-routes": "node --test test/test-family-routes.js",
+    "test:availability-routes": "node --test test/test-availability-routes.js",
     "test:household-members": "node --test test/test-household-members.js",
     "test:household-member-guard": "node --test test/test-household-member-guard.js",
     "test:member-order": "node --test test/test-member-order.js test/test-member-order-guard.js && node --loader ./test/test-browser-loader.mjs --test test/test-member-order-ui.js",

@@ -51,7 +51,8 @@
  *          (server/routes/birthday-feed.js) and the six ICS feeds, moved out
  *          of server/index.js into server/routes/ics-feeds.js, carry it too;
  *          NOT_MIGRATED stays a ratchet for a route file that a later PR adds
- *          without the check. Two more checks keep a route
+ *          without the check. The availability route goes straight to MIGRATED
+ *          on that ratchet (#1591). Two more checks keep a route
  *          from hiding where the stack walk above does not look:
  *            - every `Router()` under server/ stands in a file the guard reads
  *              (server/routes/**, EXTRA_FILES) or on ROUTER_OUTSIDE with a
@@ -165,7 +166,7 @@ const MIGRATED = [
   'server/routes/preferences.js', 'server/routes/push.js',
   'server/routes/caldav-server-management.js',
   'server/auth.js',
-  'server/routes/birthday-feed.js', 'server/routes/ics-feeds.js',
+  'server/routes/birthday-feed.js', 'server/routes/ics-feeds.js', 'server/routes/availability.js',
 ];
 
 /** @param {string} dir @returns {string[]} */
