@@ -3455,6 +3455,7 @@ function notifyMentions(task, comment, authorId, previousComment = '') {
     // noch Zustellstatus oder entfernen abgelaufene Abos. Die bestehende
     // persönliche/haushaltsweite Auswahl und Payload bleiben unverändert.
     runExternalJob(() => fanOutNotification({
+      database: db.get(),
       userId: id,
       payload: {
         title: task.title,

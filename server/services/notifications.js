@@ -551,7 +551,7 @@ export async function fanOutNotification({
   // behavior for medication/mention callers and tests.
   result.attempted += 1;
   try {
-    const sent = await pushService.sendPushToUser(userId, payload);
+    const sent = await pushService.sendPushToUser(activeDb, userId, payload);
     if (sent > 0) result.sent += 1;
     else result.skipped += 1;
   } catch (err) {
@@ -581,11 +581,12 @@ export async function fanOutNotification({
 }
 export function createNotificationService({ providers = defaultProviders, channelStore } = {}) {
   /**
-   * @param {{ channel?: any, payload?: any, fetchImpl?: Function }} [opts] - `fetchImpl`
-   *   carries no default here: channel-delivery.js holds the only one.
+   * @param {{ db: import('../authorize/index.ts').Database, channel?: any, payload?: any, fetchImpl?: Function }} opts -
+   *   `db` is the connection of the calling request; `fetchImpl` carries no
+   *   default here: channel-delivery.js holds the only one.
    */
-  async function testChannel({ channel, payload, fetchImpl } = {}) {
-    return sendToChannel({ channel, payload, fetchImpl, providers });
+  async function testChannel({ db, channel, payload, fetchImpl }) {
+    return sendToChannel({ db, channel, payload, fetchImpl, providers });
   }
 
   return { providers, channelStore, testChannel };
@@ -606,8 +607,7 @@ export async function processDueNotifications({
   now = new Date(),
   fetchImpl,
 } = {}) {
-  const getDb = () => (database || dbModule.get());
-  const activeDb = getDb();
+  const activeDb = database || dbModule.get();
   const nowIso = iso(now);
   const store = channelStore || createNotificationChannelStore({ db: activeDb });
 
@@ -1022,7 +1022,7 @@ export async function processDueNotifications({
       counters.attempted += 1;
       try {
         if (target.send === 'webpush') {
-          const sent = await pushService.sendPushToUser(reminder.created_by, payload);
+          const sent = await pushService.sendPushToUser(activeDb, reminder.created_by, payload);
           if (sent > 0) {
             markSent(activeDb, delivery.id, nowIso);
             counters.sent += 1;
@@ -1031,7 +1031,7 @@ export async function processDueNotifications({
             counters.skipped += 1;
           }
         } else {
-          await sendToChannel({ channel: target.channel, payload, fetchImpl, providers });
+          await sendToChannel({ db: activeDb, channel: target.channel, payload, fetchImpl, providers });
           markSent(activeDb, delivery.id, nowIso);
           counters.sent += 1;
         }

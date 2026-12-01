@@ -141,7 +141,7 @@ export function buildRouter({
         if (typeof adapter.isAvailable !== 'function') return provider;
         let ready = false;
         try {
-          ready = adapter.isAvailable() === true;
+          ready = adapter.isAvailable(getDb()) === true;
         } catch (err) {
           log.warn(`Provider ${provider.id} availability check failed:`, err.message);
         }
@@ -227,7 +227,7 @@ export function buildRouter({
       const timeZone = householdTimeZone(getDb());
       payload.remindAtLocal = formatNotificationWallTime(payload.remindAt, timeZone);
       payload.sentAtLocal = formatNotificationWallTime(payload.sentAt, timeZone);
-      const result = await notificationService.testChannel({ channel, payload });
+      const result = await notificationService.testChannel({ db: getDb(), channel, payload });
       store.markChannelTestResult(id, { ok: true });
       res.json({ data: result });
     } catch (err) {

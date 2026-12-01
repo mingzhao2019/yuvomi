@@ -43,6 +43,7 @@
     "test:instance-lock": "node --test test/test-instance-lock.js",
     "test:graceful-shutdown": "node --test test/test-graceful-shutdown.js",
     "test:after-response-jobs": "node --test test/test-after-response-jobs.js",
+    "test:scheduler-connection": "node --experimental-test-module-mocks --test test/test-scheduler-connection.js",
     "test:db-newer-schema": "node --test test/test-db-newer-schema.js",
     "test:file-secrets": "node --test test/test-file-secrets.js",
     "test:session-secret-guard": "node --test test/test-session-secret-guard.js",
