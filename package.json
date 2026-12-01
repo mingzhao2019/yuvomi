@@ -228,6 +228,7 @@
     "test:http": "node --test test/test-http.js",
     "test:ux-utils": "node scripts/with-env.mjs DB_PATH=:memory: node test/test-ux-utils.js",
     "test:page-lifecycle": "node --test test/test-page-lifecycle.js",
+    "test:page-folders": "node --test test/test-page-folders.js",
     "test:skeleton-utils": "node test/test-skeleton-utils.js",
     "test:date-utils": "node test/test-date-utils.js",
     "test:time-input": "node --test test/test-time-input.js",
