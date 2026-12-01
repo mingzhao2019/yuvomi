@@ -34,9 +34,9 @@ import {
   changesMicrosoftTodoRecurrence, markTaskOutbound, queueTaskDeletion, sync as syncMicrosoftTodo,
 } from '../services/microsoft-todo.js';
 import { uniqueKey } from '../utils/category-slug.js';
-import { parseSyncTargetValue } from '../../public/utils/sync-target.js';
-import { mentionedUserIds } from '../../public/utils/mentions.js';
-import { toggleChecklistLine } from '../../public/utils/markdown-checklist.js';
+import { parseSyncTargetValue } from '../../public/shared/sync-target.js';
+import { mentionedUserIds } from '../../public/shared/mentions.js';
+import { toggleChecklistLine } from '../../public/shared/markdown-checklist.js';
 import { fanOutNotification } from '../services/notifications.js';
 import { ensureCalDavTaskList, taskListsTableExists } from '../services/task-lists.js';
 import {
@@ -1198,7 +1198,7 @@ router.get('/sync-targets', validateRequest(), (req, res) => {
 // „completions" als :id.
 //
 // Kein Datumsbereich in der Abfrage: welcher Kalendertag ein Zeitpunkt ist,
-// entscheidet die Anzeigezone (public/utils/timezone.js), und die liest die
+// entscheidet die Anzeigezone (public/shared/timezone.js), und die liest die
 // Oberfläche. Der Server liefert Zeitpunkte und blättert über einen Cursor;
 // gruppiert wird dort, wo die Uhr steht.
 // --------------------------------------------------------
@@ -3155,7 +3155,7 @@ router.patch('/:id/archive', validateRequest(), (req, res) => {
  * Rest des Textes zu berühren (#917).
  *
  * DIESELBE REGEL WIE BEI DEN NOTIZEN, NICHT EINE ZWEITE. `toggleChecklistLine`
- * kommt aus public/utils/markdown-checklist.js - derselben Datei, nach der der
+ * kommt aus public/shared/markdown-checklist.js - derselben Datei, nach der der
  * Renderer im Browser entscheidet, welche Zeile überhaupt ein Kästchen bekommt.
  * Wären das zwei Regeln, gäbe es eine Zeile, die gezeichnet, aber nicht
  * geschrieben wird (#704 hat das für die Notizen schon entschieden).

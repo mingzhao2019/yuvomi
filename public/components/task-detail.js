@@ -42,15 +42,16 @@ import { scheduleUndoableDelete, acknowledgeCheck, isImeComposing } from '/utils
 import { rowActionEl } from '/utils/row-action.js';
 import { esc, renderMarkdownLight } from '/utils/html.js';
 import { splitKeepingLineEndings } from '/utils/markdown-checklist.js';
+import { splitKeepingLineEndings } from '/shared/markdown-checklist.js';
 import { errorSentence, isAlreadyDeleted } from '/utils/friendly-error.js';
-import { splitMentions, applyMention } from '/utils/mentions.js';
+import { splitMentions, applyMention } from '/shared/mentions.js';
 import { refresh as refreshReminders } from '/reminders.js';
 import { parseRemindAtAsUtc } from '/utils/reminder-offset.js';
 import { isNavModuleReadOnly } from '/permissions.js';
 import { pathAccess } from '/utils/module-access.js';
 import { installPopoverMenus, showPopoverMenuAt } from '/utils/popover-menu.js';
-import { addLocalDays } from '/utils/date.js';
-import { zonedDateKey } from '/utils/timezone.js';
+import { addLocalDays } from '/shared/date.js';
+import { zonedDateKey } from '/shared/timezone.js';
 import { historyDayLabel } from '/utils/day-label.js';
 import {
   FALLBACK_CATEGORY, PRIORITY_LABELS, STATUS_LABELS, statusLabel,

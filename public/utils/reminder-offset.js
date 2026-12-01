@@ -12,7 +12,7 @@
  * `dueInstantMs` in einen Zeitpunkt umgerechnet - nicht per `new Date()`, das
  * die Ziffern in der Zone des Geraets liest (#1522).
  */
-import { displayTimeZone, wallTimeToInstantMs, zonedFields } from './timezone.js';
+import { displayTimeZone, wallTimeToInstantMs, zonedFields } from '../shared/timezone.js';
 
 const TZ_SUFFIX = /[zZ]|[+-]\d{2}:?\d{2}$/;
 

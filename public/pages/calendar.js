@@ -22,7 +22,7 @@ import { shiftTypeLabel } from '/utils/shift-label.js';
 import { hourOffset, alignedHourScroll, scrollGridToNow, hourGutterLabel, compactHourLabel, timeGridDayHeadHtml, timeGridHoursHtml, timeGridHourLinesHtml, timeGridNowLineHtml } from '/utils/time-grid.js';
 import { shiftEndDateKey, isEndBeforeStart, weekStartIndex, weekdayOrder,
          monthPeriodKeys, startOfLocalWeekKey, addLocalDays, defaultDateInPeriod,
-         isWeekendKey } from '/utils/date.js';
+         isWeekendKey } from '/shared/date.js';
 import {
   calendarOccurrenceDeleteTarget,
   calendarOccurrenceMutationTarget,
@@ -39,7 +39,7 @@ import {
   shiftSeriesStart,
 } from '/utils/recurrence-scope.js';
 import { getReadableTextColor } from '/utils/color.js';
-import { resolveEventColor as storedEventColor } from '/utils/event-color.js';
+import { resolveEventColor as storedEventColor } from '/shared/event-color.js';
 import { USER_COLOR_DEFAULT } from '/utils/color.js';
 import { colorPickerHtml, wireColorPicker } from '/utils/color-picker.js';
 import { EVENT_ICON_CATEGORIES, CUSTOM_EVENT_ICON_PATHS, eventIconName, hasEventIcon, eventIconHtml } from '/utils/event-icon.js';
@@ -65,7 +65,7 @@ import { canChangeRecord, isNavModuleReadOnly } from '/permissions.js';
 // in eine eigene Runde. Der Import benennt die Schuld, statt sie zu umgehen.
 import { toggleRowHtml, formSwitchRowHtml } from '/settings/components.js';
 import { localizeBirthdayEvent } from '/utils/birthday-event.js';
-import { googleTargetValue, caldavTargetValue, outlookTargetValue, assigneeSyncTarget } from '/utils/sync-target.js';
+import { googleTargetValue, caldavTargetValue, outlookTargetValue, assigneeSyncTarget } from '/shared/sync-target.js';
 import { renderSkeletonList } from '/utils/skeleton.js';
 import { findPageFab } from '/utils/fab.js';
 import {
@@ -75,7 +75,7 @@ import {
   todayKey,
   zonedDateKey,
   zonedTimeKey,
-} from '/utils/timezone.js';
+} from '/shared/timezone.js';
 import { lendPageStyle } from '/utils/component-style.js';
 import { renderPageSearch, wirePageSearch } from '/utils/page-search.js';
 import { dayHeading, dayHeadingLabel } from '/utils/day-label.js';

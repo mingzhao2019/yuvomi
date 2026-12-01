@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS_SQL } from '../server/db-schema-test.js';
-import * as noteCategoryNameContract from '../public/utils/note-category-name.js';
+import * as noteCategoryNameContract from '../public/shared/note-category-name.js';
 import {
   categoryNameKey,
   hydrateNotesWithCategories,

@@ -41,10 +41,9 @@ import { getReadableTextColor, safeHexColor } from '/utils/color.js';
 import { toggleRowHtml, formSwitchRowHtml } from '/settings/components.js';
 import { wireTablist } from '/utils/tablist.js';
 import { attachSegmentIndicator } from '/utils/segment-indicator.js';
-import { todayKey, parseLocalDateKey } from '/utils/date.js';
-import { mountMasterDetail, splitViewDetailHtml, setSelectionBulk } from '/utils/master-detail.js';
-import { zonedDateKey, zonedTimeKey } from '/utils/timezone.js';
-import { nowFields } from '/utils/timezone.js';
+import { todayKey, parseLocalDateKey } from '/shared/date.js';
+import { mountMasterDetail, splitViewDetailHtml, setSelectionBulk, releaseAddressOnClose } from '/utils/master-detail.js';
+import { zonedDateKey, zonedTimeKey } from '/shared/timezone.js';
 import { historyDayLabel } from '/utils/day-label.js';
 import {
   PRIORITY_LABELS, STATUS_LABELS, statusLabel,
