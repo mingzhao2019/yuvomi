@@ -217,36 +217,13 @@ function ohneKommentare(quelle) {
     .join('\n');
 }
 
+// Das Farb-Gatter (CAL-COLOR-GATE), keine geerbte Farbe in der Eigenfarb-Spalte
+// (CAL-COLOR-OWN) und cal_color aus beiden Toepfen (CAL-COLOR-READ) halten Lint-Regeln (F16).
 const SYNC_DIENSTE = [
   'server/services/caldav-sync.js',
   'server/services/apple-calendar.js',
   'server/services/google-calendar.js',
 ];
-
-test('jedes Farb-Gatter des Inbound haengt an color_modified (#899)', async () => {
-  // Eine Regel statt einer Allowlist, aus demselben Grund wie beim Fallback
-  // darunter: die Stelle sieht in allen drei Diensten gleich aus. Gefunden wird
-  // der Ausdruck selbst, nicht seine Datei - der vierte Anbieter faellt damit
-  // automatisch unter die Regel.
-  const { readFile } = await import('node:fs/promises');
-  const GATTER_RE = /CASE\s+WHEN\s+(\w+)\s*=\s*0\s+THEN\s+\?\s+ELSE\s+color\s+END/g;
-
-  let gefunden = 0;
-  const falsch = [];
-  for (const datei of SYNC_DIENSTE) {
-    const quelle = ohneKommentare(await readFile(new URL(`../${datei}`, import.meta.url), 'utf8'));
-    for (const treffer of quelle.matchAll(GATTER_RE)) {
-      gefunden++;
-      if (treffer[1] !== 'color_modified') falsch.push(`${datei}: ${treffer[0]}`);
-    }
-  }
-
-  // VORBEDINGUNG: findet das Muster nichts, ist die Zusicherung darunter leer.
-  // Genau so waere sie gruen geblieben, als das Gatter noch falsch war.
-  assert.ok(gefunden >= 5, `nur ${gefunden} Farb-Gatter gefunden - stimmt das Muster noch?`);
-  assert.deepEqual(falsch, [],
-    'user_modified wird bei JEDER Bearbeitung gesetzt; ein Titel-Edit fror die Farbe damit ein (#899)');
-});
 
 test('der Upload merkt sich, dass die hinausgeschickte Farbe unsere ist (#899)', async () => {
   // Der dritte Befund aus #899: beide Abbildungen sind verlustbehaftet (CSS3-
@@ -315,7 +292,6 @@ test('der Upload merkt sich, dass die hinausgeschickte Farbe unsere ist (#899)',
   assert.deepEqual(ohneFlag, [],
     'der Upload muss color_modified setzen, sonst verliert der Termin seine exakte Farbe an die gemappte');
 });
-
 // --------------------------------------------------------
 // Die Importpfade
 // --------------------------------------------------------

@@ -41,7 +41,7 @@ export function getBudgetMode() {
 }
 
 /** Betrachtende User-ID (Session oder Token-Auth). requireAuth setzt authUserId immer. */
-export function viewerId(req) {
+function viewerId(req) {
   return req.authUserId || req.session.userId;
 }
 
@@ -546,8 +546,8 @@ export function freezeSeriesPast(database, anchorId, cutoffDate) {
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const STATS_RANGES = new Set(STATS_RANGE_KEYS);
 
-export function ymd(d) { return d.toISOString().slice(0, 10); }        // YYYY-MM-DD (UTC)
-export function ym(d)  { return d.toISOString().slice(0, 7);  }        // YYYY-MM   (UTC)
+function ymd(d) { return d.toISOString().slice(0, 10); }        // YYYY-MM-DD (UTC)
+function ym(d)  { return d.toISOString().slice(0, 7);  }        // YYYY-MM   (UTC)
 
 export function todayLocalDateKey() {
   const d = new Date();
@@ -606,7 +606,7 @@ export function computeStatsRange(range, anchor) {
   };
 }
 
-export function slugify(value) {
+function slugify(value) {
   return String(value || '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
@@ -695,7 +695,7 @@ export function defaultCategory(type) {
   return row?.key || (type === 'expense' ? 'financial_other' : 'Sonstiges Einkommen');
 }
 
-export function defaultSubcategory(category) {
+function defaultSubcategory(category) {
   const row = db.get().prepare(`
     SELECT key FROM budget_subcategories WHERE category_key = ? ORDER BY sort_order ASC, name COLLATE NOCASE ASC LIMIT 1
   `).get(category);
@@ -711,7 +711,7 @@ export function validateSubcategory(category, subcategory) {
 }
 
 /** Ganze Monate von `from` bis `to` (beide YYYY-MM); 0, wenn eines fehlt. */
-export function monthsBetween(from, to) {
+function monthsBetween(from, to) {
   const re = /^(\d{4})-(0[1-9]|1[0-2])$/;
   const a = re.exec(String(from ?? ''));
   const b = re.exec(String(to ?? ''));
@@ -768,7 +768,7 @@ export function dueDateInMonth(ym, dueDay) {
  * @param {string} today    Tagesschluessel des Haushalts (`todayKey(db)`), nie der UTC-Tag
  * @returns {string|null}   "YYYY-MM-DD" oder null
  */
-export function nextInstallmentDate(ym, dueDay, today) {
+function nextInstallmentDate(ym, dueDay, today) {
   const onDueDay = dueDateInMonth(ym, dueDay);
   if (onDueDay) return onDueDay;
   if (dueDay != null) return null;
@@ -830,7 +830,7 @@ export function transferAmountFitsCurrency(amount, accountId) {
  * Unplausible oder fehlende Werte fallen auf 1 zurück, damit Altbestand und
  * Darlehen in Budget-Währung nie durch einen Kurs verfälscht werden.
  */
-export function loanRate(loan) {
+function loanRate(loan) {
   const rate = Number(loan?.exchange_rate);
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
 }
@@ -917,7 +917,7 @@ export { LOAN_DIRECTIONS };
 // Bearbeiten des gekoppelten Budget-Eintrags. Solange sie nur der Loans-Router
 // kannte, erzwang der Eintrags-Router weiter das alte "Rate = Einnahme" und
 // sperrte damit jede Korrektur an der Rate eines aufgenommenen Kredits (#859).
-export const REPAYMENT_BOOKING = {
+const REPAYMENT_BOOKING = {
   lent: { sign: 1, category: 'Geschenke & Transfers', subcategory: '' },
   borrowed: { sign: -1, category: 'financial_other', subcategory: 'loans_interest' },
 };
@@ -1038,7 +1038,7 @@ export function loanSummaryRow(loan, baseCurrency = budgetCurrency(), today = to
 // payments steuert nur remaining_principal: die Restschuld folgt seit #954 den
 // gebuchten Beträgen (Sondertilgung senkt sie, Minderzahlung nicht), alle
 // anderen Kennzahlen bleiben planbasiert und vom Zahlungsfortschritt unabhängig.
-export function loanInterestSummary(loan, payments = [], currentInstallment = payments.length + 1) {
+function loanInterestSummary(loan, payments = [], currentInstallment = payments.length + 1) {
   if (!loan.interest_mode || loan.interest_mode === 'none' || loan.principal == null) return null;
   const calc = computeLoanSchedule({
     principal: loan.principal,
