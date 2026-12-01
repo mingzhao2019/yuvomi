@@ -393,6 +393,7 @@
     "test:module-facades": "node scripts/with-env.mjs DB_PATH=:memory: node --test test/test-module-facades.js",
     "test:vendor-policy": "node --test test/test-vendor-policy.js",
     "test:safe-url": "node --test test/test-safe-url.js",
+    "test:shell-slots": "node --test test/test-shell-slots.js",
     "test:dev-server": "node --test test/test-dev-server.js",
     "test:icon-picker-request": "node --loader ./test/test-browser-loader.mjs --test test/test-icon-picker-request.js",
     "test:token-scopes": "node --test test/test-token-scopes.js",
