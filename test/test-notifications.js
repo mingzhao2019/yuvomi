@@ -74,7 +74,7 @@ function makeDb({ withNotificationTables = true } = {}) {
       due_time TEXT,
       start_date TEXT,
       created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      visibility TEXT NOT NULL DEFAULT 'all', status TEXT NOT NULL DEFAULT 'open', archived_at TEXT
+      visibility TEXT NOT NULL DEFAULT 'all', archived_at TEXT
     );
     CREATE TABLE task_assignments (task_id INTEGER NOT NULL, user_id INTEGER NOT NULL);
     CREATE TABLE calendar_events (
@@ -877,8 +877,8 @@ test('completed recurring task suppresses its reminder while the next open insta
   assert.equal(db.prepare('SELECT pushed_at FROM reminders WHERE id = 1').get().pushed_at, null);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries WHERE reminder_id = 1').get().c, 0);
 
-  // Suppression is non-destructive: undoing completion restores the original
-  // reminder and follows the existing overdue-reminder behavior.
+  // A reminder that became due while the task was closed is missed. Reopening
+  // the task must not resurrect that already-dismissed reminder.
   db.prepare("UPDATE tasks SET status = 'open' WHERE id = 1").run();
   const reopened = await processDueNotifications({
     database: db,
@@ -887,8 +887,8 @@ test('completed recurring task suppresses its reminder while the next open insta
     providers,
     now: new Date('2026-08-28T09:47:00.000Z'),
   });
-  assert.equal(reopened.due, 1);
-  assert.deepEqual(payloads.map((payload) => payload.body), ['September task', 'August task']);
+  assert.deepEqual(reopened, { due: 0, attempted: 0, sent: 0, failed: 0, skipped: 0 });
+  assert.deepEqual(payloads.map((payload) => payload.body), ['September task']);
 });
 
 test('completing a task stops retries for an already failed reminder delivery', async () => {

@@ -494,13 +494,7 @@ router.get('/pending', validateRequest(), (req, res) => {
         AND r.dismissed   = 0
         AND ${remindAtUtcSql('r.remind_at')} <= ?
         AND r.entity_type IN (${origins.map(() => '?').join(', ')})
-        AND NOT (
-          r.entity_type = 'task'
-          AND EXISTS (
-            SELECT 1 FROM tasks completed_task
-             WHERE completed_task.id = r.entity_id AND completed_task.status = 'done'
-          )
-        )
+        AND ${openTaskReminderSql('r')}
         -- Der Titel wird nur fuer eine Zeile aufgeloest, die der Aufrufer
         -- sieht (services/reminder-targets.js). Das Modulrecht darueber sagt
         -- nichts ueber die einzelne Aufgabe, und die Sichtbarkeit aendert sich
