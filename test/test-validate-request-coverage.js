@@ -162,7 +162,7 @@ const MIGRATED = [
   'server/routes/dashboard.js',
   'server/routes/calendar/google.js', 'server/routes/calendar/apple.js', 'server/routes/calendar/caldav.js',
   'server/routes/calendar/outlook.js',
-  'server/routes/tasks.js',
+  'server/routes/tasks/index.ts',
   'server/routes/preferences.js', 'server/routes/push.js',
   'server/routes/caldav-server-management.js',
   'server/auth.js',
