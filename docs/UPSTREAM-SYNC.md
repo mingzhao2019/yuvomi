@@ -22,56 +22,56 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-11-27 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `e68027b21ddeceefdf253aa3f2d6750d571f661b` (v2.96.0). The
+Last verified: **2026-12-02 UTC**. Local `main` is fast-forwarded to
+`upstream/main` at `4eb2053e3ec366b2fe7149fad1532d492aa3e43d` (v2.97.0). The
 selective integration started from local `custom` at
-`0c09b16cb41819f0322777b0e631c8779546b349`, used `40a3f13e4` as the semantic
-upstream baseline, reviewed and adopted all 33 commits through v2.96.0, and
-reached code integration commit `1407c6233` before this documentation update.
+`d99cc041c`, used the dated branch
+`custom-upstream-selective-2026-12-01`, and reviewed and adopted all 54 commits
+after the previous upstream baseline.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `e68027b21ddeceefdf253aa3f2d6750d571f661b` | Local upstream-compatible baseline matches the current upstream tip (v2.96.0). |
+| `main`, `upstream/main` | `4eb2053e3ec366b2fe7149fad1532d492aa3e43d` | Local upstream-compatible baseline matches the current upstream tip (v2.97.0). |
 | `custom` | fast-forward target includes the integration record | Product branch after the selective integration; it is not pushed by this run. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
-| temporary integration | removed after fast-forward | Used only to review and validate the 33 upstream commits. |
+| temporary integration | removed after fast-forward | Used only to review and validate the 54 upstream commits. |
 
-The integration includes every upstream commit from `a0ecf4f28` through
-`e68027b21`, including the migration/schema-baseline refactor, transaction
-wrapper conversion, password safety fixes, serialized provider sync, storage
-target checks, and v2.96.0 release metadata. It preserves the custom task-list
-and Microsoft To Do paths, bidirectional Outlook behavior, Google/CalDAV/ICS
-provider contracts, local calendar display customization, notification
-ownership, inventory/assets, dashboard widgets, device pairing, and
-split-guest boundaries. The overlap repairs also retain the custom Outlook
-`syncStartDate` patch, custom CalDAV task-list identities, multi-calendar/To Do
-state, and named OpenAPI request schemas and account errors consistent with
-their handlers. The Outlook conflict was repaired after detecting stale
-conflict markers in the earlier integration commit; the final code has one
-serialized sync entry point and rechecks the account, event, and target
-calendar after external waits.
+The integration includes every upstream commit after
+`e68027b21ddeceefdf253aa3f2d6750d571f661b` through
+`4eb2053e3ec366b2fe7149fad1532d492aa3e43d`, including the v2.97.0 release,
+authentication and passkey work, Paperless integration, reminder semantics,
+OpenAPI validation, notification changes, PWA metadata, and the quick-links
+browser coverage. It preserves the custom task-list and Microsoft To Do paths,
+bidirectional Outlook behavior, Google/CalDAV/ICS provider contracts, local
+calendar display customization, notification ownership, inventory/assets,
+dashboard widgets, device pairing, and split-guest boundaries. The overlap
+repairs also retain the custom Outlook `syncStartDate` patch, custom CalDAV
+task-list identities, multi-calendar/To Do state, named OpenAPI request
+schemas, and account errors consistent with their handlers.
 
-The modular migration layout is preserved with append-only custom history:
-migrations 285–289 retain the custom/upstream reconciliation, 290 and 291
-append the upstream recipes and split-expense definitions, and 292–294 retain
-the custom CalDAV/search-index additions. The budget-category routes and tests,
-calendar color picker, account labels, complete locale key set, Pantry product
-semantics, and notification fetch guard were all reconciled.
+The append-only migration history remains authoritative: custom migration 0286
+(`external_rrule`) is retained, while the Paperless schema was appended as
+0304 after the existing custom migrations. The sync also centralizes the
+Microsoft Windows-to-IANA timezone vocabulary, accepts both upstream and
+custom calendar-source color precedence in the lint guard, retains the custom
+auth user-id guard, and keeps the shared open-task predicate on the pending
+reminder route.
 
-Focused validation was run as requested; the full `npm test` suite was not
-run. The synchronization paths passed: Outlook sync (54/54), Outlook target
-routes (6/6), CardDAV (170/170), CalDAV writable-target compatibility (22/22),
-calendar routes (228/228), CalDAV reminders (39/39), and CalDAV To Do outbound
-(1/1). The transaction, sync-lock, append-only migration, locale JSON, and
-schema-baseline consistency checks also passed. `git diff --check`, JavaScript
-syntax checks, and package/lock version consistency passed.
+Focused validation was run; the full `npm test` suite was not run. The
+following passed: migrations/schema checks, lint baseline (95/95), Microsoft
+To Do and calendar color tests (2/2), Outlook sync (54/54), Outlook target
+routes (6/6), configured CalDAV path (8/8), reminders (11/11), done-task
+reminders (7/7), notifications (78/78), dashboard (191/191), notification
+badge (6/6), and the complete Paperless chain (38/38, 1/1, 18/18, 21/21,
+4/4). `git diff --check` and the override-generator check also passed.
 
-`test/test-schema-baseline.js` was also run after regenerating the baseline:
-19/22 subtests passed; its three retry/race assertions differ under this
-runner's Node `v22.23.2` and experimental `node:sqlite` behavior (the package
-requires Node `^24.12.0 || >=26.0.0`). They are recorded as a runtime mismatch,
-not hidden by a code change. Product-specific behavior remains authoritative on
-`custom`; the full list is maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
+The quick-links browser suite and component harness both built successfully but
+could not launch because the pinned Chrome 158 executable is not installed and
+no system Chrome is available. TypeScript checking is not green under the
+available Node `v22.23.2`; the package requires Node `^24.12.0 || >=26.0.0`, and
+the resulting baseline mismatch was not hidden by changing the baseline.
+Product-specific behavior remains authoritative on `custom`; the full list is
+maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
 
 ## Image publication and verification
 
