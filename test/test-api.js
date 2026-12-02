@@ -810,7 +810,7 @@ const EXPLAINED_REFUSALS = [
   ['routes/pantry.js', 'Read access to the shopping list is required.', 'cross_module_access'],
   ['routes/housekeeping.js', 'Write access to the shopping list is required.', 'cross_module_access'],
   ['routes/birthdays.js', 'Contact access is required to import birthdays.', 'cross_module_access'],
-  ['routes/split-expenses.js', 'Write access to contacts is required to add a contact without an account.', 'cross_module_access'],
+  ['routes/split-expenses/groups.ts', 'Write access to contacts is required to add a contact without an account.', 'cross_module_access'],
   ['routes/calendar/sync-targets.js', 'Write access to the calendar is required.', 'cross_module_access'],
   // Der Satz steht in der Fehlerklasse; die Antwort baut `sendDocumentLinkRefusal`.
   ['services/document-links.js', 'err.message, code: 403', 'cross_module_access'],
@@ -962,7 +962,7 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/inventory/items.js: linkError.reason', { sites: 1, at403: [], why: 'linkabilityError: feste 400' }],
   ['routes/inventory/items.js: reason (Kurzform)', { sites: 2, at403: [], why: 'validateItemFields: feste 400' }],
   ['routes/inventory/items.js: result.reason', { sites: 3, at403: [], why: 'Inventory-Link- und Tracking-Fehler: 400, 404 oder 409' }],
-  ['routes/split-expenses.js: err.reason', { sites: 1, at403: [],
+  ['routes/split-expenses/core.ts: err.reason', { sites: 1, at403: [],
     why: 'Refusal: ein Grund nur an 409 (email_in_use, group_archived); die 403 dort tragen keinen' }],
   ['routes/system.js: backup?.lastError?.reason ?? null', { sites: 1, at403: [],
     why: 'Diagnose (Phase 1b F): Feld `backup.reason` einer festen 200, der Grund des letzten Backup-Fehlschlags aus der geschlossenen Menge' }],
