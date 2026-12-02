@@ -22,7 +22,7 @@ import { syncTaskCompletion, recordCompletion, revokeCompletion } from './task-c
 import * as todoOutbound from './caldav-todo-outbound.js';
 import { ensureCalDavTaskList } from './task-lists.js';
 import { isOwnUidOfRow } from '../utils/own-uid.js';
-import { createRefusalStop } from './calendar-outbound.js';
+import { createRefusalStop } from './calendar-outbound/policy.js';
 import { runSerialized } from '../utils/sync-lock.js';
 import { calendarDisplayName } from '../utils/calendar-meta.js';
 import { readAllDefaultAssignees, readDefaultAssignees, writeDefaultAssignees } from './default-assignees.js';
