@@ -415,10 +415,10 @@ function parseAssignedTo(val) {
  * @param {number[]} [stored] die schon gespeicherten Zuweisungen
  * @returns {number[]}
  */
-function assigneeStrangers(userIds, stored = []) {
-  const exists = db.get().prepare('SELECT 1 FROM users WHERE id = ?');
+function assigneeStrangers(database, userIds, stored = []) {
+  const exists = database.prepare('SELECT 1 FROM users WHERE id = ?');
   const unknown = userIds.filter((id) => !exists.get(id));
-  return [...new Set([...unknown, ...newNonMembers(userIds, { stored })])];
+  return [...new Set([...unknown, ...newNonMembers(database, userIds, { stored })])];
 }
 
 function setAssignments(d, taskId, userIds) {
@@ -442,7 +442,7 @@ function setAssignments(d, taskId, userIds) {
  * (nur Titel) kommt deshalb unveraendert als Bestand zurueck.
  * Zurueck: { ok, mode, pool } | { ok: false, error }.
  */
-function parseRotationInput(body, { isRecurring, assignedUserIds = [], existingRows = null }) {
+function parseRotationInput(database, body, { isRecurring, assignedUserIds = [], existingRows = null }) {
   const modePresent = body.rotation_mode !== undefined;
   const poolPresent = body.rotation_pool !== undefined;
   if (!modePresent && !poolPresent) return { ok: true, mode: undefined, pool: undefined };
@@ -470,14 +470,14 @@ function parseRotationInput(body, { isRecurring, assignedUserIds = [], existingR
   // nicht (eigene 404-Wege der Routes) - der Pool hat keinen, also prueft der
   // Bestand hier selbst: sonst landete eine unbekannte id als FK-500.
   if (pool) {
-    const exists = db.get().prepare('SELECT 1 FROM users WHERE id = ?');
+    const exists = database.prepare('SELECT 1 FROM users WHERE id = ?');
     const missing = pool.filter((id) => !exists.get(id));
     if (missing.length) return { ok: false, error: `Unknown user in rotation_pool: ${missing.join(', ')}.` };
     // "Schon gespeichert" ist hier der Pool-Bestand, nicht die Zuweisung: ein
     // Client, der ein GET (rotation_pool inklusive deaktiviertem Mitglied)
     // unveraendert zurueckschickt, darf nicht an der Deaktivierung des
     // Mitglieds scheitern - der Bestand wird behalten, nicht neu gewaehlt.
-    const strangers = newNonMembers(pool, {
+    const strangers = newNonMembers(database, pool, {
       stored: [...assignedUserIds, ...(existingRows ?? []).map((r) => r.user_id)],
     });
     if (strangers.length) return { ok: false, error: nonMemberMessage(strangers) };
@@ -1908,13 +1908,13 @@ router.post('/', validateRequest(), (req, res) => {
   const firstUid = userIds[0] ?? null;
   // Zuweisen nur an Haushaltsmitglieder (#1207) - dieselbe Liste, die
   // `meta/options` anbietet. Eine neue Aufgabe hat noch keinen Stand.
-  const strangers = assigneeStrangers(userIds);
+  const strangers = assigneeStrangers(db.get(), userIds);
   if (strangers.length) return res.status(400).json({ error: nonMemberMessage(strangers), code: 400 });
 
   // Rotation (migration 277). Erst nach der Mitgliederpruefung der regulaeren
   // Zuweisung: fuer den Pool gilt dieselbe Liste, und der Fehler soll den
   // selben Weg nehmen wie bei assigned_to.
-  const rotationIn = parseRotationInput(req.body, {
+  const rotationIn = parseRotationInput(db.get(), req.body, {
     isRecurring: !!is_recurring, assignedUserIds: userIds,
   });
   if (!rotationIn.ok) return res.status(400).json({ error: rotationIn.error, code: 400 });
@@ -2110,7 +2110,7 @@ router.put('/:id', validateRequest(), (req, res) => {
     const firstUid = userIds[0] ?? null;
     // Neu nur Haushaltsmitglieder (#1207). Wer schon zugewiesen ist, bleibt
     // es - auch eine Haushaltskraft an einer aelteren Aufgabe.
-    const strangers = assigneeStrangers(userIds, assignedBefore);
+    const strangers = assigneeStrangers(db.get(), userIds, assignedBefore);
     if (strangers.length) return res.status(400).json({ error: nonMemberMessage(strangers), code: 400 });
 
     // Rotation (migration 277). Der Pool darf nur, was auch die Aufgabe selbst duerfte
@@ -2118,7 +2118,7 @@ router.put('/:id', validateRequest(), (req, res) => {
     // reist als existingRows mit: der Merge haelt Positionen und deaktivierte
     // Mitglieder durch Saves durch, die den Pool nicht anfassen (#1763).
     const rotationRows = rotationPoolRows(db.get(), task.id);
-    const rotationIn = parseRotationInput(req.body, {
+    const rotationIn = parseRotationInput(db.get(), req.body, {
       isRecurring: !!is_recurring, assignedUserIds: userIds, existingRows: rotationRows,
     });
     if (!rotationIn.ok) return res.status(400).json({ error: rotationIn.error, code: 400 });
@@ -2949,7 +2949,7 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
       });
     }
     if (completesForeignSeries(prev, status)) return res.status(409).json(FOREIGN_SERIES_ERROR);
-    const actor = displayActingPerson(req, req.body.done_by_user_id, 'tasks', { db: db.get() });
+    const actor = displayActingPerson(db.get(), req, req.body.done_by_user_id, 'tasks');
     if (!actor.ok) {
       return res.status(actor.status).json({ error: actor.error, code: actor.status, ...(actor.reason ? { reason: actor.reason } : {}) });
     }
@@ -3063,7 +3063,7 @@ router.patch('/:id/status', validateRequest(), (req, res) => {
   const doneByUserId = displayDoneBy != null
     ? (namesDoer ? displayDoneBy : null)
     : (namesDoer ? Number(doneByRaw) : null);
-  if (displayDoneBy == null && namesDoer && !isHouseholdMember(doneByUserId, { db: db.get() })) {
+  if (displayDoneBy == null && namesDoer && !isHouseholdMember(db.get(), /** @type {number} */ (doneByUserId))) {
     return res.status(400).json({ error: nonMemberMessage([doneByUserId]), code: 400 });
   }
 
