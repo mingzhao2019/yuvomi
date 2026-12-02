@@ -816,7 +816,7 @@ const EXPLAINED_REFUSALS = [
   ['services/document-links.js', 'err.message, code: 403', 'cross_module_access'],
   ['routes/contacts.js', 'A household member cannot be deleted from the contact list.', 'family_member_contact'],
   ['routes/contacts.js', 'can change the email addresses of a household member.', 'contact_email_protected'],
-  ['routes/documents.js', 'Not authorized to delete every document in this folder.', 'FOLDER_DOCUMENTS_NOT_MANAGEABLE'],
+  ['routes/documents/folders.ts', 'Not authorized to delete every document in this folder.', 'FOLDER_DOCUMENTS_NOT_MANAGEABLE'],
 ];
 
 test('jede 403 mit eigener Auskunft traegt ihren reason', () => {
@@ -993,7 +993,7 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/tasks.js: reason (Kurzform)', { sites: 2, at403: [],
     why: 'Task-Validierungsfehler: die Kurzform reicht feste 400-Gruende weiter' }],
   // parseDataUrl (#1909): der Fall einer gewaehlten Datei (Typ, Inhalt, leer).
-  ['routes/documents.js: parsed.reason', { sites: 1, at403: [], why: 'parseDataUrl: feste 400' }],
+  ['routes/documents/items.ts: parsed.reason', { sites: 1, at403: [], why: 'parseDataUrl: feste 400' }],
   // problemBody (#1909): der Grund einer Abo-Pruefung, nur bei genau einem Befund.
   ['routes/subscriptions.js: items[0].reason', { sites: 1, at403: [], why: 'problemBody: feste 400' }],
   ['routes/tasks.js: result.reason', { sites: 1, at403: [], why: 'feste 409' }],
