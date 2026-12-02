@@ -24,6 +24,7 @@ import {
   householdTimeZone,
   isValidTimeZone,
   localToUTC,
+  microsoftTimeZone,
   shiftDateKey,
   todayKey,
   utcToWall,
@@ -48,37 +49,6 @@ const SCOPES = 'offline_access Calendars.ReadWrite Tasks.ReadWrite User.Read';
 const DEFAULT_SYNC_MONTHS = 6;
 const SYNC_RANGE_MONTHS = 24;
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MICROSOFT_TIME_ZONES = new Map(Object.entries({
-  'UTC': 'UTC',
-  'GMT Standard Time': 'Europe/London',
-  'W. Europe Standard Time': 'Europe/Berlin',
-  'Central Europe Standard Time': 'Europe/Budapest',
-  'Romance Standard Time': 'Europe/Paris',
-  'Central European Standard Time': 'Europe/Warsaw',
-  'E. Europe Standard Time': 'Europe/Chisinau',
-  // Microsoft groups Helsinki/Kyiv/Riga/Sofia/Tallinn/Vilnius under one
-  // Windows ID. Helsinki is the closest IANA representative for Yuvomi's
-  // household-timezone semantics and avoids labelling Finnish imports as Kyiv.
-  'FLE Standard Time': 'Europe/Helsinki',
-  'GTB Standard Time': 'Europe/Bucharest',
-  'Eastern Standard Time': 'America/New_York',
-  'Central Standard Time': 'America/Chicago',
-  'Mountain Standard Time': 'America/Denver',
-  'Pacific Standard Time': 'America/Los_Angeles',
-  'US Mountain Standard Time': 'America/Phoenix',
-  'Atlantic Standard Time': 'America/Halifax',
-  'Newfoundland Standard Time': 'America/St_Johns',
-  'Hawaiian Standard Time': 'Pacific/Honolulu',
-  'Alaskan Standard Time': 'America/Anchorage',
-  'China Standard Time': 'Asia/Shanghai',
-  'Tokyo Standard Time': 'Asia/Tokyo',
-  'Korea Standard Time': 'Asia/Seoul',
-  'India Standard Time': 'Asia/Kolkata',
-  'Singapore Standard Time': 'Asia/Singapore',
-  'AUS Eastern Standard Time': 'Australia/Sydney',
-  'E. Australia Standard Time': 'Australia/Brisbane',
-  'New Zealand Standard Time': 'Pacific/Auckland',
-}).map(([name, zone]) => [name.toLowerCase(), zone]));
 
 // Die Zone, in der Yuvomi seine zonenlosen Wanduhrzeiten meint. Bis v2.27.0 stand
 // hier fest 'Europe/Berlin' - als "Parität mit dem Google-Outbound" begründet,
@@ -132,7 +102,7 @@ function effectiveSyncStartDate(selection, now = new Date()) {
 
 function graphTimeZone(value, fallback = outlookTimeZone()) {
   const raw = String(value || '').trim();
-  const mapped = MICROSOFT_TIME_ZONES.get(raw.toLowerCase()) || raw;
+  const mapped = microsoftTimeZone(raw);
   return isValidTimeZone(mapped) ? mapped : fallback;
 }
 

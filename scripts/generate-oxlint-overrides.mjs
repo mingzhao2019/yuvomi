@@ -399,10 +399,12 @@ const COLOR_OWN_SELECTORS = [
   { selector: "LogicalExpression[operator='||'][left.property.name='color']:matches([right.name=/([Cc]olor|COLOR)$/], [right.property.name=/([Cc]olor|COLOR)$/]):not([right.name='fallbackColor'])", message: COLOR_OWN },
 ];
 const COLOR_OWN_FILES = ['server/services/caldav-sync.js', 'server/services/apple-calendar.js', 'server/services/google-calendar.js', 'server/services/ics-subscription.js'];
-// CAL-COLOR-READ (same suite): every cal_color a read path delivers reads both pots,
-// COALESCE(ec.color, isub.color): ICS subscriptions have no external_calendars row.
-const COLOR_READ = 'CAL-COLOR-READ: cal_color is COALESCE(ec.color, isub.color); subscription events have no external_calendars row and lose their colour otherwise.';
-const COLOR_READ_RE = '/(?<!COALESCE\\(ec\\.color,\\s*isub\\.color\\)\\s*)\\bAS\\s+cal_color\\b/';
+// CAL-COLOR-READ (same suite): every cal_color a read path delivers reads both pots.
+// The upstream order is ec first; custom source identity keeps the subscription
+// first when both references are present. ICS subscriptions have no external
+// calendars row, so either order must retain both sources.
+const COLOR_READ = 'CAL-COLOR-READ: cal_color coalesces ec.color and isub.color; subscription events have no external_calendars row and need both sources.';
+const COLOR_READ_RE = '/(?<!COALESCE\\((?:ec\\.color,\\s*isub\\.color|isub\\.color,\\s*ec\\.color)\\)\\s*)\\bAS\\s+cal_color\\b/';
 const COLOR_READ_SELECTORS = [
   { selector: `Literal[value=${COLOR_READ_RE}]`, message: COLOR_READ },
   { selector: `TemplateElement[value.raw=${COLOR_READ_RE}]`, message: COLOR_READ },

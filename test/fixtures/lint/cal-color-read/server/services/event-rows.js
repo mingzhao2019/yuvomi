@@ -13,6 +13,8 @@ export function right(db, id) {
     // Both pots through COALESCE: silent.
     db.prepare(`SELECT COALESCE(ec.color, isub.color) AS cal_color FROM calendar_events ec WHERE ec.id = ?`).get(id),
     db.prepare(`SELECT COALESCE(ec.color,isub.color)  AS  cal_color FROM calendar_events ec WHERE ec.id = ?`).get(id),
+    // Custom source identity may deliberately give the subscription precedence.
+    db.prepare(`SELECT COALESCE(isub.color, ec.color) AS cal_color FROM calendar_events ec WHERE ec.id = ?`).get(id),
     // Another name: silent.
     db.prepare(`SELECT ec.color AS cal_colour FROM calendar_events ec WHERE ec.id = ?`).get(id),
   ];

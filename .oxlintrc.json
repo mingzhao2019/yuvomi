@@ -341,12 +341,12 @@
         "yv/cal-color-read": [
           "error",
           {
-            "selector": "Literal[value=/(?<!COALESCE\\(ec\\.color,\\s*isub\\.color\\)\\s*)\\bAS\\s+cal_color\\b/]",
-            "message": "CAL-COLOR-READ: cal_color is COALESCE(ec.color, isub.color); subscription events have no external_calendars row and lose their colour otherwise."
+            "selector": "Literal[value=/(?<!COALESCE\\((?:ec\\.color,\\s*isub\\.color|isub\\.color,\\s*ec\\.color)\\)\\s*)\\bAS\\s+cal_color\\b/]",
+            "message": "CAL-COLOR-READ: cal_color coalesces ec.color and isub.color; subscription events have no external_calendars row and need both sources."
           },
           {
-            "selector": "TemplateElement[value.raw=/(?<!COALESCE\\(ec\\.color,\\s*isub\\.color\\)\\s*)\\bAS\\s+cal_color\\b/]",
-            "message": "CAL-COLOR-READ: cal_color is COALESCE(ec.color, isub.color); subscription events have no external_calendars row and lose their colour otherwise."
+            "selector": "TemplateElement[value.raw=/(?<!COALESCE\\((?:ec\\.color,\\s*isub\\.color|isub\\.color,\\s*ec\\.color)\\)\\s*)\\bAS\\s+cal_color\\b/]",
+            "message": "CAL-COLOR-READ: cal_color coalesces ec.color and isub.color; subscription events have no external_calendars row and need both sources."
           }
         ],
         "yv/series-authored": [
