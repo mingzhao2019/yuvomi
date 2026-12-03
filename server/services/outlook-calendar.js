@@ -11,9 +11,17 @@
  * landet in outlook_calendar_conflicts, bis jemand ausdrücklich eine Seite wählt.
  */
 
-import { runSerialized } from '../utils/sync-lock.js';
+import { runSerializedDb } from '../utils/sync-lock.js';
 import { createLogger } from '../logger.js';
 const log = createLogger('Outlook');
+
+/** @typedef {ReturnType<typeof import('../db.js').get>} Connection */
+
+let activeConnection = null;
+
+function connectionFor(conn = null) {
+  return conn ?? activeConnection ?? db.get();
+}
 
 import crypto from 'node:crypto';
 import * as db from '../db.js';
@@ -57,7 +65,7 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Stunden verschoben zu Outlook, und installation.md musste die Abweichung als
 // Einschränkung dokumentieren. Jetzt ist es dieselbe Haushaltszone wie überall
 // sonst (#829).
-const outlookTimeZone = () => householdTimeZone(db.get());
+const outlookTimeZone = (conn = null) => householdTimeZone(connectionFor(conn));
 
 function pad2(value) {
   return String(value).padStart(2, '0');
@@ -89,11 +97,11 @@ function isValidDateKey(value) {
 }
 
 function defaultSyncStartDate(now = new Date()) {
-  return addMonthsToDateKey(todayKey(db.get(), now), -DEFAULT_SYNC_MONTHS);
+  return addMonthsToDateKey(todayKey(connectionFor(), now), -DEFAULT_SYNC_MONTHS);
 }
 
 function defaultSyncEndDate(now = new Date()) {
-  return addMonthsToDateKey(todayKey(db.get(), now), SYNC_RANGE_MONTHS);
+  return addMonthsToDateKey(todayKey(connectionFor(), now), SYNC_RANGE_MONTHS);
 }
 
 function effectiveSyncStartDate(selection, now = new Date()) {
@@ -178,12 +186,15 @@ function assertConfigured() {
 // Konten
 // --------------------------------------------------------
 
-function getAccountById(accountId, database = db.get()) {
-  return database.prepare('SELECT * FROM outlook_accounts WHERE id = ?').get(accountId);
+function getAccountById(connOrAccountId, maybeAccountId) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? maybeAccountId : connOrAccountId;
+  return conn.prepare('SELECT * FROM outlook_accounts WHERE id = ?').get(accountId);
 }
 
-function getAllAccounts() {
-  return db.get().prepare('SELECT * FROM outlook_accounts').all();
+function getAllAccounts(conn = connectionFor()) {
+  return conn.prepare('SELECT * FROM outlook_accounts').all();
 }
 
 /**
@@ -194,13 +205,16 @@ function getAllAccounts() {
  * @param {number} accountId
  * @returns {boolean}
  */
-function accountExists(accountId) {
-  return db.get().prepare('SELECT 1 FROM outlook_accounts WHERE id = ?').get(accountId) !== undefined;
+function accountExists(connOrAccountId, maybeAccountId) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? maybeAccountId : connOrAccountId;
+  return conn.prepare('SELECT 1 FROM outlook_accounts WHERE id = ?').get(accountId) !== undefined;
 }
 
-function listAccounts() {
+function listAccounts(conn = connectionFor()) {
   // Tokens bewusst NICHT zurückgeben (Muster caldav-sync.listAccounts).
-  return db.get().prepare(`
+  return conn.prepare(`
     SELECT id, name, email, needs_reauth, todo_needs_reauth, created_at,
            last_sync, last_error, auto_sync_calendar_id, owner_user_id
     FROM outlook_accounts
@@ -242,9 +256,14 @@ function assertSyncTargetsSafe(conn, account, candidates = collectCandidates(con
  * Der Auto-Sync-Zielkalender muss beschreibbar sein und wird beim Setzen
  * automatisch als Push-Ziel aktiviert (enabled=1).
  */
-function updateAccount(accountId, { name, autoSyncCalendarId, ownerUserId } = {}) {
-  const conn = db.get();
-  const account = getAccountById(accountId, conn);
+function updateAccount(connOrAccountId, accountIdOrFields, maybeFields) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? accountIdOrFields : connOrAccountId;
+  const { name, autoSyncCalendarId, ownerUserId } = hasConnection
+    ? (maybeFields || {})
+    : (accountIdOrFields || {});
+  const account = getAccountById(conn, accountId);
   if (!account) throw new Error(`Account ${accountId} not found.`);
 
   const updates = [];
@@ -317,15 +336,18 @@ function updateAccount(accountId, { name, autoSyncCalendarId, ownerUserId } = {}
     conn.prepare(`UPDATE outlook_accounts SET ${updates.join(', ')} WHERE id = ?`).run(...values);
     if ((autoSyncCalendarId !== undefined || ownerUserId !== undefined)
         && proposedAutoSyncCalendarId && proposedOwnerUserId) {
-      assertSyncTargetsSafe(conn, getAccountById(accountId, conn));
+      assertSyncTargetsSafe(conn, getAccountById(conn, accountId));
     }
   });
   return { success: true };
 }
 
 
-function deleteAccount(accountId) {
-  const account = getAccountById(accountId);
+function deleteAccount(connOrAccountId, maybeAccountId) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? maybeAccountId : connOrAccountId;
+  const account = getAccountById(conn, accountId);
   if (!account) throw new Error(`Account ${accountId} not found.`);
 
   // Bereits gepushte Events bleiben in Outlook stehen (kein Token-Zugriff mehr
@@ -333,12 +355,12 @@ function deleteAccount(accountId) {
   // Spiegel dürfen nach dem Trennen nicht als tote Outlook-Events im Kalender
   // hängen bleiben. Hat ein Event noch einen Link zu einem anderen Konto, bleibt
   // dieser Link führend und das Event wird nicht abgekoppelt.
-  db.get().prepare(`
+  conn.prepare(`
     UPDATE calendar_events
     SET target_outlook_account_id = NULL, target_outlook_calendar_id = NULL
     WHERE target_outlook_account_id = ?
   `).run(accountId);
-  db.get().prepare(`
+  conn.prepare(`
     UPDATE calendar_events
        SET external_source = 'local', external_calendar_id = NULL,
            external_object_url = NULL, outbound_dirty = 0, outbound_attempts = 0
@@ -352,7 +374,7 @@ function deleteAccount(accountId) {
   // To Do mirrors are household data. Detach them before removing the OAuth
   // account, just like CalDAV mirrors, so a disconnected account cannot leave
   // tasks pointing at a provider identity that can no longer be synchronized.
-  db.get().prepare(`
+  conn.prepare(`
     UPDATE tasks
        SET external_source = 'local', external_uid = NULL,
            external_account_id = NULL, external_object_url = NULL,
@@ -362,11 +384,11 @@ function deleteAccount(accountId) {
   // To Do list identities belong to this OAuth account. Removing them also
   // clears the task-list navigation for a deliberately disconnected account;
   // the FK turns mirrored tasks into unassigned local tasks.
-  db.get().prepare(`
+  conn.prepare(`
     DELETE FROM task_lists WHERE provider = 'microsoft_todo' AND external_account_id = ?
   `).run(accountId);
   // CASCADE räumt outlook_calendar_selection + outlook_event_links auf.
-  db.get().prepare('DELETE FROM outlook_accounts WHERE id = ?').run(accountId);
+  conn.prepare('DELETE FROM outlook_accounts WHERE id = ?').run(accountId);
 
   log.info(`Deleted Outlook account ${accountId} ("${account.name}").`);
   return { success: true };
@@ -437,7 +459,11 @@ function expiryFromNow(expiresIn) {
  * Bei invalid_grant: needs_reauth=1 setzen und ReauthRequiredError werfen.
  * @returns {Promise<string>} Access-Token
  */
-async function ensureAccessToken(account, fetchImpl = fetch, database = db.get()) {
+async function ensureAccessToken(connOrAccount, accountOrFetch = fetch, maybeFetch = fetch) {
+  const hasConnection = connOrAccount && typeof connOrAccount.prepare === 'function';
+  const database = hasConnection ? connOrAccount : connectionFor();
+  const account = hasConnection ? accountOrFetch : connOrAccount;
+  const fetchImpl = hasConnection ? maybeFetch : accountOrFetch;
   const accountId = account?.id;
   const readCurrent = () => (accountId == null
     ? account
@@ -500,7 +526,11 @@ async function ensureAccessToken(account, fetchImpl = fetch, database = db.get()
  * @param {string} code
  * @returns {Promise<{accountId: number}>}
  */
-async function handleCallback(code, fetchImpl = fetch) {
+async function handleCallback(connOrCode, codeOrFetch = fetch, maybeFetch = fetch) {
+  const hasConnection = connOrCode && typeof connOrCode.prepare === 'function';
+  const conn = hasConnection ? connOrCode : connectionFor();
+  const code = hasConnection ? codeOrFetch : connOrCode;
+  const fetchImpl = hasConnection ? maybeFetch : codeOrFetch;
   const tokens = await tokenRequest({ grant_type: 'authorization_code', code }, fetchImpl);
   if (!tokens.refresh_token) {
     throw new Error('[Outlook] No refresh token received - check that offline_access scope is granted.');
@@ -511,7 +541,7 @@ async function handleCallback(code, fetchImpl = fetch) {
   const name  = me.displayName || email || 'Outlook';
 
   const existing = me.id
-    ? db.get().prepare(`
+    ? conn.prepare(`
         SELECT id
         FROM outlook_accounts
         WHERE ms_user_id = ?
@@ -520,7 +550,7 @@ async function handleCallback(code, fetchImpl = fetch) {
 
   let accountId;
   if (existing) {
-    db.get().prepare(`
+    conn.prepare(`
       UPDATE outlook_accounts
       SET email = ?, access_token = ?, refresh_token = ?, token_expiry = ?,
           needs_reauth = 0, todo_needs_reauth = 0, last_error = NULL
@@ -529,7 +559,7 @@ async function handleCallback(code, fetchImpl = fetch) {
     accountId = existing.id;
     log.info(`Reconnected Outlook account ${accountId} (${email || 'unknown'}).`);
   } else {
-    const result = db.get().prepare(`
+    const result = conn.prepare(`
       INSERT INTO outlook_accounts (name, ms_user_id, email, access_token, refresh_token, token_expiry)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(name, me.id || null, email, tokens.access_token, tokens.refresh_token, expiryFromNow(tokens.expires_in));
@@ -537,7 +567,7 @@ async function handleCallback(code, fetchImpl = fetch) {
     log.info(`Connected Outlook account ${accountId} (${email || 'unknown'}).`);
   }
 
-  await refreshCalendarSelection(accountId, tokens.access_token, fetchImpl);
+  await refreshCalendarSelection(conn, accountId, tokens.access_token, fetchImpl);
   return { accountId };
 }
 
@@ -616,7 +646,12 @@ function graphPath(value) {
 // Kalenderauswahl
 // --------------------------------------------------------
 
-async function refreshCalendarSelection(accountId, accessToken, fetchImpl = fetch) {
+async function refreshCalendarSelection(connOrAccountId, accountIdOrToken, tokenOrFetch = fetch, maybeFetch = fetch) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? accountIdOrToken : connOrAccountId;
+  const accessToken = hasConnection ? tokenOrFetch : accountIdOrToken;
+  const fetchImpl = hasConnection ? maybeFetch : tokenOrFetch;
   const calendars = [];
   let path = '/me/calendars?$select=id,name,hexColor,canEdit,isDefaultCalendar&$top=50';
   while (path) {
@@ -626,7 +661,6 @@ async function refreshCalendarSelection(accountId, accessToken, fetchImpl = fetc
     path = graphPath(data['@odata.nextLink']);
   }
 
-  const conn = db.get();
   withTx(conn, () => {
     // Alle lokalen Synchronisationszustände bekannter Kalender überleben den
     // Refresh. Ein Kalender-Refresh darf weder den Datumsbereich noch den
@@ -669,11 +703,14 @@ async function refreshCalendarSelection(accountId, accessToken, fetchImpl = fetc
   });
 
   log.info(`Refreshed ${calendars.length} calendars for Outlook account ${accountId}.`);
-  return listCalendarSelection(accountId);
+  return listCalendarSelection(conn, accountId);
 }
 
-function listCalendarSelection(accountId) {
-  return db.get().prepare(`
+function listCalendarSelection(connOrAccountId, maybeAccountId) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? maybeAccountId : connOrAccountId;
+  return conn.prepare(`
     SELECT calendar_id, calendar_name, calendar_color, can_edit, enabled,
            sync_start_date, sync_range_start, sync_range_end, last_inbound_sync,
            sync_error
@@ -695,16 +732,26 @@ function listCalendarSelection(accountId) {
   }));
 }
 
-async function listCalendars(accountId, { refresh = false } = {}, fetchImpl = fetch) {
-  const account = getAccountById(accountId);
+async function listCalendars(connOrAccountId, accountIdOrOptions = {}, optionsOrFetch = fetch, maybeFetch = fetch) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? accountIdOrOptions : connOrAccountId;
+  const options = hasConnection ? (optionsOrFetch || {}) : (accountIdOrOptions || {});
+  const fetchImpl = hasConnection ? maybeFetch : optionsOrFetch;
+  const { refresh = false } = options;
+  const account = getAccountById(conn, accountId);
   if (!account) throw new Error(`Account ${accountId} not found.`);
-  if (!refresh) return listCalendarSelection(accountId);
-  const accessToken = await ensureAccessToken(account, fetchImpl);
-  return refreshCalendarSelection(accountId, accessToken, fetchImpl);
+  if (!refresh) return listCalendarSelection(conn, accountId);
+  const accessToken = await ensureAccessToken(conn, account, fetchImpl);
+  return refreshCalendarSelection(conn, accountId, accessToken, fetchImpl);
 }
 
-function setCalendarEnabled(accountId, calendarId, enabled) {
-  const conn = db.get();
+function setCalendarEnabled(connOrAccountId, accountIdOrCalendarId, calendarIdOrEnabled, maybeEnabled) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? accountIdOrCalendarId : connOrAccountId;
+  const calendarId = hasConnection ? calendarIdOrEnabled : accountIdOrCalendarId;
+  const enabled = hasConnection ? maybeEnabled : calendarIdOrEnabled;
   withTx(conn, () => {
     const result = conn.prepare(`
       UPDATE outlook_calendar_selection SET enabled = ?
@@ -713,7 +760,7 @@ function setCalendarEnabled(accountId, calendarId, enabled) {
     if (result.changes === 0) {
       throw new Error(`Calendar not found for account ${accountId}.`);
     }
-    if (enabled) assertSyncTargetsSafe(conn, getAccountById(accountId, conn));
+    if (enabled) assertSyncTargetsSafe(conn, getAccountById(conn, accountId));
   });
   return { success: true };
 }
@@ -725,7 +772,12 @@ function setCalendarEnabled(accountId, calendarId, enabled) {
  * submits the complete selection after the user has finished choosing; this
  * avoids losing the last few checkbox changes during page navigation.
  */
-function setCalendarSelection(accountId, calendarIds, database = db.get(), { transactional = true } = {}) {
+function setCalendarSelection(connOrAccountId, accountIdOrIds, idsOrDatabase, options = {}) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const accountId = hasConnection ? accountIdOrIds : connOrAccountId;
+  const calendarIds = hasConnection ? idsOrDatabase : accountIdOrIds;
+  const database = hasConnection ? connOrAccountId : (idsOrDatabase || connectionFor());
+  const { transactional = true } = hasConnection ? (options || {}) : (arguments[3] || {});
   const ids = [...new Set(calendarIds)];
   const known = database.prepare(
     'SELECT calendar_id FROM outlook_calendar_selection WHERE account_id = ?'
@@ -767,19 +819,24 @@ function setCalendarSelection(accountId, calendarIds, database = db.get(), { tra
  * wieder „heute minus sechs Monate“. Bereits importierte Events bleiben dabei
  * unverändert; nur der Graph-Cursor dieses Kalenders wird neu aufgebaut.
  */
-function setCalendarSyncStartDate(accountId, calendarId, syncStartDate) {
+function setCalendarSyncStartDate(connOrAccountId, accountIdOrCalendarId, calendarIdOrDate, maybeDate) {
+  const hasConnection = connOrAccountId && typeof connOrAccountId.prepare === 'function';
+  const conn = hasConnection ? connOrAccountId : connectionFor();
+  const accountId = hasConnection ? accountIdOrCalendarId : connOrAccountId;
+  const calendarId = hasConnection ? calendarIdOrDate : accountIdOrCalendarId;
+  const syncStartDate = hasConnection ? maybeDate : calendarIdOrDate;
   const value = syncStartDate === null || syncStartDate === '' ? null : syncStartDate;
   if (value !== null && (!isValidDateKey(value) || value.length !== 10)) {
     throw new Error('syncStartDate must be a valid date in YYYY-MM-DD format.');
   }
-  const result = db.get().prepare(`
+  const result = conn.prepare(`
     UPDATE outlook_calendar_selection
        SET sync_start_date = ?, sync_range_start = NULL, sync_range_end = NULL,
            sync_cursor = NULL, sync_error = NULL
      WHERE account_id = ? AND calendar_id = ?
   `).run(value, accountId, calendarId);
   if (result.changes === 0) throw new Error(`Calendar not found for account ${accountId}.`);
-  return listCalendarSelection(accountId).find((cal) => cal.calendarId === calendarId);
+  return listCalendarSelection(conn, accountId).find((cal) => cal.calendarId === calendarId);
 }
 
 // --------------------------------------------------------
@@ -902,7 +959,7 @@ function localEventToGraph(rawEvent, assigneeNames = [], tz = outlookTimeZone())
   const reminderOffset = hasSnapshotReminder
     ? (Number.isFinite(Number(event.reminder_minutes_before_start))
       ? Number(event.reminder_minutes_before_start) : null)
-    : primaryProviderReminderOffset(event, db.get());
+    : primaryProviderReminderOffset(event, connectionFor());
   payload.isReminderOn = reminderOffset !== null;
   payload.reminderMinutesBeforeStart = reminderOffset ?? 0;
   if (event.location) payload.location = { displayName: event.location };
@@ -1088,7 +1145,7 @@ function localEventSnapshot(event) {
     all_day: event.all_day ? 1 : 0,
     recurrence_rule: event.recurrence_rule || null,
     tzid: event.tzid || null,
-    reminder_minutes_before_start: primaryProviderReminderOffset(event, db.get()),
+    reminder_minutes_before_start: primaryProviderReminderOffset(event, connectionFor()),
   };
 }
 
@@ -1843,7 +1900,7 @@ async function pushCandidates(database, account, candidates, accessToken, fetchI
      WHERE account_id = ? AND calendar_id = ? AND enabled = 1
   `);
   const refreshCandidate = (eventId) => {
-    const currentAccount = getAccountById(account.id, database);
+    const currentAccount = getAccountById(database, account.id);
     if (!currentAccount) {
       accountGone = true;
       return null;
@@ -2076,11 +2133,20 @@ async function processOrphans(database, account, candidates, accessToken, fetchI
 function sync(options = {}) {
   // One run at a time: scheduled sync, manual sync, and the OAuth callback
   // must not create duplicate Outlook events or overwrite each other's links.
-  return runSerialized('outlook', 'sync', () => runOutlookSync(options));
+  return runSerializedDb('outlook', 'sync', async (conn) => {
+    const previous = activeConnection;
+    activeConnection = conn;
+    try {
+      return await runOutlookSync({ ...options, connection: conn });
+    } finally {
+      activeConnection = previous;
+    }
+  });
 }
 
-async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
-  const accounts = getAllAccounts();
+async function runOutlookSync({ fetchImpl = fetch, inbound = true, connection = null } = {}) {
+  const database = connectionFor(connection);
+  const accounts = getAllAccounts(database);
   const empty = {
     success: true,
     syncedAccounts: 0,
@@ -2099,7 +2165,6 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
     return { ...empty, success: false };
   }
 
-  const database = db.get();
   const total = { ...empty };
   for (const account of accounts) {
     if (account.needs_reauth) {
@@ -2204,7 +2269,7 @@ async function runOutlookSync({ fetchImpl = fetch, inbound = true } = {}) {
       total.conflicts += pushed.conflicts;
       // The account may have been deleted while Graph was processing a
       // create/update. Do not write a sync timestamp for a vanished account.
-      if (pushed.accountGone || !getAccountById(account.id, database)) continue;
+      if (pushed.accountGone || !getAccountById(database, account.id)) continue;
 
       database.prepare(`
         UPDATE outlook_accounts SET last_sync = ?, last_error = CASE WHEN ? THEN last_error ELSE NULL END
@@ -2237,7 +2302,7 @@ async function flushOutlookOutbound(options = {}) {
 
 function markEventOutbound(before, after) {
   if (!after?.id) return false;
-  const database = db.get();
+  const database = connectionFor();
   const links = database.prepare(
     'SELECT * FROM outlook_event_links WHERE event_id = ?'
   ).all(after.id);
@@ -2260,7 +2325,7 @@ function markEventOutbound(before, after) {
 /** Mark only the owner reminder change dirty for every Outlook mirror. */
 function markReminderOutbound(event) {
   if (!event?.id) return false;
-  const database = db.get();
+  const database = connectionFor();
   const links = database.prepare(
     'SELECT * FROM outlook_event_links WHERE event_id = ?'
   ).all(event.id);
@@ -2281,7 +2346,7 @@ function markReminderOutbound(event) {
  */
 function queueEventDeletion(event) {
   if (!event?.id) return false;
-  const database = db.get();
+  const database = connectionFor();
   const links = database.prepare(
     'SELECT * FROM outlook_event_links WHERE event_id = ?'
   ).all(event.id);
@@ -2313,7 +2378,10 @@ function parseConflictRow(row) {
   };
 }
 
-function listConflicts({ accountId = null, status = 'pending' } = {}) {
+function listConflicts(connOrOptions = {}, maybeOptions = {}) {
+  const hasConnection = connOrOptions && typeof connOrOptions.prepare === 'function';
+  const database = hasConnection ? connOrOptions : connectionFor();
+  const { accountId = null, status = 'pending' } = hasConnection ? (maybeOptions || {}) : (connOrOptions || {});
   const params = [];
   let sql = `
     SELECT c.*, oa.name AS account_name
@@ -2327,14 +2395,17 @@ function listConflicts({ accountId = null, status = 'pending' } = {}) {
     params.push(accountId);
   }
   sql += ' ORDER BY c.created_at DESC, c.id DESC';
-  return db.get().prepare(sql).all(...params).map(parseConflictRow);
+  return database.prepare(sql).all(...params).map(parseConflictRow);
 }
 
-function resolveConflict(conflictId, resolution) {
+function resolveConflict(connOrConflictId, conflictIdOrResolution, maybeResolution) {
+  const hasConnection = connOrConflictId && typeof connOrConflictId.prepare === 'function';
+  const database = hasConnection ? connOrConflictId : connectionFor();
+  const conflictId = hasConnection ? conflictIdOrResolution : connOrConflictId;
+  const resolution = hasConnection ? maybeResolution : conflictIdOrResolution;
   if (!['local', 'remote'].includes(resolution)) {
     throw new Error('resolution must be local or remote.');
   }
-  const database = db.get();
   const conflict = database.prepare(`
     SELECT c.*, oa.name AS account_name
       FROM outlook_calendar_conflicts c
@@ -2481,13 +2552,13 @@ function resolveConflict(conflictId, resolution) {
   return parseConflictRow({ ...conflict, status: 'resolved', resolution, resolved_at: isoNow() });
 }
 
-function getStatus() {
-  const accounts = listAccounts().map((acc) => ({
+function getStatus(conn = connectionFor()) {
+  const accounts = listAccounts(conn).map((acc) => ({
     ...acc,
-    enabledCalendars: db.get().prepare(
+    enabledCalendars: conn.prepare(
       'SELECT COUNT(*) AS count FROM outlook_calendar_selection WHERE account_id = ? AND enabled = 1'
     ).get(acc.id).count,
-    pendingConflicts: db.get().prepare(`
+    pendingConflicts: conn.prepare(`
       SELECT COUNT(*) AS count FROM outlook_calendar_conflicts
        WHERE account_id = ? AND status = 'pending'
     `).get(acc.id).count,

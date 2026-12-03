@@ -26,12 +26,13 @@ const router = express.Router();
 /**
  * An account in the path that does not exist (#2810, group 10b, decision 11):
  * asked before the service, whose plain Error for it answered 500.
+ * @param {ReturnType<typeof db.get>} conn
  * @param {{ status: (code: number) => { json: (body: unknown) => unknown } }} res
  * @param {number} accountId
  * @returns {boolean} true when the answer is sent
  */
-function refuseUnknownAccount(res, accountId) {
-  if (outlookCalendar.accountExists(accountId)) return false;
+function refuseUnknownAccount(conn, res, accountId) {
+  if (outlookCalendar.accountExists(conn, accountId)) return false;
   res.status(404).json({ error: 'Outlook account not found.', code: 404, reason: 'outlook_account_not_found' });
   return true;
 }
@@ -119,7 +120,7 @@ router.get('/outlook/callback', refuseWhileRestoring, validateRequest(), async (
     }
     delete req.session.outlookOAuthState;
 
-    await outlookCalendar.handleCallback(code);
+    await outlookCalendar.handleCallback(db.get(), code);
 
     res.redirect('/settings?sync_ok=outlook');
   } catch (err) {
@@ -140,7 +141,7 @@ router.get('/outlook/accounts', requireAdmin, validateRequest(), (req, res) => {
     // Laut wie Google (/google/calendars): fehlende Konfiguration wirft und
     // landet als Error im Log, statt still eine leere Liste zu liefern.
     outlookCalendar.assertConfigured();
-    res.json({ data: outlookCalendar.listAccounts() });
+    res.json({ data: outlookCalendar.listAccounts(db.get()) });
   } catch (err) {
     if (err?.code === 'outlook_not_configured') {
       log.error('', err);
@@ -161,8 +162,9 @@ router.put('/outlook/accounts/:id', requireAdmin, validateRequest(), (req, res) 
   try {
     const accountId = pathId(req);
     const { name, autoSyncCalendarId, ownerUserId } = req.body;
-    if (refuseUnknownAccount(res, accountId)) return;
-    const result = outlookCalendar.updateAccount(accountId, { name, autoSyncCalendarId, ownerUserId });
+    const conn = db.get();
+    if (refuseUnknownAccount(conn, res, accountId)) return;
+    const result = outlookCalendar.updateAccount(conn, accountId, { name, autoSyncCalendarId, ownerUserId });
     res.json({ data: result });
   } catch (err) {
     if (err.code === 'not_household_member') {
@@ -189,8 +191,9 @@ router.put('/outlook/accounts/:id', requireAdmin, validateRequest(), (req, res) 
  */
 router.delete('/outlook/accounts/:id', requireAdmin, validateRequest(), (req, res) => {
   const accountId = pathId(req);
-  if (refuseUnknownAccount(res, accountId)) return;
-  const result = outlookCalendar.deleteAccount(accountId);
+  const conn = db.get();
+  if (refuseUnknownAccount(conn, res, accountId)) return;
+  const result = outlookCalendar.deleteAccount(conn, accountId);
   res.json({ data: result });
 });
 
@@ -205,8 +208,9 @@ router.get('/outlook/accounts/:id/calendars', requireAdmin, refuseWhileRestoring
     outlookCalendar.assertConfigured();
     const accountId = pathId(req);
     const refresh = req.query.refresh === 'true';
-    if (refuseUnknownAccount(res, accountId)) return;
-    const calendars = await outlookCalendar.listCalendars(accountId, { refresh });
+    const conn = db.get();
+    if (refuseUnknownAccount(conn, res, accountId)) return;
+    const calendars = await outlookCalendar.listCalendars(conn, accountId, { refresh });
     res.json({ data: calendars });
   } catch (err) {
     sendOutlookFailure(res, err);
@@ -227,7 +231,8 @@ router.patch('/outlook/accounts/:id/calendars', requireAdmin, validateRequest(),
     if (!calendarId) {
       return res.status(400).json({ error: 'calendarId is missing or invalid.', code: 400 });
     }
-    if (refuseUnknownAccount(res, accountId)) return;
+    const conn = db.get();
+    if (refuseUnknownAccount(conn, res, accountId)) return;
     if (syncStartDate !== undefined
         && syncStartDate !== null
         && typeof syncStartDate !== 'string') {
@@ -237,9 +242,13 @@ router.patch('/outlook/accounts/:id/calendars', requireAdmin, validateRequest(),
       return res.status(400).json({ error: 'No calendar setting was provided.', code: 400 });
     }
     const result = syncStartDate !== undefined
-      ? outlookCalendar.setCalendarSyncStartDate(accountId, calendarId, syncStartDate)
-      : { success: true };
-    if (enabled !== undefined) outlookCalendar.setCalendarEnabled(accountId, calendarId, enabled);
+      ? outlookCalendar.setCalendarSyncStartDate(conn, accountId, calendarId, syncStartDate)
+      : enabled !== undefined
+        ? outlookCalendar.setCalendarEnabled(conn, accountId, calendarId, enabled)
+        : { success: true };
+    if (enabled !== undefined && syncStartDate !== undefined) {
+      outlookCalendar.setCalendarEnabled(conn, accountId, calendarId, enabled);
+    }
     res.json({ data: result });
   } catch (err) {
     if (err.code === 'outlook_auto_sync_overrides') {
@@ -267,7 +276,7 @@ router.get('/outlook/conflicts', requireAdmin, validateRequest(), (req, res) => 
     if (!['pending', 'resolved'].includes(status)) {
       return res.status(400).json({ error: 'status must be pending or resolved.', code: 400 });
     }
-    res.json({ data: outlookCalendar.listConflicts({ status }) });
+    res.json({ data: outlookCalendar.listConflicts(db.get(), { status }) });
   } catch (err) {
     log.error('Outlook conflict list failed:', err);
     res.status(500).json({ error: 'Failed to list Outlook conflicts.', code: 500 });
@@ -284,7 +293,7 @@ router.post('/outlook/conflicts/:id/resolve', requireAdmin, validateRequest(), a
     if (!Number.isInteger(conflictId) || conflictId < 1) {
       return res.status(400).json({ error: 'Invalid conflict ID.', code: 400 });
     }
-    const result = outlookCalendar.resolveConflict(conflictId, req.body?.resolution);
+    const result = outlookCalendar.resolveConflict(db.get(), conflictId, req.body?.resolution);
     // A resolution is an explicit user decision. Push it immediately so the
     // chosen version does not wait for the next scheduled synchronization.
     const sync = await outlookCalendar.flushOutbound();
@@ -304,7 +313,8 @@ router.get('/outlook/accounts/:id/todo-lists', requireAdmin, refuseWhileRestorin
   try {
     outlookCalendar.assertConfigured();
     const accountId = parseInt(req.params.id, 10);
-    if (refuseUnknownAccount(res, accountId)) return;
+    const conn = db.get();
+    if (refuseUnknownAccount(conn, res, accountId)) return;
     const lists = await microsoftTodo.listTaskLists(accountId, {
       refresh: req.query.refresh === 'true',
     });
@@ -330,7 +340,8 @@ router.patch('/outlook/accounts/:id/todo-lists', requireAdmin, validateRequest()
     if (typeof enabled !== 'boolean') {
       return res.status(400).json({ error: 'enabled must be a boolean.', code: 400 });
     }
-    if (refuseUnknownAccount(res, accountId)) return;
+    const conn = db.get();
+    if (refuseUnknownAccount(conn, res, accountId)) return;
     const result = microsoftTodo.setTaskListEnabled(accountId, listId, enabled);
     res.json({ data: result });
   } catch (err) {
@@ -356,11 +367,11 @@ router.put('/outlook/accounts/:id/selections', requireAdmin, validateRequest(), 
         code: 400,
       });
     }
-    if (refuseUnknownAccount(res, accountId)) return;
+    const connection = db.get();
+    if (refuseUnknownAccount(connection, res, accountId)) return;
 
     // Both services use the same SQLite connection. Validate all identifiers
     // before changing either table, then commit both selections together.
-    const connection = db.get();
     withTx(connection, () => {
       outlookCalendar.setCalendarSelection(accountId, calendarIds, connection, { transactional: false });
       microsoftTodo.setTaskListSelection(accountId, todoListIds, {
@@ -420,7 +431,7 @@ router.post('/outlook/sync', requireAdmin, validateRequest(), async (req, res) =
  * Response: { data: { configured, accounts, totalAccounts } }
  */
 router.get('/outlook/status', validateRequest(), (req, res) => {
-  const status = outlookCalendar.getStatus();
+  const status = outlookCalendar.getStatus(db.get());
   // Kontomailadresse und letzter Fehlertext sind Verwaltungsdaten - dieselbe
   // Erwaegung wie bei /caldav/status daneben, dieselbe Regel aus scopes.js.
   const data = integrationDetailsVisible(req)
