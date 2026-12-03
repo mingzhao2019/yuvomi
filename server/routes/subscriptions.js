@@ -394,6 +394,11 @@ function writeLinkedBooking(row, budgetCur, amount) {
  * Lesen, entscheiden, schreiben - synchron, aus der frischen Zeile. Liefert
  * `{ row }` nach dem Schreiben oder `{ needs }` mit der Waehrung, deren Kurs
  * fehlt; dann ist nichts geschrieben.
+ *
+ * `any` wie vor dem Umzug auf withTx: die beiden Zweige liefern verschiedene
+ * Formen, und der Aufrufer prueft `row` bzw. `needs` (wie
+ * runTransaction() in services/calendar-occurrence-overrides/core.js).
+ * @returns {any}
  */
 const applyBooking = (id, fetched) => withTx(db.get(), () => {
   const row = loadSubscription(id);
@@ -747,9 +752,21 @@ router.put('/categories/:id', validateRequest(), (req, res) => {
     if (errors.length) return res.status(400).json({ error: errors.join(' '), code: 400 });
     const database = db.get();
     withTx(database, () => {
-      const renamed = name.value !== existing.name;
+      // UMBENENNEN macht eine Vorgabe zur eigenen Zeile: `label_key` faellt
+      // weg, damit der eingegebene Name gilt statt weiterhin uebersetzt zu
+      // werden. Dasselbe tun tasks.js, contacts.js und inventory/categories.js.
+      //
+      // NUR UMBENENNEN, UND DAS IST DER PUNKT. Der Verwalten-Dialog schickt
+      // Name und Farbe zusammen, auch wenn nur die Farbe angefasst wurde -
+      // ein `label_key = NULL` bei JEDEM Speichern haette die sechs
+      // Seed-Kategorien beim ersten Farbwechsel stillschweigend auf die
+      // Sprache dieses Klienten festgenagelt. Genau der Verlust, den
+      // Migration 143 beim Inventar behoben hat und den der Kommentar in
+      // routes/contacts.js beschreibt. Der Vergleich ist der Kanon-Name, den
+      // der Klient unveraendert zurueckschickt (data-original-name).
+      const categoryRenamed = name.value !== existing.name;
       database.prepare(`UPDATE subscription_categories
-                        SET name = ?, color = ?${renamed ? ', label_key = NULL' : ''}
+                        SET name = ?, color = ?${categoryRenamed ? ', label_key = NULL' : ''}
                         WHERE id = ?`)
         .run(name.value, categoryColor.value, id);
       // Die verknüpfte Budget-Subkategorie führt denselben Namen (POST-Invariante).
@@ -793,6 +810,9 @@ router.put('/payment-methods/:id', validateRequest(), (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Payment method not found.', code: 404, reason: 'subscriptions_payment_method_not_found' });
     const name = str(req.body.name, 'Name', { max: MAX_SHORT });
     if (name.error) return res.status(400).json({ error: name.error, code: 400 });
+    // Wie bei den Kategorien: ein eigener Name schlaegt den uebersetzten - aber
+    // erst, wenn er WIRKLICH ein anderer ist. Ein unveraendert
+    // zurueckgeschickter Name ist keine Umbenennung.
     const renamed = name.value !== existing.name;
     db.get().prepare(`UPDATE subscription_payment_methods
                       SET name = ?${renamed ? ', label_key = NULL' : ''}
@@ -912,12 +932,12 @@ router.get('/', refuseWhileRestoring, validateRequest(), async (req, res) => {
   const enabledRows = converted.rows.filter((row) => row.enabled);
   const completedCount = converted.rows.filter((row) => row.status === 'completed').length;
   const monthlyTotal = enabledRows.reduce((sum, row) => sum + (row.monthly_base || 0), 0);
-    // GRUPPIERT WIRD NACH DER ZEILE, NICHT NACH IHREM ANZEIGETEXT. Hier stand
-    // `row.category_name || 'Uncategorized'`, und damit erfand die Antwort zwei
-    // englische Woerter, die kein Klient uebersetzen konnte - eine Sammelposition
-    // hiess auch in einer spanischen Oberflaeche "Unspecified" (#950). Sie traegt
-    // jetzt `id: null` und ueberlaesst das Wort dem Leser; eine Vorgabezeile
-    // reicht ihren `label_key` durch, eine eigene ihren Namen.
+  // GRUPPIERT WIRD NACH DER ZEILE, NICHT NACH IHREM ANZEIGETEXT. Hier stand
+  // `row.category_name || 'Uncategorized'`, und damit erfand die Antwort zwei
+  // englische Woerter, die kein Klient uebersetzen konnte - eine Sammelposition
+  // hiess auch in einer spanischen Oberflaeche "Unspecified" (#950). Sie traegt
+  // jetzt `id: null` und ueberlaesst das Wort dem Leser; eine Vorgabezeile
+  // reicht ihren `label_key` durch, eine eigene ihren Namen.
   const byCategory = new Map();
   const byPaymentMethod = new Map();
   const bucket = (map, id, name, labelKey, amount) => {
