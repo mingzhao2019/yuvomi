@@ -483,6 +483,78 @@ test('unbekannte oder nie gelernte Farben werden beim CalDAV-Patch nicht angefas
   assert.equal(Object.hasOwn(unknown, 'COLOR'), false);
 });
 
+test('kein Farbname stammt aus CSS Color Level 4 - RFC 7986 kennt nur Level 3', () => {
+  // rebeccapurple kam 2014 mit Level 4 dazu; RFC 7986 §5.9 verweist auf die
+  // Level-3-Liste von 2011. Ein strenger Server darf den Wert verwerfen, und
+  // weil ein abgelehnter PUT das ganze Kalenderobjekt betrifft, naehme er die
+  // uebrigen Aenderungen desselben Termins mit.
+  const { NON_CSS3_NAMES, CSS_COLOR_NAMES } = icalColorTest;
+  assert.ok(NON_CSS3_NAMES.size > 0, 'die Liste steht nicht leer da');
+  for (const name of NON_CSS3_NAMES) {
+    assert.ok(CSS_COLOR_NAMES[name], `${name} muss beim LESEN weiter gelten`);
+    const hex = CSS_COLOR_NAMES[name];
+    assert.notEqual(nearestIcalColorName(hex), name,
+      `${name} (${hex}) darf beim Schreiben nicht gewaehlt werden`);
+    assert.ok(resolveIcalColor(name), `${name} muss beim Lesen weiter aufloesen`);
+  }
+});
+
+test('jede Farbe der Yuvomi-Palette findet einen Namen, den der eigene Parser zurueckliest', () => {
+  // Die Palette aus public/pages/calendar/constants.ts. Sie steht hier als Kopie, weil der
+  // Server die Frontend-Palette nicht importieren darf (Schichtgrenze). Driftet sie,
+  // meldet dieser Test nur den Fall, auf den es ankommt: eine Farbe, die keinen Namen
+  // findet - und damit farblos hinausginge.
+  const palette = [
+    '#587DCE', '#3CA368', '#E0843E', '#CE5053', '#8156C0',
+    '#DB684C', '#3E9DCA', '#D8B349', '#85868B', '#279EA4',
+  ];
+  const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+  for (const hex of palette) {
+    const name = nearestIcalColorName(hex);
+    assert.ok(name, `${hex} bekommt keinen Namen und ginge damit farblos hinaus`);
+    assert.match(name, /^[a-z]+$/, `${hex} -> ${name} ist kein CSS3-Name`);
+
+    const back = resolveIcalColor(name);
+    assert.ok(back, `${name} liest sich nicht zurueck - der Inbound saehe eine unbekannte Farbe`);
+
+    // Die Schwelle prueft den DISTANZVERGLEICH, nicht die Feinheit der Tabelle:
+    // die CSS3-Liste ist mit 147 Eintraegen dicht genug, dass die groesste echte
+    // Abweichung ueber diese Palette bei 28 liegt. Ein Wert jenseits von 48 hiesse
+    // nicht "knapp danebengegriffen", sondern "im falschen Farbbereich gelandet".
+    const drift = Math.max(...channels(hex).map((v, i) => Math.abs(v - channels(back)[i])));
+    assert.ok(drift <= 48, `${hex} -> ${name} (${back}) weicht um ${drift} je Kanal ab`);
+  }
+});
+
+test('der Patch traegt COLOR in ein Objekt ein, das bisher keins hatte', () => {
+  const out = patchICSEvent(serverObject('col1@t'), 'col1@t', { COLOR: 'indianred' });
+  assert.match(out, /^COLOR:indianred$/m);
+});
+
+test('der Patch ersetzt ein vorhandenes COLOR, statt ein zweites danebenzustellen', () => {
+  const out = patchICSEvent(
+    serverObject('col2@t', { extra: ['COLOR:tomato'] }), 'col2@t', { COLOR: 'steelblue' },
+  );
+  assert.match(out, /^COLOR:steelblue$/m);
+  assert.doesNotMatch(out, /^COLOR:tomato$/m);
+  assert.equal(unfoldICS(out).split('\n').filter((l) => l.startsWith('COLOR:')).length, 1);
+});
+
+test('ein null entfernt COLOR - die Faehigkeit des Patchers, noch ohne Aufrufer', () => {
+  // Verwaltet heisst ersetzen UND entfernen, hier fuer COLOR wie fuer LOCATION.
+  // Der CalDAV-Outbound loest das NICHT aus: er schickt gar kein Feld, solange
+  // "lokal keine Farbe" nicht von "wir haben nie eine gelernt" zu unterscheiden
+  // ist (siehe den Repro weiter unten). Der Test steht trotzdem hier, weil die
+  // Faehigkeit gebraucht wird, sobald es einen eigenen Zustand fuers Leeren gibt -
+  // und weil ein spaeterer Aufrufer sich darauf verlassen koennen muss.
+  const out = patchICSEvent(
+    serverObject('col3@t', { extra: ['COLOR:tomato'] }), 'col3@t', { COLOR: null },
+  );
+  assert.doesNotMatch(out, /^COLOR:/m);
+  assert.match(out, /ATTENDEE;CN=Maria/, 'und der Rest des Objekts bleibt unangetastet');
+});
+
 test('CalDAV 和 Apple 的新建 ICS 都带上事件自己的颜色', () => {
   const event = {
     id: 7, title: 'X', start_datetime: '2035-03-10T09:00', end_datetime: '2035-03-10T10:00',

@@ -250,7 +250,7 @@ export async function requestCalendarOccurrenceMutation({
   event,
   scope,
   body,
-  reminderOffsets = [],
+  reminderOffsets = /** @type {number[] | null} */ ([]),
   confirmCount,
 }) {
   // Locally owned series that cannot use linked overrides retain the pre-#975 workflow (#532).
