@@ -286,12 +286,30 @@ describe('Erinnerungslisten (#1221)', () => {
     assert.deepEqual(taskAssignees(taskId), []);
   });
 
+  it('a run imports a new task of a list with its default people', async () => {
+    const { accountId } = list();
+    reminders.updateReminderSelection(accountId, 'https://dav.example/list/', { defaultAssigneeUserIds: [BEN, ANNA] });
+    const vtodo = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:todo-run@example.org',
+      'DTSTAMP:20260101T090000Z', 'SUMMARY:Muell', 'STATUS:NEEDS-ACTION', 'END:VTODO', 'END:VCALENDAR'].join('\r\n');
+    await reminders.sync({
+      createClient: async () => ({
+        fetchCalendars: async () => [{ url: 'https://dav.example/list/', displayName: 'Liste', components: ['VTODO'] }],
+        fetchCalendarObjects: async () => [{ url: 'https://dav.example/list/todo-run.ics', etag: 'e1', data: vtodo }],
+      }),
+    });
+    const task = db.prepare("SELECT id, assigned_to FROM tasks WHERE external_uid = 'todo-run@example.org'").get();
+    assert.ok(task, 'the run imported the task');
+    assert.deepEqual(taskAssignees(task.id), sorted([ANNA, BEN]), 'the run gave the new task the default people of its list');
+    assert.equal(task.assigned_to, BEN);
+  });
+
   it('an imported task keeps its persistent list and its default assignees together', () => {
     const { accountId } = list();
     const taskListId = Number(db.prepare(`INSERT INTO task_lists (name, provider, external_account_id, external_list_url)
       VALUES ('Liste', 'caldav', ?, 'https://dav.example/list/') RETURNING id`).get(accountId).id);
     const todo = { uid: 'todo-list-assignees', summary: 'Muell', description: null, tags: [] };
-    const taskId = Number(reminders.upsertTask(todo, accountId, OWNER, null, taskListId, { defaultAssignees: [BEN, ANNA] }));
+    const taskId = Number(reminders.upsertTask(todo, accountId, OWNER, null, taskListId,
+      { defaultAssignees: [BEN, ANNA] }));
     assert.equal(db.prepare('SELECT task_list_id, assigned_to FROM tasks WHERE id = ?').get(taskId).task_list_id, taskListId);
     assert.equal(db.prepare('SELECT assigned_to FROM tasks WHERE id = ?').get(taskId).assigned_to, BEN);
     assert.deepEqual(taskAssignees(taskId), sorted([ANNA, BEN]));
