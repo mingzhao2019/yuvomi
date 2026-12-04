@@ -24,6 +24,7 @@ import {
 import { personAvatarUrlSql } from '../../services/person-avatar.js';
 import { seriesReadingZone } from '../../services/calendar-events.js';
 import { rdateEntriesOf } from '../../services/ics-rdates.js';
+import { ownEventReminderMarks } from '../../services/reminder-flags.js';
 
 // The event assignment write path lives in a service so the calendar syncs reach
 // it without importing a route; re-exported here for the calendar routes.
@@ -530,6 +531,14 @@ export function serializeEvent(event, context = null) {
   const documentHidden = storedDocumentId != null && documentId == null;
   const attachmentLocked = normalizedContext?.viewer?.readsDocuments === true ? documentHidden : null;
   const metadata = recurrenceMetadata(event, normalizedContext);
+  // DIE GLOCKE IN DER LISTE (has_reminder): meldet sich an diesem Termin eine
+  // Erinnerung des BETRACHTERS? Gefragt wird beim Erinnerungs-Eigner - bei
+  // einem Vorkommen mit eigenen Erinnerungen das Vorkommen, sonst die Serie -,
+  // und an einer Serie nur fuer das Vorkommen, zu dem die Erinnerung gehoert
+  // (#2687, services/reminder-flags.js). Ohne Betrachter im Kontext fehlt das
+  // Feld.
+  const reminderOwner = Number(metadata?.reminder_owner_id ?? event.id);
+  const reminderMarks = eventReminderMarks(normalizedContext, reminderOwner);
   return {
     ...rest,
     cal_name: calendarName,
@@ -560,7 +569,22 @@ export function serializeEvent(event, context = null) {
       : null,
     housekeeping_visit_id: event.housekeeping_visit_id ?? null,
     ...(metadata ?? {}),
+    ...(reminderMarks ? { has_reminder: reminderMarks.has(reminderOwner, metadata?.recurrence_id ?? null) } : {}),
   };
+}
+
+/**
+ * Wo sich eine Erinnerung des Betrachters meldet, fuer `has_reminder`: aus dem
+ * Listenkontext (serializeEvents fragt einmal fuer alle), sonst fuer den einen
+ * Termin. Ohne Betrachter `null` - dann fehlt das Feld.
+ * @param {{ ownReminderMarks?: ReturnType<typeof ownEventReminderMarks> | null, database?: any, actorId?: number | null } | null} context
+ * @param {number} owner
+ * @returns {ReturnType<typeof ownEventReminderMarks> | null}
+ */
+function eventReminderMarks(context, owner) {
+  if (context?.ownReminderMarks) return context.ownReminderMarks;
+  if (!context?.database || !context.actorId) return null;
+  return ownEventReminderMarks(context.database, [owner], context.actorId);
 }
 
 /**
@@ -589,6 +613,15 @@ export function serializeEvents(events, context) {
     ...context,
     capabilitiesBySeriesId,
     visibleAttachmentDocumentIds: visibleAttachmentDocumentIds(events, context),
+    // Eine Abfrage fuer die ganze Liste. Gefragt wird nach beiden moeglichen
+    // Eignern (Termin und Serie); serializeEvent waehlt den richtigen.
+    ownReminderMarks: context.actorId
+      ? ownEventReminderMarks(
+        context.database,
+        events.flatMap((event) => [event?.id, event?.reminder_owner_id, event?.series_id, event?.recurrence_parent_id]),
+        context.actorId,
+      )
+      : null,
   };
   return events.map((event) => serializeEvent(event, bulkContext));
 }

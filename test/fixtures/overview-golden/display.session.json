@@ -151,7 +151,8 @@
         "can_detach_occurrence": true,
         "assignment_owner_id": 71,
         "attachment_owner_id": 71,
-        "reminder_owner_id": 71
+        "reminder_owner_id": 71,
+        "has_reminder": false
       },
       {
         "id": 78,
@@ -224,7 +225,8 @@
         "can_detach_occurrence": true,
         "assignment_owner_id": 78,
         "attachment_owner_id": 78,
-        "reminder_owner_id": 78
+        "reminder_owner_id": 78,
+        "has_reminder": false
       },
       {
         "id": 79,
@@ -297,7 +299,8 @@
         "can_detach_occurrence": true,
         "assignment_owner_id": 79,
         "attachment_owner_id": 79,
-        "reminder_owner_id": 79
+        "reminder_owner_id": 79,
+        "has_reminder": false
       },
       {
         "id": 1,
@@ -368,7 +371,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": true
       },
       {
         "id": 4,
@@ -645,7 +649,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": true
       }
     ],
     "weekEvents": [
@@ -1153,7 +1158,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": true
       },
       {
         "id": 4,
@@ -1221,7 +1227,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": true
       },
       {
         "id": 1,
@@ -1289,7 +1296,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": true
       },
       {
         "id": 12,
@@ -1357,7 +1365,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": false
       },
       {
         "id": 13,
@@ -1425,7 +1434,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": false
       },
       {
         "id": 14,
@@ -1493,7 +1503,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": false
       },
       {
         "id": 15,
@@ -1561,7 +1572,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": false
       },
       {
         "id": 16,
@@ -1629,7 +1641,8 @@
         "attachment_data": null,
         "attachment_preview_url": null,
         "attachment_download_url": null,
-        "housekeeping_visit_id": null
+        "housekeeping_visit_id": null,
+        "has_reminder": false
       }
     ],
     "birthdaySoonCount": 3,

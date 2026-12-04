@@ -1406,7 +1406,8 @@ html[dir="rtl"] .cal-toolbar__stepper > .period-stepper__next::before {
   height: var(--space-3);
 }
 
-.calendar-repeat-icon {
+.calendar-repeat-icon,
+.calendar-reminder-icon {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;

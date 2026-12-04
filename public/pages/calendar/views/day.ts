@@ -53,7 +53,7 @@ export function renderDayView(container: HTMLElement) {
           `).join('')}
           ${scheduleChips.map((entry) => renderScheduleChip(entry, 'allday-holiday', { showFullRange: true, clickable: true })).join('')}
           ${dayWaste.map((occ) => renderWasteChip(occ)).join('')}
-          ${allday.map((ev) => renderAllDayEvent(ev, state.cursor!)).join('')}
+          ${allday.map((ev) => renderAllDayEvent(ev, state.cursor!, { reminder: true })).join('')}
           ${tasksOnDay(state.cursor!).map((task) => renderTaskChip(task)).join('')}
         </div>
       </div>` : ''}
@@ -223,9 +223,9 @@ export function renderDayEvent(ev: CalendarEvent & { location?: string | null },
   return `
     <div class="day-event${roomy ? '' : ' day-event--tight'}${eventCompletionClass(ev)}" data-id="${ev.id}" data-calendar-event
          style="top:${top};height:${height};left:${left};width:${width};${bandInsetStyle(bandLanes)}${eventSurfaceStyle(ev)}"
-         title="${esc(ev.title)}${ev.location ? ' · ' + esc(fmtLocation(ev.location)) : ''}${chipAssigneeTitleSuffix(ev)}"${eventBlockAttrs(ev, eventTimeText(ev, dayStr), dayStr)}${occurrenceAttr(ev)}>
+         title="${esc(ev.title)}${ev.location ? ' · ' + esc(fmtLocation(ev.location)) : ''}${chipAssigneeTitleSuffix(ev)}"${eventBlockAttrs(ev, eventTimeText(ev, dayStr), dayStr, { reminder: true })}${occurrenceAttr(ev)}>
       <span class="day-event__text">
-        <span class="day-event__title">${renderEventCompletionControl(ev)}${eventGlyphsHtml(ev)}<span class="day-event__name cal-event__title">${esc(ev.title)}</span></span>
+        <span class="day-event__title">${renderEventCompletionControl(ev)}${eventGlyphsHtml(ev, { reminder: true })}<span class="day-event__name cal-event__title">${esc(ev.title)}</span></span>
         <span class="day-event__meta">${timeText}${place}</span>
       </span>
       ${roomy ? chipAssigneeStack(ev, { size: 20, maxVisible: 2 }) : ''}

@@ -437,6 +437,7 @@
     "test:event-reminder-fanout": "node --test test/test-event-reminder-fanout.js",
     "test:inbound-reminder-shift": "node --test test/test-inbound-reminder-shift.js",
     "test:reminders-routes": "node --test test/test-reminders-routes.js",
+    "test:reminder-bell": "node --loader ./test/test-browser-loader.mjs --test test/test-reminder-bell.js",
     "test:reminders-upcoming": "node scripts/with-env.mjs TZ=Europe/Berlin node --test test/test-reminders-upcoming.js && node scripts/with-env.mjs TZ=UTC node --test test/test-reminders-upcoming.js",
     "test:reminder-orphans": "node --test test/test-reminder-orphans.js",
     "test:disabled-module-reminders": "node --test test/test-disabled-module-reminders.js",
