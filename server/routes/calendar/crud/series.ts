@@ -211,7 +211,7 @@ export function registerSeriesRoutes(router: any) {
     const event = loadVisibleEvent(id, req);
     if (!event) return sendEventGone(res);
     if (refuseForeignEvent(req, res, event)) return;
-    const genericQueued = queueEventDeletion(event);
+    const genericQueued = queueEventDeletion(db.get(), event);
     const outlookQueued = outlookCalendar.queueEventDeletion(event);
     if (rejectLinkedOccurrenceResource(res, event, req)) return;
     const queued = genericQueued || outlookQueued;

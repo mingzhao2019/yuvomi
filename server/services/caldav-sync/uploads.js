@@ -22,11 +22,14 @@ import { icalAlarmLinesForEvent } from '../calendar-event-reminders.js';
 import { attachEventRDates } from '../calendar-events.js';
 import { rdateEntriesOf, rdateLinesForEvent } from '../ics-rdates.js';
 
+/** @typedef {ReturnType<typeof import('../../db.js').get>} Connection */
+
 const log = createLogger('CalDAV');
 
-export function buildCalDAVICS(event, householdZone = null) {
-  const hydratedEvent = event?.id ? attachEventRDates(db.get(), [event])[0] : event;
-  const uid  = outbound.eventUidFor(hydratedEvent.id);
+/** @param {Connection} conn */
+export function buildCalDAVICS(conn, event, householdZone = null) {
+  const hydratedEvent = event?.id ? attachEventRDates(conn, [event])[0] : event;
+  const uid  = outbound.eventUidFor(conn, hydratedEvent.id);
   const now  = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   // Die Zeiten und ihre Zone bestimmt eventDateTimeFields; bis #938 stand hier
   // ein blankes `DTSTART:20260830T100000`, das keinen Zeitpunkt bezeichnet,
@@ -69,7 +72,7 @@ export function buildCalDAVICS(event, householdZone = null) {
     lines.push(...rdateLinesForEvent(hydratedEvent, when.tzid || householdZone));
   }
 
-  lines.push(...icalAlarmLinesForEvent(hydratedEvent, db.get(), { outbound: outboundRow }));
+  lines.push(...icalAlarmLinesForEvent(hydratedEvent, conn, { outbound: outboundRow }));
 
   lines.push('END:VEVENT', 'END:VCALENDAR');
   return lines.join('\r\n');
@@ -97,9 +100,10 @@ const reportedWaiting = new Map();
 /**
  * Meldet, wie viele Löschaufträge dieses Kontos auf einen abgewählten Kalender
  * warten (#1884). Vorher blieben sie ohne jede Zeile liegen.
+ * @param {Connection} conn
  */
-export function reportWaitingDeletions(account) {
-  const waiting = outbound.deletionsWaitingForSelection('caldav', {
+export function reportWaitingDeletions(conn, account) {
+  const waiting = outbound.deletionsWaitingForSelection(conn, 'caldav', {
     accountId: account.id, isSelected: selectionOf(account.id),
   });
   const before = reportedWaiting.get(account.id) || 0;
@@ -182,11 +186,13 @@ export function rememberCalendarWritability(accountId, serverCalendars) {
  * @returns {Promise<number>} hochgeladene und gebuchte Termine
  */
 export async function uploadWaitingEvents(client, account, serverCalendars, { stop = null } = {}) {
+  // Einmal je Durchgang (Strang 4S): der Lauf ist ein Job, der Restore wartet ihn ab.
+  const conn = db.get();
   const localEvents = localUploadsOf(account.id);
   if (!localEvents.length) return 0;
 
   // Einmal je Lauf: die Zone, an der naive Zeiten haengen (#938).
-  const householdZone = householdTimeZone(db.get());
+  const householdZone = householdTimeZone(conn);
 
   let uploaded = 0;
   const uploadGate = createUploadGate(stop);
@@ -219,8 +225,8 @@ export async function uploadWaitingEvents(client, account, serverCalendars, { st
         continue;
       }
 
-      const uid     = outbound.eventUidFor(event.id);
-      const icsData = buildCalDAVICS(event, householdZone);
+      const uid     = outbound.eventUidFor(conn, event.id);
+      const icsData = buildCalDAVICS(conn, event, householdZone);
 
       // Upload to CalDAV. Ein 412 auf den eigenen Namen ist der eigene
       // frühere Upload und wird übernommen (uploadNewEvent).
@@ -233,7 +239,7 @@ export async function uploadWaitingEvents(client, account, serverCalendars, { st
         calendarDisplayName(targetCal.displayName, event.target_caldav_calendar_url), null
       );
       // Gebucht wird gegen den Stand NACH dem await (bookEventUpload).
-      const booked = outbound.bookEventUpload(event, {
+      const booked = outbound.bookEventUpload(conn, event, {
         source: 'caldav', uid, objectUrl, calRefId, adopted, accountId: account.id,
         calendarUrl: event.target_caldav_calendar_url,
         snapshot: icsSnapshot(event, icsData, uid, householdZone),

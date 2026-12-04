@@ -1270,6 +1270,7 @@ function registerEventUpdateRoute(router: any) {
       // nächsten Laden weiter als Teil des alten Kalenders (#1064).
       const outboundEvent = db.get().prepare('SELECT * FROM calendar_events WHERE id = ?').get(id);
       const genericPending = markEventOutbound(
+        db.get(),
         rowBeforeWrite ?? event,
         outboundEvent,
       );

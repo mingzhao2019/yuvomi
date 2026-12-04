@@ -535,7 +535,7 @@ describe('#1270 - ein hinausgepushter Termin behält seine Zuweisung', () => {
 
     // ECHTER Outbound: kein Kalender liefert etwas, der Push läuft.
     await caldavSync({ createClient: caldavClient(null) });
-    const uid = eventUidFor(id);
+    const uid = eventUidFor(db, id);
     const pushed = rowOf(id);
     assert.equal(pushed.external_source, 'caldav', 'der Push hat die Zeile übergeben');
     assert.equal(pushed.external_calendar_id, uid, 'und ihr die oikos-UID gegeben');
@@ -565,7 +565,7 @@ describe('#1270 - ein hinausgepushter Termin behält seine Zuweisung', () => {
 
     // ECHTER Outbound: kein Kalender liefert etwas, der Push läuft.
     await appleSync({ makeClient: appleClient(null) });
-    const uid = eventUidFor(id);
+    const uid = eventUidFor(db, id);
     const pushed = rowOf(id);
     assert.equal(pushed.external_source, 'apple', 'der Push hat die Zeile übergeben');
     assert.equal(pushed.external_calendar_id, uid, 'und ihr die oikos-UID gegeben');
