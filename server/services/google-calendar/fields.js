@@ -5,7 +5,6 @@
 // Überblick und Schichtung: server/services/google-calendar.js.
 // --------------------------------------------------------
 
-import * as db from '../../db.js';
 import { nearestColorId } from '../../utils/ical-color.js';
 import {
   configuredHouseholdTimeZone, householdTimeZone, isValidTimeZone, localToUTCPrecise,
@@ -15,6 +14,8 @@ import { outboundEvent, outboundRecurrenceRule } from '../outbound-dtstart.js';
 import { alignmentMoved, googleReading, sentSnapshot } from '../outbound-echo.js';
 import { ownerEventReminderAts, reminderOffsetMinutes } from '../calendar-event-reminders.js';
 import { rruleValue } from '../recurrence.js';
+
+/** @typedef {ReturnType<typeof import('../../db.js').get>} Connection */
 
 // Google Calendar uses exclusive end dates for all-day events (RFC 5545).
 // A 2-day event Jan 1–2 is stored as end.date = "2026-01-03" (exclusive).
@@ -174,23 +175,24 @@ function normalizeRecurrenceUntil(rule, allDay, timeZone, seriesZone = null) {
  *
  * Ein Bestandshaushalt ohne Einstellung erlebt damit keinen Wechsel.
  *
+ * @param {Connection} conn
  * @param {string|null|undefined} calendarTimeZone  Zone aus calendarList.get
  * @returns {string} IANA-Zone
  */
-export function outboundTimeZone(calendarTimeZone) {
-  const database = db.get();
-  return configuredHouseholdTimeZone(database) || calendarTimeZone || householdTimeZone(database);
+export function outboundTimeZone(conn, calendarTimeZone) {
+  return configuredHouseholdTimeZone(conn) || calendarTimeZone || householdTimeZone(conn);
 }
 
 /**
  * Lokales Event → Google-Event-Body.
+ * @param {Connection} conn
  * @param {object} event
  * @param {Record<string,string>} colorMap
  * @param {string} [timeZone]  IANA-Zone, in der Google die Wanduhrzeit interpretiert
  *                             (siehe outboundTimeZone()).
  */
-export function localEventToGoogle(rawEvent, colorMap = {}, timeZone = outboundTimeZone(null)) {
-  return buildGoogleRequest(rawEvent, colorMap, timeZone).body;
+export function localEventToGoogle(conn, rawEvent, colorMap = {}, timeZone = outboundTimeZone(conn, null)) {
+  return buildGoogleRequest(conn, rawEvent, colorMap, timeZone).body;
 }
 
 /**
@@ -200,31 +202,33 @@ export function localEventToGoogle(rawEvent, colorMap = {}, timeZone = outboundT
  * (`inboundFields`), dazu der Zeilenstand, aus dem er entstand - und null,
  * wenn das Ausrichten den Start nicht verschoben hat.
  *
+ * @param {Connection} conn
  * @returns {{ body: object, snapshot: string|null }}
  */
-export function buildGoogleRequest(rawEvent, colorMap = {}, timeZone = outboundTimeZone(null)) {
-  const body = googleBody(rawEvent, colorMap, timeZone);
-  const aligned = alignmentMoved(rawEvent, { zone: timeZone, householdZone: householdTimeZone(db.get()) });
+export function buildGoogleRequest(conn, rawEvent, colorMap = {}, timeZone = outboundTimeZone(conn, null)) {
+  const body = googleBody(conn, rawEvent, colorMap, timeZone);
+  const aligned = alignmentMoved(rawEvent, { zone: timeZone, householdZone: householdTimeZone(conn) });
   return { body, snapshot: sentSnapshot(rawEvent, googleReading(inboundFields(body, null)), { aligned }) };
 }
 
-function googleReminderOverrides(event) {
+function googleReminderOverrides(conn, event) {
   if (Array.isArray(event?.reminder_overrides)) return event.reminder_overrides;
   if (!event?.id) return [];
-  return ownerEventReminderAts(db.get(), event)
-    .map((remindAt) => reminderOffsetMinutes(event, remindAt, db.get(), { allDayTime: '00:00' }))
+  return ownerEventReminderAts(conn, event)
+    .map((remindAt) => reminderOffsetMinutes(event, remindAt, conn, { allDayTime: '00:00' }))
     .filter((minutes) => Number.isFinite(minutes) && minutes >= 0)
     .slice(0, 5)
     .map((minutes) => ({ method: 'popup', minutes }));
 }
 
-function googleBody(rawEvent, colorMap, timeZone) {
+/** @param {Connection} conn */
+function googleBody(conn, rawEvent, colorMap, timeZone) {
   // Start und Ende mit der eigenen Wiederholungsregel in Einklang (#986), bevor
   // irgendein Feld daraus abgeleitet wird - ein importiertes DTSTART bleibt
   // unberuehrt (#756). Begruendung in services/outbound-dtstart.js.
   // Ausgerichtet wird in der Zone, die unten als `timeZone` hinausgeht: in
   // ihr rechnet Google die Vorkommen, nicht in der `tzid` der Zeile (#1935).
-  const event = outboundEvent(rawEvent, { zone: timeZone, householdZone: householdTimeZone(db.get()) });
+  const event = outboundEvent(rawEvent, { zone: timeZone, householdZone: householdTimeZone(conn) });
   const allDay = !!event.all_day;
   const gEvent = {
     summary:     event.title,
@@ -236,7 +240,7 @@ function googleBody(rawEvent, colorMap, timeZone) {
       // may align a series start for the provider without changing the row;
       // calculating from the aligned copy would pin the reminder to the old
       // calendar date on the next inbound (#1935, #1377).
-      overrides: googleReminderOverrides(rawEvent),
+      overrides: googleReminderOverrides(conn, rawEvent),
     },
   };
 

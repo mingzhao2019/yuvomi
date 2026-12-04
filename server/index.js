@@ -23,7 +23,8 @@ import { csrfMiddleware } from './middleware/csrf.js';
 import idempotencyMiddleware from './middleware/idempotency.js';
 import { defaultEmptyBody } from './middleware/empty-body.js';
 import { createRestoreWriteGate, trackAdmittedWrite } from './middleware/restore-gate.js';
-import { runExternalJob, waitUntilIdle } from './utils/restore-state.js';
+import { waitUntilIdle } from './utils/restore-state.js';
+import { runDbJob } from './utils/db-job.ts';
 import { readinessHandler } from './services/readiness.js';
 import { createErrorHandler } from './middleware/error-handler.js';
 import { buildOpenApiSpec } from './openapi.js';
@@ -863,7 +864,8 @@ try {
   logYuvomi.error('Calendar reminder backfill failed:', err.message);
 }
 
-async function runSync() {
+/** @param {ReturnType<typeof db.get>} conn */
+async function runSync(conn) {
   const jobs = [];
   const schedule = (name, run) => {
     jobs.push(Promise.resolve().then(run).catch((e) => logSync.error(`${name} error:`, e.message)));
@@ -871,7 +873,7 @@ async function runSync() {
 
   // Ein abgelehntes Token (#2019) steht auf der Karte; jeder Takt schriebe
   // sonst denselben Fehler ins Log, ohne dass ein Lauf etwas ändern könnte.
-  const { connected: googleConnected, needsReauth: googleNeedsReauth } = googleCalendar.getStatus();
+  const { connected: googleConnected, needsReauth: googleNeedsReauth } = googleCalendar.getStatus(conn);
   if (googleConnected && !googleNeedsReauth) {
     schedule('Google', () => googleCalendar.sync());
   }
@@ -963,9 +965,10 @@ const server = app.listen(PORT, BIND_ADDRESS, () => {
   // geschlossener Verbindung, wirft `db.get()`, und aus der async-Funktion
   // wird eine Rejection ohne Handler - Node beendet den Prozess mitten im
   // Tausch. Waehrend eines Restores faellt der Takt deshalb aus; die
-  // einzelnen Laeufe sind ohnehin Jobs.
+  // einzelnen Laeufe sind ohnehin Jobs. `runDbJob` prueft erst die Sperre und
+  // liest dann die Verbindung einmal fuer den Takt (4S).
   const syncTick = () => {
-    runExternalJob(runSync).catch((e) => logSync.error('Sync tick failed:', e.message));
+    runDbJob(runSync).catch((e) => logSync.error('Sync tick failed:', e.message));
   };
   setTimeout(() => {
     syncTick();
