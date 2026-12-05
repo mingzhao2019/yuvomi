@@ -2,7 +2,7 @@ import { api } from '/api.js';
 import { getLocale, getNumberFormat, t } from '/i18n.js';
 import { esc, REQUIRED_MARK } from '/utils/html.js';
 import { errorSentence } from '/utils/friendly-error.js';
-import { todayKey } from '/utils/timezone.js';
+import { todayKey } from '/shared/timezone.js';
 import { renderPageSearch, wirePageSearch, wirePageSearchReveal } from '/utils/page-search.js';
 import {
   openModal,

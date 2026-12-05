@@ -15,7 +15,7 @@ import { wireSwipeRows, maybeShowSwipeHint, deferredRevealHtml } from '/utils/sw
 import { t, getLocale, formatDayMonth, formatTime, timeSuffix, formatDateInput, parseDateInput, isDateInputValid, formatTimeInput, parseTimeInput } from '/i18n.js';
 import { dateText } from '/utils/date-format.js';
 import { esc, REQUIRED_MARK, renderMarkdownLight } from '/utils/html.js';
-import { splitKeepingLineEndings } from '/utils/markdown-checklist.js';
+import { splitKeepingLineEndings } from '/shared/markdown-checklist.js';
 import { rowActionHtml, rowMenuHtml } from '/utils/row-action.js';
 import { renderMarkdownToolbar, wireMarkdownToolbar } from '/utils/markdown-toolbar.js';
 import { refresh as refreshReminders } from '/reminders.js';

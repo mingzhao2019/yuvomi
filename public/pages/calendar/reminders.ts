@@ -6,7 +6,7 @@
 import { api } from '/api.js';
 import { t, parseTimeInput } from '/i18n.js';
 import { esc } from '/utils/html.js';
-import { parseRemindAtAsUtc, naiveUtc } from '/utils/reminder-offset.js';
+import { parseRemindAtAsUtc, naiveUtc, wallTimeToInstant } from '/utils/reminder-offset.js';
 // EINE Schalterform, auch hier. Das Primitiv liegt unter `/settings/`, weil
 // dort sein Anlass lag (vier Schalterformen nebeneinander, Critique
 // 2026-07-27) - die Funktion selbst ist geteiltes UI-Vokabular und kein
@@ -14,7 +14,7 @@ import { parseRemindAtAsUtc, naiveUtc } from '/utils/reminder-offset.js';
 // dieselbe Form; der Umzug nach `/utils/` beruehrt zehn Blaetter und gehoert
 // in eine eigene Runde. Der Import benennt die Schuld, statt sie zu umgehen.
 import { formSwitchRowHtml } from '/settings/components.js';
-import { displayTimeZone, hasExplicitZone, wallTimeToInstant } from '/shared/timezone.js';
+import { displayTimeZone, hasExplicitZone } from '/shared/timezone.js';
 import { dateTimeText } from '/utils/date-format.js';
 import { state } from './state.ts';
 import type { CalendarEvent } from './state.ts';
