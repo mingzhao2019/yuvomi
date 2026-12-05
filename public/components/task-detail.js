@@ -41,7 +41,6 @@ import { recurrenceRow } from '/rrule-ui.js';
 import { scheduleUndoableDelete, acknowledgeCheck, isImeComposing } from '/utils/ux.js';
 import { rowActionEl } from '/utils/row-action.js';
 import { esc, renderMarkdownLight } from '/utils/html.js';
-import { splitKeepingLineEndings } from '/utils/markdown-checklist.js';
 import { splitKeepingLineEndings } from '/shared/markdown-checklist.js';
 import { errorSentence, isAlreadyDeleted } from '/utils/friendly-error.js';
 import { splitMentions, applyMention } from '/shared/mentions.js';

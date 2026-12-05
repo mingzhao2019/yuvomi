@@ -22,28 +22,28 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-12-02 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `4eb2053e3ec366b2fe7149fad1532d492aa3e43d` (v2.97.0). The
+Last verified: **2026-12-05 UTC**. Local `main` is fast-forwarded to
+`upstream/main` at `3f55a14eb8f353312af24e8fcad1bc780543a806` (v2.98.0). The
 selective integration started from local `custom` at
-`d99cc041c`, used the dated branch
-`custom-upstream-selective-2026-12-01`, and reviewed and adopted all 54 commits
+`730efcb7aca52b64edcbd432b81c4325b2eba5c7`, used the dated branch
+`custom-upstream-selective-2026-12-05`, and reviewed and adopted all 63 commits
 after the previous upstream baseline.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `4eb2053e3ec366b2fe7149fad1532d492aa3e43d` | Local upstream-compatible baseline matches the current upstream tip (v2.97.0). |
-| `custom` | fast-forward target includes the integration record | Product branch after the selective integration; it is not pushed by this run. |
+| `main`, `upstream/main` | `3f55a14eb8f353312af24e8fcad1bc780543a806` | Local upstream-compatible baseline matches the current upstream tip (v2.98.0). |
+| `custom` | validated integration branch HEAD after fast-forward | Product branch after the selective integration; it is not pushed by this run. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
-| temporary integration | removed after fast-forward | Used only to review and validate the 54 upstream commits. |
+| temporary integration | removed after fast-forward | Used only to review and validate the 63 upstream commits. |
 
 The integration includes every upstream commit after
-`e68027b21ddeceefdf253aa3f2d6750d571f661b` through
-`4eb2053e3ec366b2fe7149fad1532d492aa3e43d`, including the v2.97.0 release,
-authentication and passkey work, Paperless integration, reminder semantics,
-OpenAPI validation, notification changes, PWA metadata, and the quick-links
-browser coverage. It preserves the custom task-list and Microsoft To Do paths,
-bidirectional Outlook behavior, Google/CalDAV/ICS provider contracts, local
-calendar display customization, notification ownership, inventory/assets,
+`4eb2053e3ec366b2fe7149fad1532d492aa3e43d` through
+`3f55a14eb8f353312af24e8fcad1bc780543a806`, including the v2.98.0 release,
+calendar connection-injection refactors, CalDAV synchronization and reminder
+changes, calendar deletion/move behavior, reminder indicators, and the health
+page golden master. It preserves the custom task-list and Microsoft To Do
+paths, bidirectional Outlook behavior, Google/CalDAV/ICS provider contracts,
+local calendar display customization, notification ownership, inventory/assets,
 dashboard widgets, device pairing, and split-guest boundaries. The overlap
 repairs also retain the custom Outlook `syncStartDate` patch, custom CalDAV
 task-list identities, multi-calendar/To Do state, named OpenAPI request
@@ -57,19 +57,14 @@ custom calendar-source color precedence in the lint guard, retains the custom
 auth user-id guard, and keeps the shared open-task predicate on the pending
 reminder route.
 
-Focused validation was run; the full `npm test` suite was not run. The
-following passed: migrations/schema checks, lint baseline (95/95), Microsoft
-To Do and calendar color tests (2/2), Outlook sync (54/54), Outlook target
-routes (6/6), configured CalDAV path (8/8), reminders (11/11), done-task
-reminders (7/7), notifications (78/78), dashboard (191/191), notification
-badge (6/6), and the complete Paperless chain (38/38, 1/1, 18/18, 21/21,
-4/4). `git diff --check` and the override-generator check also passed.
+Per operator instruction, no tests and no `npm` commands were run for this
+integration. Static validation passed: conflict-marker scan, `git diff
+--check`, JavaScript syntax checks for changed files, JSON parsing for changed
+metadata and fixtures, and `tsc --noEmit` using the repository's installed
+TypeScript binary.
 
-The quick-links browser suite and component harness both built successfully but
-could not launch because the pinned Chrome 158 executable is not installed and
-no system Chrome is available. TypeScript checking is not green under the
-available Node `v22.23.2`; the package requires Node `^24.12.0 || >=26.0.0`, and
-the resulting baseline mismatch was not hidden by changing the baseline.
+Browser suites and other focused tests were intentionally not run in this
+operator-requested synchronization.
 Product-specific behavior remains authoritative on `custom`; the full list is
 maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
 
