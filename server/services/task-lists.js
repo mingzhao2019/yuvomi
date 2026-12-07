@@ -20,8 +20,7 @@ function tableExists(database = db.get()) {
  * Older/drifted test or installation databases may not have migration 163 yet;
  * returning null keeps the existing sync path usable until the migration runs.
  */
-export function ensureCalDavTaskList({ accountId, listUrl, listName }, createdBy = null) {
-  const database = db.get();
+export function ensureCalDavTaskList({ accountId, listUrl, listName }, createdBy = null, database = db.get()) {
   if (!tableExists(database) || accountId == null || !listUrl) return null;
 
   const name = String(listName || 'Reminders').trim() || 'Reminders';
