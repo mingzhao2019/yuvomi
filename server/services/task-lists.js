@@ -60,8 +60,7 @@ export function ensureCalDavTaskList({ accountId, listUrl, listName }, createdBy
 }
 
 /** Remove provider-backed list identities when their account is deleted. */
-export function removeCalDavTaskLists(accountId) {
-  const database = db.get();
+export function removeCalDavTaskLists(accountId, database = db.get()) {
   if (!tableExists(database)) return 0;
   return database.prepare(
     "DELETE FROM task_lists WHERE provider = 'caldav' AND external_account_id = ?"
