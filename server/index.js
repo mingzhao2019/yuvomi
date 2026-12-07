@@ -878,7 +878,7 @@ async function runSync(conn) {
     schedule('Google', () => googleCalendar.sync());
   }
 
-  const { configured: appleConfigured } = appleCalendar.getStatus();
+  const { configured: appleConfigured } = appleCalendar.getStatus(conn);
   if (appleConfigured) {
     schedule('Apple', () => appleCalendar.sync());
   }

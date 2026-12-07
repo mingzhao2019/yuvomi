@@ -32,9 +32,11 @@ import { outboundEvent, outboundRecurrenceRule } from './outbound-dtstart.js';
 import { icsSnapshot } from './outbound-echo.js';
 import { findObjectWithUid } from '../utils/own-uid.js';
 import { upsertExternalCalendar } from './external-calendars.js';
-import { isOriginRefusal, isAccountWideRefusal, sameObjectAddress, collectionUrlOf } from '../utils/caldav-client.js';
+import { createUploadGate, isOriginRefusal, isAccountWideRefusal, sameObjectAddress, collectionUrlOf } from '../utils/caldav-client.js';
 import { attachEventRDates } from './calendar-events.js';
 import { hasRdateMetadata, rdateFieldsForEvent } from './ics-rdates.js';
+
+/** @typedef {ReturnType<typeof import('../db.js').get>} Connection */
 
 const log = createLogger('CalDAVOutbound');
 
@@ -129,9 +131,9 @@ export class ObjectIndex extends Map {
  * Name und Farbe kommen aus der Kontoauswahl, also dieselben Werte, die der
  * Inbound schreibt: der Helfer überschreibt beide, und ein null hätte die Farbe
  * einer bestehenden Kalenderzeile bis dahin gelöscht.
+ * @param {Connection} conn
  */
-function applyMove(eventId, source, calendarUrl, destCal, objectUrl, accountId = null) {
-  const conn = db.get();
+function applyMove(conn, eventId, source, calendarUrl, destCal, objectUrl, accountId = null) {
   // Zwei Konten können dieselbe Kalender-URL führen, mit eigenem Namen und
   // eigener Farbe: gelesen wird die Auswahl des Kontos, das umgezogen hat.
   const selected = accountId == null
@@ -146,7 +148,7 @@ function applyMove(eventId, source, calendarUrl, destCal, objectUrl, accountId =
   ).get(source, calendarUrl);
 
   const calRefId = upsertExternalCalendar(
-    source, calendarUrl,
+    conn, source, calendarUrl,
     selected?.calendar_name || known?.name || calendarDisplayName(destCal.displayName, calendarUrl),
     selected ? selected.calendar_color : (known?.color ?? null),
   );
@@ -170,12 +172,13 @@ function applyMove(eventId, source, calendarUrl, destCal, objectUrl, accountId =
  * `server/utils/sync-lock.js`: ein paralleler Durchgang räumte ihn sonst ab,
  * bevor der Umzug hier ankommt, und die Kopie im Ziel bliebe stehen, bis der
  * nächste Inbound-Lauf den gelöschten Termin von dort neu importiert.
+ * @param {Connection} conn
  */
-function deletedByUser(source, uid, sourceObjectUrl, sourceCalendarUrl, accountId = null) {
+function deletedByUser(conn, source, uid, sourceObjectUrl, sourceCalendarUrl, accountId = null) {
   // Der Tombstone der Route trägt das Konto der gelöschten Zeile; der eines
   // anderen Kontos mit derselben UID meint einen anderen Termin.
   const ofAccount = accountId == null ? '' : ' AND caldav_account_id = ?';
-  return !!db.get().prepare(`
+  return !!conn.prepare(`
     SELECT 1 FROM calendar_pending_deletions
     WHERE source = ? AND event_external_id = ?${ofAccount}
       AND (object_url = ? OR (object_url IS NULL AND calendar_external_id = ?))
@@ -201,8 +204,9 @@ function deletedByUser(source, uid, sourceObjectUrl, sourceCalendarUrl, accountI
  *        UTC-Suffix - eindeutig, aber ohne Zonenbezug.
  * @returns {{ fields: object, tzid: string|null }}
  */
-export function icsFieldsForEvent(event, householdZone = null) {
-  const hydratedEvent = event?.id ? attachEventRDates(db.get(), [event])[0] : event;
+export function icsFieldsForEvent(event, householdZone = null, conn = null) {
+  const database = conn || db.get();
+  const hydratedEvent = event?.id ? attachEventRDates(database, [event])[0] : event;
   // Start/Ende mit der eigenen Wiederholungsregel in Einklang (#986); ein
   // importiertes DTSTART bleibt unberuehrt (#756).
   const outboundRow = outboundEvent(hydratedEvent, { householdZone });
@@ -218,7 +222,7 @@ export function icsFieldsForEvent(event, householdZone = null) {
     RRULE:       hydratedEvent.recurrence_rule ? rruleForDtstart(outboundRecurrenceRule(hydratedEvent), when) : null,
     DTSTART:     when.dtstart,
     DTEND:       when.dtend,
-    VALARMS:     icalAlarmLinesForEvent(hydratedEvent, db.get(), { outbound: outboundRow }),
+    VALARMS:     icalAlarmLinesForEvent(hydratedEvent, database, { outbound: outboundRow }),
   };
   if (hasRdateMetadata(hydratedEvent)) {
     fields.RDATE = rdateFieldsForEvent(hydratedEvent, when.tzid || householdZone);
@@ -295,9 +299,10 @@ export async function fetchObjectsByUrl(client, wanted) {
  * Löschauftrag für einen anderen bleibt liegen (#1884), siehe
  * `processPendingDeletions`. `stop`: das Stoppsignal des ganzen Versuchs,
  * geteilt mit seinen Uploads (#2565).
+ * @param {Connection} conn
  * @returns {Promise<{deleted:number,updated:number}>}
  */
-export async function flushAccount(client, source, {
+export async function flushAccount(conn, client, source, {
   deletions, updates, needsCalendars, accountId = null, isSelected = null, stop = outbound.createRefusalStop(),
 }) {
   const wanted = updates
@@ -333,8 +338,8 @@ export async function flushAccount(client, source, {
   // Ein Stoppsignal für Löschen und Ändern (#1863). Der Aufrufer reicht es
   // weiter an die Uploads desselben Versuchs (#2565): eine kontoweite Absage
   // hier hält auch sie zurück.
-  const deleted = deletions.length ? await processPendingDeletions(client, source, objectIndex, null, { accountId, isSelected, stop }) : 0;
-  const updated = objectIndex.size ? await processPendingUpdates(client, source, objectIndex, calendarsByUrl, { accountId, stop }) : 0;
+  const deleted = deletions.length ? await processPendingDeletions(conn, client, source, objectIndex, null, { accountId, isSelected, stop }) : 0;
+  const updated = objectIndex.size ? await processPendingUpdates(conn, client, source, objectIndex, calendarsByUrl, { accountId, stop }) : 0;
   return { deleted, updated };
 }
 
@@ -381,6 +386,7 @@ export async function flushAccount(client, source, {
  * wird. Gefragt wird je Auftrag unmittelbar vor seiner Anfrage: davor liegen
  * die awaits der Aufträge davor, und die Auswahl kann sich in jedem ändern.
  *
+ * @param {Connection} conn
  * @param {object} client       tsdav-Client
  * @param {string} source       'caldav' | 'apple'
  * @param {Map}    objectIndex  UID → { url, etag, data, calendarUrl } aus dem Inbound dieses Laufs
@@ -398,11 +404,9 @@ export async function flushAccount(client, source, {
  *   Aufträge bleiben ohne Versuch. Der Aufrufer teilt es mit `processPendingUpdates`.
  * @returns {Promise<number>} erledigte Tombstones - auch die, die ohne Anfrage fielen
  */
-export async function processPendingDeletions(client, source, objectIndex, ownCalendarUrls = null, {
+export async function processPendingDeletions(conn, client, source, objectIndex, ownCalendarUrls = null, {
   accountId = null, complete = true, isSelected = null, outcome = null, stop = outbound.createRefusalStop(),
 } = {}) {
-  // Einmal je Durchgang (Strang 4S): der Lauf ist ein Job, der Restore wartet ihn ab.
-  const conn = db.get();
   const rows = outbound.pendingDeletions(conn, source, { accountId });
   if (rows.length === 0) return 0;
 
@@ -528,6 +532,7 @@ export async function processPendingDeletions(client, source, objectIndex, ownCa
  * gespeicherte Adresse wählt nur aus; weicht sie ab, wird sie nach dem Senden
  * nachgezogen.
  *
+ * @param {Connection} conn
  * @param {Map|null} [calendarsByUrl] Kalender-URL → Collection; `null`, wenn die
  *                                    Auflistung gescheitert ist (Umzüge warten dann)
  * @param {object} [scope]
@@ -536,17 +541,9 @@ export async function processPendingDeletions(client, source, objectIndex, ownCa
  * @param {object} [scope.stop] Stoppsignal des Durchgangs (#1863), siehe `processPendingDeletions`
  * @returns {Promise<number>} erfolgreich verarbeitete Termine
  */
-export async function processPendingUpdates(
-  client, source, objectIndex, calendarsByUrl = null, uploadGateOrScope = null, scope = null,
-) {
-  // Apple 的旧调用传入 uploadGate，CalDAV 的账户调用传入 scope；两种
-  // 调用都保留，避免把 custom 的拒绝门和上游的账户归属逻辑互相覆盖。
-  const isGate = uploadGateOrScope && typeof uploadGateOrScope.isClosed === 'function';
-  const uploadGate = isGate ? uploadGateOrScope : null;
-  const options = (isGate ? scope : uploadGateOrScope) || {};
-  const { accountId = null, fullRun = false, stop = outbound.createRefusalStop() } = options;
-  // Einmal je Durchgang (Strang 4S): der Lauf ist ein Job, der Restore wartet ihn ab.
-  const conn = db.get();
+export async function processPendingUpdates(conn, client, source, objectIndex, calendarsByUrl = null, {
+  accountId = null, fullRun = false, stop = outbound.createRefusalStop(), uploadGate = createUploadGate(stop),
+} = {}) {
   const events = outbound.pendingUpdates(conn, source, { accountId });
   if (events.length === 0) return 0;
 
@@ -597,7 +594,7 @@ export async function processPendingUpdates(
     const fresh = outbound.reloadEvent(conn, event.id);
     if (!fresh) continue; // parallel gelöscht - der Tombstone-Pfad übernimmt
 
-    const { fields, tzid } = icsFieldsForEvent(fresh, zone);
+    const { fields, tzid } = icsFieldsForEvent(fresh, zone, conn);
     const patched = patchICSEvent(known.data, event.external_calendar_id, fields, { tzid });
     if (!patched) {
       log.warn(`[${label(source)}] Event ${event.external_calendar_id} has no editable VEVENT in its calendar object, dropping its update.`);
@@ -676,7 +673,7 @@ export async function processPendingUpdates(
           // für die Quelle an, und an genau dem erkennt deletedByUser den Nutzer.
           const stillThere    = !!outbound.reloadEvent(conn, event.id);
           const userDeletedIt = !stillThere
-            && deletedByUser(source, event.external_calendar_id, event.external_object_url || url, known.calendarUrl, accountId);
+            && deletedByUser(conn, source, event.external_calendar_id, event.external_object_url || url, known.calendarUrl, accountId);
 
           // Die Quelle hat ihr Löschen abgelehnt (#1861). Die Kopie liegt im
           // Ziel, der Umzug ist also zur Hälfte vollzogen - und galt bisher als
@@ -721,7 +718,7 @@ export async function processPendingUpdates(
             }
             continue;
           }
-          applyMove(event.id, source, moveTo, destCal, objectUrl, accountId);
+          applyMove(conn, event.id, source, moveTo, destCal, objectUrl, accountId);
           // Das Objekt im Ziel ist ab jetzt das gewollte: ein Auftrag aus einem
           // früheren Umzug in die Gegenrichtung darf es nicht mehr treffen.
           outbound.dropDeletionsIn(conn, {
