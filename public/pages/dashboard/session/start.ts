@@ -8,7 +8,8 @@ import { overviewMemoKey, overviewSignature, staleOnReturn, usableOverviewMemo, 
 import { todayKey as householdToday } from '/shared/date.js';
 import { headHint, layoutHintQuery, rememberLayoutHint } from '/utils/dashboard-layout-hint.js';
 import { applyRowFill, drawnSpanOf, onPhoneStage, viewportKey } from '../tile-grid.ts';
-import { setCountdownAvailability, setHtml, setWeatherAvailability, weatherAvailable } from '../widgets.ts';
+import { setCountdownAvailability, setWeatherAvailability, weatherAvailable } from '../widgets.ts';
+import { asChild, draw } from '../markup.ts';
 import { getLocale, t } from '/i18n.js';
 import { releaseWallMarker, renderWallSurface, wireWallExit } from '../wall/surface.ts';
 import { renderDashboardSkeleton } from '../layout.ts';
@@ -41,6 +42,7 @@ import { maybeUpdateAutoLocation } from '../weather.ts';
 import { ONBOARDING_KEY, maybeHintCustomize, showOnboarding } from '../onboarding.ts';
 import { createPhoneProgramFit } from '../today/cockpit.ts';
 import { shouldDisplayChineseLunar } from '/utils/lunar.js';
+import { html, nothing } from 'lit-html';
 
 export function phase1(ses: OverviewSession): typeof STOP | void {
   overviewState.fabController?.abort();
@@ -74,14 +76,14 @@ export function phase1(ses: OverviewSession): typeof STOP | void {
 
   // Die zuletzt gezeichnete Hoehe des Kopfbands bei dieser Fenstergroesse.
   ses.head = ses.wallMode || ses.memo ? null : headHint(viewportKey());
-  setHtml(ses.container, `
+  draw(ses.container, html`
     <div class="dashboard app-page app-page--dashboard${ses.wallMode ? ' dashboard--wall' : ''}" data-composition="dashboard">
       <h1 class="sr-only">${t('dashboard.title')}</h1>
       <div class="dashboard-shell" id="dashboard-shell">
-        ${ses.wallMode ? renderWallSurface(null, null, { loading: true }) : ses.memo ? '' : renderDashboardSkeleton(ses.user, { head: ses.head })}
+        ${asChild(ses.wallMode ? renderWallSurface(null, null, { loading: true }) : ses.memo ? '' : renderDashboardSkeleton(ses.user, { head: ses.head }))}
       </div>
     </div>
-    ${ses.wallMode ? '' : renderFab()}
+    ${ses.wallMode ? nothing : asChild(renderFab())}
   `);
   if (!ses.wallMode && !ses.memo && globalThis.window?.matchMedia?.('(min-width: 768px)').matches) {
     // Das Skelett-Raster packt wie das echte (applyRowFill): gleiche Spalten,
@@ -511,8 +513,7 @@ export function phase4(ses: OverviewSession): typeof STOP | void {
     if (document.hidden) return;
     const titleEl = ses.container.querySelector('.dashboard-overview__title');
     if (titleEl) {
-      titleEl.replaceChildren();
-      titleEl.insertAdjacentHTML('afterbegin', greeting(ses.user!.display_name));
+      draw(titleEl, greeting(ses.user!.display_name));
       // Gradient-Periode mit-resyncen: sonst aktualisieren sich über Mittag/18 Uhr
       // die Worte, aber der Tageszeit-Gradient bliebe auf dem alten Fenster stehen.
       titleEl.classList.remove(
