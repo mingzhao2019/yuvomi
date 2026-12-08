@@ -32,9 +32,9 @@ upstream baseline were reviewed and adopted.
 | Reference | Commit | Meaning |
 | --- | --- | --- |
 | `main`, `upstream/main` | `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` | Local upstream-compatible baseline matches the current upstream tip (v2.99.0). |
-| `custom` | `3cb36036927abf4df7eb7f8e5bcbba6debc37bfa0` | Starting point; fast-forward is performed only after the final validation. |
+| `custom` | `416f34e4c38fbb262782c05749635b31a72f6289` | Product branch after the validated selective integration; no remote push was performed. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
-| temporary integration | `131dc4250730d326e8908f4423938d9770b1aa17` | Validated selective integration branch; it will be fast-forwarded into `custom` after this check. |
+| temporary integration | removed after fast-forward | Used only to review and validate the 15 upstream commits. |
 
 The integration includes every upstream commit after
 `3f55a14eb8f353312af24e8fcad1bc780543a806` through
