@@ -32,7 +32,7 @@ upstream baseline were reviewed and adopted.
 | Reference | Commit | Meaning |
 | --- | --- | --- |
 | `main`, `upstream/main` | `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` | Local upstream-compatible baseline matches the current upstream tip (v2.99.0). |
-| `custom` | `416f34e4c38fbb262782c05749635b31a72f6289` | Product branch after the validated selective integration; no remote push was performed. |
+| `custom` | current branch tip | Product branch after the validated selective integration; no remote push was performed. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
 | temporary integration | removed after fast-forward | Used only to review and validate the 15 upstream commits. |
 
