@@ -22,32 +22,42 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-12-05 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `3f55a14eb8f353312af24e8fcad1bc780543a806` (v2.98.0). The
+Last verified: **2026-12-08 UTC**. Local `main` is fast-forwarded to
+`upstream/main` at `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` (v2.99.0). The
 selective integration started from local `custom` at
-`730efcb7aca52b64edcbd432b81c4325b2eba5c7`, used the dated branch
-`custom-upstream-selective-2026-12-05`, and reviewed and adopted all 63 commits
-after the previous upstream baseline.
+`3cb36036927abf4df7eb7f8e5bcbba6debc37bfa0`, using the dated branch
+`custom-upstream-selective-2026-12-08`; all 15 commits after the previous
+upstream baseline were reviewed and adopted.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `3f55a14eb8f353312af24e8fcad1bc780543a806` | Local upstream-compatible baseline matches the current upstream tip (v2.98.0). |
-| `custom` | validated integration branch HEAD after fast-forward | Product branch after the selective integration; it is not pushed by this run. |
+| `main`, `upstream/main` | `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` | Local upstream-compatible baseline matches the current upstream tip (v2.99.0). |
+| `custom` | `3cb36036927abf4df7eb7f8e5bcbba6debc37bfa0` | Starting point; fast-forward is performed only after the final validation. |
 | `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
-| temporary integration | removed after fast-forward | Used only to review and validate the 63 upstream commits. |
+| temporary integration | `131dc4250730d326e8908f4423938d9770b1aa17` | Validated selective integration branch; it will be fast-forwarded into `custom` after this check. |
 
 The integration includes every upstream commit after
-`4eb2053e3ec366b2fe7149fad1532d492aa3e43d` through
-`3f55a14eb8f353312af24e8fcad1bc780543a806`, including the v2.98.0 release,
-calendar connection-injection refactors, CalDAV synchronization and reminder
-changes, calendar deletion/move behavior, reminder indicators, and the health
-page golden master. It preserves the custom task-list and Microsoft To Do
-paths, bidirectional Outlook behavior, Google/CalDAV/ICS provider contracts,
-local calendar display customization, notification ownership, inventory/assets,
-dashboard widgets, device pairing, and split-guest boundaries. The overlap
-repairs also retain the custom Outlook `syncStartDate` patch, custom CalDAV
-task-list identities, multi-calendar/To Do state, named OpenAPI request
-schemas, and account errors consistent with their handlers.
+`3f55a14eb8f353312af24e8fcad1bc780543a806` through
+`6ef380f58c369aeaa6df5576ca4eabe1af6065fc`:
+
+- `aef7949` Docker Node.js 24.23.0; `cae89ee` RSD currency.
+- `df1f23a`, `c3ebd04`, `69e487a`, and `cf31ca4` CalDAV connection
+  injection across sync, reminders, VTODO outbound, and iCloud/outbound
+  services.
+- `a6deac3`, `51e6fb3`, `4f80fd4`, and `00c1d51` health typing,
+  dialog/CSS cleanup, behavior tests, and the frozen-clock test.
+- `5305e44` v2.99.0 release metadata.
+- `8109edd`, `9469c99`, and `5be4a96` dashboard lit-html sinks,
+  tile templates, and remaining views.
+- `6ef380f` extends the fasting browser CI job to 30 minutes.
+
+Conflict repairs retain the custom task-list identities, Microsoft To Do
+semantics, Outlook/ICS and Google/CalDAV provider contracts, household
+timezone/reminder rules, CalDAV upload gating, notification ownership,
+inventory/assets, lunar dashboard display, completed-event indicators, and
+device/layout behavior. The dashboard migration also converts the custom
+asset summary to the new template API rather than dropping it. No migration
+was added or rewritten.
 
 The append-only migration history remains authoritative: custom migration 0286
 (`external_rrule`) is retained, while the Paperless schema was appended as
@@ -57,16 +67,28 @@ custom calendar-source color precedence in the lint guard, retains the custom
 auth user-id guard, and keeps the shared open-task predicate on the pending
 reminder route.
 
-Per operator instruction, no tests and no `npm` commands were run for this
-integration. Static validation passed: conflict-marker scan, `git diff
---check`, JavaScript syntax checks for changed files, JSON parsing for changed
-metadata and fixtures, and `tsc --noEmit` using the repository's installed
-TypeScript binary.
+Validation completed on the integration branch:
 
-Browser suites and other focused tests were intentionally not run in this
-operator-requested synchronization.
+- `git diff --check` and the conflict-marker scan passed.
+- `npm run build` passed after the dashboard template merges.
+- Focused CalDAV tests passed: VTODO outbound 111/111, CalDAV outbound
+  116/116, and scheduler connection 37/37.
+- `npm run test:dashboard-clarity` passed 1/1. The dashboard week suite
+  completed its 19 assertions before the existing asynchronous
+  `TASK_REAL_STATUSES is not defined` guard fired; the related today,
+  calendar-selection, and event-limit suites are blocked by the same existing
+  guard.
+- The explicitly requested `npm test` was run. Its pretest stopped at
+  `test:caldav-server`: 41/42 passed, with the sole failure
+  `crypto.argon2 is not a function` under the installed Node.js
+  v22.23.2. The project requires Node.js `^24.12.0 || >=26.0.0`; no runtime
+  installation was performed.
+
+Version metadata is consistent at v2.99.0 in `package.json`,
+`package-lock.json`, and `CHANGELOG.md`. No migration was added or
+rewritten.
 Product-specific behavior remains authoritative on `custom`; the full list is
-maintained in [`CUSTOMIZATIONS.md`](CUSTOMIZATIONS.md).
+maintained in [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md).
 
 ## Image publication and verification
 
