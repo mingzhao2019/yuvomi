@@ -93,8 +93,9 @@ export function resolveIcalColor(raw) {
 // RFC 7986 §5.9 verweist beim COLOR-Wert auf CSS Color Level 3. `rebeccapurple`
 // bleibt beim Lesen erlaubt, gehört aber nicht in den ausgehenden Wert eines
 // strengen Servers; es kam erst mit Level 4 hinzu.
+const NON_CSS3_NAMES = new Set(['rebeccapurple']);
 const OUTBOUND_COLOR_NAMES = Object.fromEntries(
-  Object.entries(CSS_COLOR_NAMES).filter(([name]) => name !== 'rebeccapurple'),
+  Object.entries(CSS_COLOR_NAMES).filter(([name]) => !NON_CSS3_NAMES.has(name)),
 );
 
 /** Zerlegt `#RRGGBB` in {r,g,b}; null bei ungültigem Wert. */
@@ -148,4 +149,4 @@ export function nearestIcalColorName(hex) {
   return nearestColorId(hex, OUTBOUND_COLOR_NAMES);
 }
 
-export const __test = { CSS_COLOR_NAMES, OUTBOUND_COLOR_NAMES, hexToRgb };
+export const __test = { CSS_COLOR_NAMES, OUTBOUND_COLOR_NAMES, NON_CSS3_NAMES, hexToRgb };

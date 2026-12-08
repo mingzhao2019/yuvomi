@@ -32,7 +32,8 @@ const caldavOutbound = await import('../server/services/caldav-outbound.js');
 const { icsFieldsForEvent, filenameFromUrl } = caldavOutbound;
 const { patchICSEvent, countVEvents, unfoldICS, foldICSLine } =
   await import('../server/utils/ics-patch.js');
-const { nearestIcalColorName, resolveIcalColor } = await import('../server/utils/ical-color.js');
+const { nearestIcalColorName, resolveIcalColor, __test: icalColorTest } =
+  await import('../server/utils/ical-color.js');
 const { __test: caldavSyncTest } = await import('../server/services/caldav-sync.js');
 const { __test: appleSyncTest } = await import('../server/services/apple-calendar.js');
 

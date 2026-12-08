@@ -275,7 +275,7 @@ function buildICS(conn, event, householdZone = null) {
   if (event.recurrence_rule) {
     lines.push(rruleLine(rruleForDtstart(outboundRecurrenceRule(event), when)));
   }
-  lines.push(...icalAlarmLinesForEvent(event, db.get(), { outbound: outboundRow }));
+  lines.push(...icalAlarmLinesForEvent(event, conn, { outbound: outboundRow }));
 
   lines.push('END:VEVENT', 'END:VCALENDAR');
   return lines.join('\r\n');
