@@ -616,7 +616,7 @@ test('VTODO DISPLAY alarms mirror into local reminders and only explicit edits r
 
   db.prepare("UPDATE tasks SET title = 'Neue Bezeichnung', outbound_dirty = 1 WHERE id = ?").run(taskId);
   let client = fakeClient();
-  await processPendingUpdates(client, accountId, 'tasks', indexOf(todo.uid, server));
+  await processPendingUpdates(db, client, accountId, 'tasks', indexOf(todo.uid, server));
   assert.match(client.calls.updated[0].data, /TRIGGER:-PT30M/);
   assert.doesNotMatch(client.calls.updated[0].data, /TRIGGER;VALUE=DATE-TIME:/);
 
@@ -629,7 +629,7 @@ test('VTODO DISPLAY alarms mirror into local reminders and only explicit edits r
   `).run(taskId);
   assert.equal(markTaskReminderOutbound(taskId, 1, db), true);
   client = fakeClient();
-  await processPendingUpdates(client, accountId, 'tasks', indexOf(todo.uid, server));
+  await processPendingUpdates(db, client, accountId, 'tasks', indexOf(todo.uid, server));
   assert.match(client.calls.updated[0].data, /TRIGGER;VALUE=DATE-TIME:20261124T150000Z/);
   assert.equal(
     db.prepare('SELECT reminder_outbound_dirty FROM tasks WHERE id = ?').get(taskId).reminder_outbound_dirty,
