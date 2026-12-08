@@ -673,14 +673,14 @@ async function runSync(conn, { makeClient } = {}) {
             assignNewOverride(conn, eventId, seriesId, calDefaultAssignees);
           }
 
-          const reminderEvent = db.get().prepare(
+          const reminderEvent = conn.prepare(
             'SELECT * FROM calendar_events WHERE id = ?'
           ).get(eventId);
           const remoteReminderAts = reminderAtsFromIcalAlarms(
             reminderEvent,
             ev.alarms,
-            db.get(),
-            { fallbackZone: ev.tzid || householdTimeZone(db.get()) },
+            conn,
+            { fallbackZone: ev.tzid || householdTimeZone(conn) },
           );
           const explicitRemoteReminder = remoteReminderAts.length > 0;
           // Beim Echo darf ein VALARM des ausgerichteten Pushs die lokale
@@ -689,12 +689,12 @@ async function runSync(conn, { makeClient } = {}) {
           const reminderApplied = reminderEcho
             ? false
             : applyRemoteEventReminders(
-              db.get(), reminderEvent, remoteReminderAts,
+              conn, reminderEvent, remoteReminderAts,
               { explicit: explicitRemoteReminder },
             );
           if (reminderApplied && !explicitRemoteReminder
               && reminderEvent?.reminder_suppressed !== 1) {
-            const refreshed = db.get().prepare(
+            const refreshed = conn.prepare(
               'SELECT * FROM calendar_events WHERE id = ?'
             ).get(eventId);
             if (outbound.markReminderOutbound(refreshed)) {
