@@ -11,7 +11,7 @@ import { state } from '../state.ts';
 import type { CalendarEvent } from '../state.ts';
 import { DAY_NAMES_SHORT, MOBILE_MEDIA_QUERY } from '../constants.ts';
 import { addDays, calendarLunarDate, dayHeadingText, mobileWeekDays, startOfWeekOf } from '../dates.ts';
-import { eventsOnDay, isAllDayLike } from '../filters-model.ts';
+import { _dayIndex, buildDayIndex, eventsOnDay, isAllDayLike } from '../filters-model.ts';
 import { chronological, clickedTime, layoutOverlaps, nowMinutes, timeRangeForEvent } from '../time-text.ts';
 import { bandSegments } from '../bands.ts';
 import { findScheduleEntryByKey, navigateToWasteOccurrence, openScheduleEntryDetailModal, renderScheduleChip, renderScheduleTimeBlock, renderWasteChip, scheduleBandLanes, scheduleBlockTimeRange, scheduleEntriesOnDay, scheduleHasTimes, scheduleIsFullDayShift, wasteOccurrencesOnDay } from '../overlays.ts';
@@ -26,6 +26,7 @@ import { handleGridKeydown, layoutScheduleBlocks, renderAllDayEvent, renderWeekB
 // --------------------------------------------------------
 
 export function renderWeekView(container: HTMLElement) {
+  buildDayIndex();
   const isMobile = window.matchMedia(MOBILE_MEDIA_QUERY).matches;
   // Auf Mobile: 3-Tage-Fenster ab state.cursor statt vollem Mo-So
   const days = isMobile
@@ -223,4 +224,8 @@ export function renderWeekView(container: HTMLElement) {
   // Zwei Aufrufer (renderView, das Bild des Nachbarn beim Wisch): die Zeichen
   // entstehen hier, nicht bei jedem Aufrufer.
   if (window.lucide) lucide.createIcons({ el: container });
+  // Der Index gilt nur fuer diesen synchronen Render-Durchlauf. Spaetere
+  // Zustandsmutationen (z.B. Filtertests oder Modals) muessen wieder direkt
+  // aus dem aktuellen Zustand lesen.
+  _dayIndex.active = false;
 }

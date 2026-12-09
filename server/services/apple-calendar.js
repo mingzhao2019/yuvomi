@@ -697,7 +697,7 @@ async function runSync(conn, { makeClient } = {}) {
             const refreshed = conn.prepare(
               'SELECT * FROM calendar_events WHERE id = ?'
             ).get(eventId);
-            if (outbound.markReminderOutbound(refreshed)) {
+            if (outbound.markReminderOutbound(refreshed, { conn })) {
               // The shared outbound pass below will write the VALARM back.
             }
           }

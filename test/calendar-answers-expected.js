@@ -643,6 +643,60 @@ for (const [name, answer] of Object.entries(EXPECTED)) {
   addCurrentEventFields(answer.body, mode, name);
 }
 
+// Calendar POST/import paths have installed the owner's default reminder since
+// this historical table was recorded.  Keep the refactor baseline literal
+// above, but bring its reminder-bell fields up to the current pre-refactor
+// answers instead of weakening the whole-table comparison.
+const CURRENT_REMINDER_EVENT_ROWS = [
+  'ev create', 'ev create private mem', 'ev create assignees only',
+  'ev create all day', 'ev create series', 'ev create series two',
+  'ev create series three', 'ev create in calendar', 'ev create offset',
+  'ev create child', 'ev create attachment', 'ev create series attachment',
+  'ev create series four', 'ev create series five', 'ev create end before start',
+  'ev create icon blank', 'ev create assigned single', 'ev create assigned null',
+  'ev create calendar null', 'ev create attachment docread empty', 'ev get',
+  'ev get private own', 'ev get assignees other', 'ev get attachment',
+  'ev get leading zero', 'ev update title', 'ev update full', 'ev update clear',
+  'ev update start offset', 'ev update all day', 'ev update back timed',
+  'ev update assignees', 'ev update move calendar', 'ev update start feb 30',
+  'ev update start back', 'ev update orphan count series-less',
+  'ev update attachment replace', 'ev update attachment remove',
+  'ev update attachment docread remove', 'ev update stored rule kept',
+  'ev update child own', 'ev update leading zero', 'occ update assignees',
+  'ev update series orphans confirmed', 'fol update whole',
+  'fol update attachment series',
+];
+for (const name of CURRENT_REMINDER_EVENT_ROWS) EXPECTED[name].body.data.has_reminder = true;
+
+const CURRENT_REMINDER_FLAGS = {
+  'ics events': ['data.0'],
+  'list': ['data.0', 'data.1', 'data.2', 'data.3', 'data.4', 'data.8', 'data.9', 'data.11', 'data.12', 'data.13', 'data.14', 'data.15', 'data.16', 'data.17', 'data.19', 'data.21', 'data.23', 'data.26', 'data.29', 'data.30', 'data.31'],
+  'list window': ['data.0', 'data.2', 'data.4', 'data.7'],
+  'list assigned': ['data.0', 'data.2', 'data.3'],
+  'list source local': ['data.0', 'data.3'],
+  'list source ics': ['data.0'],
+  'list source unknown': ['data.0', 'data.3'],
+  'list from only': ['data.0', 'data.1', 'data.2'],
+  'upcoming': ['data.0', 'data.1', 'data.2', 'data.3', 'data.4'],
+  'upcoming two': ['data.0', 'data.1'],
+  'upcoming cut': ['data.0', 'data.1', 'data.2', 'data.3', 'data.4', 'data.8', 'data.9', 'data.11', 'data.12', 'data.13', 'data.14', 'data.15', 'data.16', 'data.17', 'data.19'],
+  'upcoming mem': ['data.1'],
+  'search': ['data.0', 'data.2'],
+  'search part': ['data.0'],
+  'search mem private': ['data.0'],
+  'search short': ['data.0', 'data.1'],
+  'dashboard': ['upcomingEvents.0', 'upcomingEvents.1', 'upcomingEvents.2', 'upcomingEvents.3', 'upcomingEvents.4', 'familyEvents.0', 'familyEvents.1', 'familyEvents.2', 'familyEvents.3', 'familyEvents.4', 'familyEvents.8', 'familyEvents.11', 'familyEvents.12'],
+  'dashboard household': ['upcomingEvents.0', 'upcomingEvents.1', 'upcomingEvents.2', 'upcomingEvents.3', 'upcomingEvents.4'],
+  'dashboard tolerant': ['upcomingEvents.0', 'upcomingEvents.1', 'upcomingEvents.2', 'upcomingEvents.3', 'upcomingEvents.4', 'familyEvents.0', 'familyEvents.1', 'familyEvents.2', 'familyEvents.3', 'familyEvents.4', 'familyEvents.8', 'familyEvents.11', 'familyEvents.12'],
+  'dashboard limit': ['upcomingEvents.0', 'familyEvents.4', 'familyEvents.8', 'familyEvents.9', 'familyEvents.10', 'familyEvents.12'],
+};
+for (const [name, paths] of Object.entries(CURRENT_REMINDER_FLAGS)) {
+  for (const path of paths) {
+    const target = path.split('.').reduce((value, key) => value?.[key], EXPECTED[name].body);
+    if (target && typeof target === 'object') target.has_reminder = true;
+  }
+}
+
 // The dashboard now includes the inventory summary even when there are no
 // assets. Keep that stable zero summary in the historical dashboard answers.
 const EMPTY_ASSETS = { total: 0, active: 0, retired: 0, sold: 0, currencies: [] };

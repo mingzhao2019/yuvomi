@@ -395,7 +395,7 @@ export function renderMonthDay(date: string, inMonth: boolean, { selected = fals
     >${renderEventCompletionControl(ev)}${eventGlyphsHtml(ev)}<span class="cal-event__title">${esc(ev.title)}</span></div>
   `).join('');
 
-  const taskHtml = taskShown.map((tk) => renderTaskChip(tk, { interactive: false, icon: false })).join('');
+  const taskHtml = taskShown.map((tk) => renderTaskChip(tk, { interactive: false })).join('');
 
   // gridcell mit roving tabindex (wireMonthGridKeys): genau EINE Zelle ist
   // Tab-Stopp. `aria-selected` nur im geteilten Monat - dort gibt es eine

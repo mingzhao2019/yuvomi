@@ -400,12 +400,12 @@ export function createNotificationChannelStore({ db }) {
 
   function listChannelsForUser(userId, { includeHousehold = false } = {}) {
     const rows = includeHousehold
-      ? getDb().prepare(`
+      ? db.prepare(`
           SELECT * FROM notification_channels
           WHERE scope = 'household' OR (scope = 'user' AND user_id = ?)
           ORDER BY scope, provider, name, id
         `).all(userId)
-      : getDb().prepare(`
+      : db.prepare(`
           SELECT * FROM notification_channels
           WHERE scope = 'user' AND user_id = ?
           ORDER BY provider, name, id

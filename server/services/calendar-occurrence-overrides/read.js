@@ -154,6 +154,23 @@ function structurallyIneligible(row) {
     || row.recurrence_parent_id != null;
 }
 
+/** Reads the optional generated-event owners with one schema probe. */
+function generatedOwnerColumns(database) {
+  const tables = [
+    ['birthdays', 'calendar_event_id'],
+    ['birthdays', 'name_day_calendar_event_id'],
+    ['housekeeping_work_sessions', 'calendar_event_id'],
+  ];
+  const rows = database.prepare(`
+    SELECT 'birthdays' AS table_name, name FROM pragma_table_info('birthdays')
+    UNION ALL
+    SELECT 'housekeeping_work_sessions' AS table_name, name
+      FROM pragma_table_info('housekeeping_work_sessions')
+  `).all();
+  const available = new Set(rows.map((row) => `${row.table_name}.${row.name}`));
+  return tables.filter(([table, column]) => available.has(`${table}.${column}`));
+}
+
 /** Classifies distinct persisted masters with shared schema and ownership queries. */
 function classifyLocalSeriesBatch(database, rows) {
   const masters = [...new Map(hydrateRdateRows(database, rows)
@@ -170,15 +187,11 @@ function classifyLocalSeriesBatch(database, rows) {
 
   const idList = sqlInList(candidates.map((row) => Number(row.id)));
   const disqualified = new Set();
-  const generatedOwnerColumns = [
-    ['birthdays', 'calendar_event_id'],
-    ['birthdays', 'name_day_calendar_event_id'],
-    ['housekeeping_work_sessions', 'calendar_event_id'],
-  ].filter(([table, column]) => hasColumn(database, table, column));
-  if (generatedOwnerColumns.length > 0) {
-    const unions = generatedOwnerColumns.map(([table, column]) =>
+  const generatedColumns = generatedOwnerColumns(database);
+  if (generatedColumns.length > 0) {
+    const unions = generatedColumns.map(([table, column]) =>
       `SELECT ${column} AS event_id FROM ${table} WHERE ${column} IN (${idList.sql})`);
-    const params = generatedOwnerColumns.map(() => idList.param);
+    const params = generatedColumns.map(() => idList.param);
     for (const row of database.prepare(unions.join('\nUNION\n')).all(...params)) {
       disqualified.add(Number(row.event_id));
     }

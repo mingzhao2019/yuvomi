@@ -4,7 +4,6 @@
  */
 
 import { hourOffset, alignedHourScroll, hourGutterLabel, compactHourLabel } from '/utils/time-grid.js';
-import { resolveEventColor } from '/shared/event-color.js';
 import { eventIconName, hasEventIcon, eventIconHtml } from '/utils/event-icon.js';
 import { timeSpanText } from '/utils/date-format.js';
 import { calState, state } from './state.ts';
@@ -15,7 +14,7 @@ import { chronological, clickedTime, eventTimeText, layoutOverlaps } from './tim
 import { bandSegments, bandSpokenWhen, isBandEvent, multiDayPosition, multiDayPositionText, spokenDateSpan } from './bands.ts';
 import { passesWasteTypeFilter, renderScheduleChip, renderScheduleTimeBlock, renderWasteChip, restoreWasteTypeFilter, scheduleBandLanes, scheduleBlockTimeRange, scheduleEntriesOnDay, scheduleEntryTitle, scheduleTimeLabel, wasteOccurrencesOnDay, wasteTypeOptions } from './overlays.ts';
 import { AGENDA_SELECTED_ROW, agendaEntriesForDay, agendaEventSortMinutes, agendaMdId, eventCompletionClass, eventCompletionKey, eventForChip, filterTasksForCalendar, occurrenceAttr, renderEventCompletionControl, renderTaskChip, sortAgendaEntries, taskAgendaSortMinutes, taskChipAriaLabel, tasksOnDay } from './day-items.ts';
-import { fetchWindow } from './data.ts';
+import { fetchWindow, loadLocalCalendars } from './data.ts';
 import { afterStartResolution, canonicalReminderOffsets, reminderOffsetFromEvent, reminderOwnerId, renderCalendarReminderSection } from './reminders.ts';
 import { localCalendarUploadsToIcloud, syncLocalCalendarUploadHint } from './sync-targets.ts';
 import { copyText, moveLocalCalendar, openLocalCalendarsModal, renderLocalCalendarRow, renderSyncedCalendarRow, saveSourceDisplay } from './local-calendars.ts';
@@ -38,6 +37,7 @@ import { renderDayEvent, renderDayView } from './views/day.ts';
 import { CAL_SWIPE_AXIS, _neighborData, alignPeriodGhost, buildPeriodGhost, periodSpan, prefetchNeighbors, stepFromSwipe } from './views/period-swipe.ts';
 import type { NeighborPeriod } from './views/period-swipe.ts';
 import { loadUpNext, miniMonthHtml, miniMonthWanted, sidebarFiltersHtml, upNextEvents, upNextHtml, upNextNeedsLoad } from './sidebar.ts';
+import { resolveEventBackground } from './colors.ts';
 import { viewSwapDirection } from './views/dispatch.ts';
 import { CAL_SHORTCUT_KEYS, openScheduleWarnings, periodArrowKeys, periodNavHtml, scheduleStatusHtml, syncToolbarFit, toolbarHtml, viewMenuHtml } from './toolbar.ts';
 import { onPhoneQueryChange } from './page-listeners.ts';
@@ -92,9 +92,12 @@ export const __test = {
   hasCurrentAttachment,
   attachmentNode,
   fetchWindow,
+  loadLocalCalendars,
   getWeekRange,
   getRangeForView,
-  resolveEventColor,
+  // Legacy test-hook name: the page-aware resolver also applies the loaded
+  // source catalog, while the shared helper only sees fields on the event.
+  resolveEventColor: resolveEventBackground,
   isVisibleLayer,
   normalizeCalendarView,
   defaultCalendarViewFromState,

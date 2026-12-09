@@ -32,7 +32,21 @@ const lifecycleChains = [pkg.scripts.pretest, pkg.scripts.posttest].filter(Boole
 // 执行 custom 的 pre/test/post 生命周期，因此它们作为实际附加链单独计数。
 // CalDAV 服务端的启动/HTTP 探针属于 npm test 的 pretest 生命周期，因而也
 // 需要纳入“确实执行”的覆盖检查，但不能加入 rootChains 的逐项一次性计数。
-const testChains = [...rootChains, ...customChains, ...lifecycleChains];
+const chainSources = [...rootChains, ...customChains, ...lifecycleChains];
+const SCRIPT_REF = /\bnpm run (test:[\w:.-]+)/g;
+
+// Aggregate scripts are real entry points too.  Expand their npm-run edges
+// before checking reachability, otherwise a lifecycle such as `pretest` can
+// execute `test:paperless` while its child suites still look orphaned here.
+function expandChain(text, seen = new Set()) {
+  const children = [...text.matchAll(SCRIPT_REF)].map(([, name]) => name);
+  return [text, ...children.flatMap((name) => {
+    if (seen.has(name) || !pkg.scripts[name]) return [];
+    return expandChain(pkg.scripts[name], new Set([...seen, name]));
+  })];
+}
+
+const testChains = chainSources.flatMap((chain) => expandChain(chain));
 
 test('fasting slices execute each owned suite exactly once', () => {
   for (const [script, file] of [

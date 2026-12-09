@@ -1449,6 +1449,8 @@ const DELIBERATELY_EMPTY_ON_THE_WALL = Object.freeze({
   pinnedNotes: 'notes', pinnedNotesCount: 'notes', notesTotal: 'notes',
   // Geld steht an keiner Wand.
   budget: 'budget', splitBalance: 'budget',
+  // Inventar: die Kennzahlen stehen nicht an der Wand.
+  assets: 'inventory',
   // Was nur dem Betrachter gilt (#1900).
   rewards: 'rewards', health: 'health', fasting: 'health', nutrition: 'health', myShiftsToday: 'schedule',
   // Keinem Modul zugeordnet: nach der anfragenden Person geschnitten.

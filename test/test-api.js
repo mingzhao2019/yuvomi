@@ -988,10 +988,14 @@ const REASONS_PASSED_THROUGH = new Map([
   ['routes/email.js: refusal.reason', { sites: 1, at403: [], why: 'emailConfigRefusal: feste 400' }],
   ['services/email.js: smtpFailureReason(err)', { sites: 1, at403: [], why: 'sendTest: in der 200-Antwort von POST /email/test' }],
   ['routes/family.js: problem.reason', { sites: 1, at403: [], why: 'memberOrderProblem: feste 400; die 403 daneben sendet refuseAdmin' }],
-  ['routes/tasks.js: err.reason', { sites: 1, at403: [['task_list_tasks_not_deletable', 'routes/tasks.js']],
+  ['routes/tasks/crud.ts: err.reason', { sites: 1, at403: [['task_list_tasks_not_deletable', 'routes/tasks/crud.ts']],
     why: 'TaskListDeleteError: nur die fehlende Loeschbarkeit aller Aufgaben ist 403; die anderen Gruende sind 404/409' }],
-  ['routes/tasks.js: reason (Kurzform)', { sites: 2, at403: [],
+  ['routes/tasks/crud.ts: reason (Kurzform)', { sites: 2, at403: [],
     why: 'Task-Validierungsfehler: die Kurzform reicht feste 400-Gruende weiter' }],
+  ['routes/tasks/crud.ts: string', { sites: 1, at403: [],
+    why: 'keine Antwort; Typ des TaskListDeleteError-Grundes' }],
+  ['routes/tasks/crud.ts: string;', { sites: 1, at403: [],
+    why: 'keine Antwort; Feldtyp des TaskListDeleteError-Grundes' }],
   // parseDataUrl (#1909): der Fall einer gewaehlten Datei (Typ, Inhalt, leer).
   ['routes/documents/items.ts: parsed.reason', { sites: 1, at403: [], why: 'parseDataUrl: feste 400' }],
   // problemBody (#1909): der Grund einer Abo-Pruefung, nur bei genau einem Befund.

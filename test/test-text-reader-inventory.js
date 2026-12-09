@@ -26,6 +26,13 @@ const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = join(REPO, 'scripts', 'test-inventory.mjs');
 const PRELOAD = pathToFileURL(join(REPO, 'scripts', 'trace-test-reads.mjs')).href;
 
+function childEnv() {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_TEST_WORKER_ID;
+  return env;
+}
+
 /* ---------- the detector, against a small tree of its own ---------- */
 
 const HEAD = "import { readFileSync, readdirSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\n";
@@ -256,7 +263,7 @@ const problemsOf = (root) => verify(readInventory(root), scan(root), root).probl
  * @param {...string} args
  */
 function run(root, ...args) {
-  const r = spawnSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8', env: childEnv() });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
@@ -408,7 +415,7 @@ test('the preload records what test code reads, one file per process, and nothin
   }));
   const out = join(root, 'trace');
   const node = (/** @type {string} */ file) => spawnSync(process.execPath, ['--import', PRELOAD, file], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, TEXT_READER_TRACE: out, TEXT_READER_TRACE_ROOT: root },
+    cwd: root, encoding: 'utf8', env: { ...childEnv(), TEXT_READER_TRACE: out, TEXT_READER_TRACE_ROOT: root },
   });
   try {
     const first = node('test/test-probe.js');

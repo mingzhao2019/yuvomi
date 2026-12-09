@@ -10,6 +10,7 @@
 // --------------------------------------------------------
 
 import { createLogger } from '../../logger.js';
+import * as db from '../../db.js';
 import { isAccountWideRefusal } from '../../utils/caldav-client.js';
 import { ownUploadRowId, parseOwnUid } from '../../utils/own-uid.js';
 import {
@@ -870,10 +871,11 @@ export function markEventOutbound(conn, before, after) {
  * `mirroredFieldsChanged()` erkannt werden. ICS-Abos bleiben ausgeschlossen:
  * sie sind read-only und dürfen niemals in die Outbound-Warteschlange gelangen.
  */
-export function markReminderOutbound(event, { writable = true } = {}) {
+export function markReminderOutbound(event, { writable = true, conn = null } = {}) {
   if (!event || !OUTBOUND_SOURCES.includes(event.external_source)) return false;
   if (!writable) return false;
-  if (!event.external_calendar_id || !acceptsOutbound(event)) return false;
+  const database = conn || db.get();
+  if (!event.external_calendar_id || !acceptsOutbound(database, event)) return false;
   // A legacy/current Yuvomi-shaped UID is not, by itself, proof that this
   // installation owns the remote object. Inbound default reminders are an
   // automatic mutation, so do not make an old or foreign installation's
@@ -881,7 +883,7 @@ export function markReminderOutbound(event, { writable = true } = {}) {
   // mirrored-field edit still goes through markEventOutbound as before.
   const parsed = parseOwnUid(event.external_calendar_id);
   if (parsed?.kind === 'event'
-      && ownUploadRowId(event.external_calendar_id, 'event', db.get()) !== Number(event.id)) {
+      && ownUploadRowId(event.external_calendar_id, 'event', database) !== Number(event.id)) {
     return false;
   }
   return markOutbound(event.id, { dirty: true });

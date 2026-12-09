@@ -906,7 +906,7 @@ function applyInboundEvent(inbound, acc, cal, obj, ev) {
       const refreshed = conn.prepare(
         'SELECT * FROM calendar_events WHERE id = ?'
       ).get(eventId);
-      if (outbound.markReminderOutbound(refreshed)) changed = true;
+      if (outbound.markReminderOutbound(refreshed, { conn })) changed = true;
     }
 
     acc.eventCount++;

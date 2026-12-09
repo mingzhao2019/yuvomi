@@ -575,7 +575,7 @@ async function setupChannelControls(container) {
     renderChannelLists(container, channelGroups, providers);
   };
 
-  container.querySelectorAll('[data-notification-channel-add]').forEach((button) => {
+  (container.querySelectorAll?.('[data-notification-channel-add]') ?? []).forEach((button) => {
     button.addEventListener('click', () => {
       const scope = button.dataset.notificationChannelAdd === 'user' ? 'user' : 'household';
       channelGroups[scope] = [

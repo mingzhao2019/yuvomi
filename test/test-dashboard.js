@@ -777,11 +777,11 @@ test('Cockpit-Coda nennt die morgen fällige Aufgabe statt falscher Entwarnung',
 });
 
 test('Countdown-Kachel markiert erledigte Kalendertermine, nicht Aufgaben', async () => {
-  const { __test } = await import('../public/pages/dashboard.js');
+  const { __test } = await import('../public/pages/dashboard/index.ts');
   const previousWindow = global.window;
   global.window = { yuvomi: null };
   try {
-    const html = __test.renderCountdowns([
+    const html = markupOf(__test.renderCountdowns([
       {
         source: 'event', id: 7, title: 'Erledigter Termin', date: '2026-09-25',
         days_until: 4, icon: 'calendar', color: null, recurring: false,
@@ -792,7 +792,7 @@ test('Countdown-Kachel markiert erledigte Kalendertermine, nicht Aufgaben', asyn
         days_until: 5, icon: 'check-square', color: null, recurring: false,
         archived: true,
       },
-    ], '1x2', 2);
+    ], '1x2', 2));
     nodeAssert.match(html, /countdown-item__completed/, 'completed event must expose a visible marker');
     nodeAssert.match(html, /data-lucide="archive-restore"/, 'completed event must use the restore archive icon');
     nodeAssert.match(html, /calendar\.completed/, 'completed marker must be localized');

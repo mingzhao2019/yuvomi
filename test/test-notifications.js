@@ -865,7 +865,7 @@ test('completed recurring task suppresses its reminder while the next open insta
     },
   };
 
-  const first = await processDueNotifications({
+  const first = await processDueNotifications(db, {
     database: db,
     channelStore: store,
     pushService: { sendPushToUser: async () => 0 },
@@ -880,7 +880,7 @@ test('completed recurring task suppresses its reminder while the next open insta
   // A reminder that became due while the task was closed is missed. Reopening
   // the task must not resurrect that already-dismissed reminder.
   db.prepare("UPDATE tasks SET status = 'open' WHERE id = 1").run();
-  const reopened = await processDueNotifications({
+  const reopened = await processDueNotifications(db, {
     database: db,
     channelStore: store,
     pushService: { sendPushToUser: async () => 0 },
@@ -917,7 +917,7 @@ test('completing a task stops retries for an already failed reminder delivery', 
     },
   };
 
-  const first = await processDueNotifications({
+  const first = await processDueNotifications(db, {
     database: db,
     channelStore: store,
     pushService: { sendPushToUser: async () => 0 },
@@ -928,7 +928,7 @@ test('completing a task stops retries for an already failed reminder delivery', 
   assert.equal(attempts, 1);
 
   db.prepare("UPDATE tasks SET status = 'done' WHERE id = 1").run();
-  const afterCompletion = await processDueNotifications({
+  const afterCompletion = await processDueNotifications(db, {
     database: db,
     channelStore: store,
     pushService: { sendPushToUser: async () => 0 },

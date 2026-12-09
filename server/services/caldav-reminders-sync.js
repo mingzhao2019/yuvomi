@@ -437,7 +437,7 @@ function upsertTask(first, second, third, fourth, fifth = null, sixth = null, se
   const taskListOrOptions = hasConnection ? sixth : fifth;
   const options = taskListOrOptions && typeof taskListOrOptions === 'object'
     ? taskListOrOptions
-    : seventh;
+    : hasConnection ? seventh : (sixth ?? seventh);
   const taskListId = taskListOrOptions && typeof taskListOrOptions === 'object'
     ? null
     : taskListOrOptions;

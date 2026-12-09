@@ -1,3 +1,5 @@
+@layer legacy {
+
 .asset-cost-page {
   --asset-cost-accent: var(--active-module-accent, var(--module-asset-cost));
   width: min(100% - var(--space-4), 88rem);
@@ -732,3 +734,5 @@
   .asset-cost-grid { grid-template-columns: 1fr; }
   .asset-cost-summary__metrics { grid-template-columns: 1fr; }
 }
+
+} /* @layer legacy */

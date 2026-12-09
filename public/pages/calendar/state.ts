@@ -223,6 +223,7 @@ export interface CalendarSourceCatalogItem {
   key: string;
   name: string;
   original_name?: string | null;
+  original_color?: string | null;
   color?: string | null;
   custom_name?: string | null;
   custom_color?: string | null;

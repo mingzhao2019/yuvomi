@@ -12,7 +12,7 @@ import type { CalendarEvent, CalendarScheduleEntry, CalendarWasteOccurrence } fr
 import { DAY_RAIL_DAYS, VIEW_LABELS } from '../constants.ts';
 import { chipAssigneeStack, chipAssigneeTitleSuffix, eventSurfaceStyle } from '../colors.ts';
 import { addDays, eventGlyphsHtml } from '../dates.ts';
-import { eventsOnDay, isAllDayLike } from '../filters-model.ts';
+import { _dayIndex, buildDayIndex, eventsOnDay, isAllDayLike } from '../filters-model.ts';
 import { chronological, clickedTime, eventTimeText, gridTimeText, layoutOverlaps, nowMinutes, timeRangeForEvent } from '../time-text.ts';
 import { bandInsetStyle, bandedEventBox, findScheduleEntryByKey, navigateToWasteOccurrence, openScheduleEntryDetailModal, renderScheduleChip, renderScheduleTimeBlock, renderWasteChip, scheduleBandLanes, scheduleBlockTimeRange, scheduleEntriesOnDay, scheduleHasTimes, scheduleIsFullDayShift, wasteOccurrencesOnDay } from '../overlays.ts';
 import { dayGroup, dayGroupIsEmpty, eventCompletionClass, eventForChip, holidaysOnDay, occurrenceAttr, renderEventCompletionControl, renderTaskChip, tasksOnDay } from '../day-items.ts';
@@ -26,6 +26,7 @@ import { dayEmptyHintText, handleGridKeydown, layoutScheduleBlocks, renderAllDay
 // --------------------------------------------------------
 
 export function renderDayView(container: HTMLElement) {
+  buildDayIndex();
   const dayEvs: CalendarEvent[] = eventsOnDay(state.cursor!);
   const allday  = dayEvs.filter(isAllDayLike);
   const timed   = dayEvs.filter((e) => !isAllDayLike(e));
@@ -150,6 +151,9 @@ export function renderDayView(container: HTMLElement) {
   container.querySelector<HTMLElement>('.day-view')!.addEventListener('keydown', handleGridKeydown);
 
   scrollToHour(container.querySelector<HTMLElement>('#day-scroll')!, container.querySelector<HTMLElement>('.day-view__body')!);
+  // Der Index gilt nur fuer diesen synchronen Render-Durchlauf; danach muessen
+  // Filter- und Modalaktionen wieder den aktuellen Zustand sehen.
+  _dayIndex.active = false;
 }
 
 /**

@@ -46,7 +46,7 @@ test('Kalender-Toolbar verwendet nur den Filterblatt-Einstieg', () => {
     'renderToolbar muss die Schichtwarnung weiter aus dem aktuellen Zustand ableiten');
   assert(body.includes('toolbarHtml({ filterCount, statusHtml, searchValue:'),
     'renderToolbar muss den gemeinsamen Toolbar-Baustein verwenden');
-  assert(body.includes("bar.querySelector('#cal-filters').addEventListener('click', openCalendarFilters)"),
+  assert(/bar\.querySelector\('#cal-filters'\)!?\.addEventListener\('click', openCalendarFilters\)/.test(body),
     'der Filterknopf muss das Filterblatt oeffnen');
 
   const html = calendarHelpers.toolbarHtml({
@@ -2526,7 +2526,7 @@ test('Pfeilnamen folgen der Schrittweite, die Agenda nennt ihre Spanne', () => {
   const upd = src.slice(src.indexOf('function updateLabel('), src.indexOf('function updateLabel(') + 2200);
   assert(/syncPeriodArrows\(\)/.test(upd), 'updateLabel() benennt die Pfeile nach einem Ansichtswechsel nicht um');
   assert(!/agendaFrom/.test(src), 'die Agenda nennt wieder nur ihren Anfang („Ab ...")');
-  assert(/view === 'agenda'\)[\s\S]{0,200}getAgendaRange\(state\.cursor!\)[\s\S]{0,200}dayRangeLabel/.test(upd),
+  assert(/view === 'agenda'\)[\s\S]{0,200}getAgendaRange\(state\.cursor!?\)[\s\S]{0,200}dayRangeLabel/.test(upd),
     'das Agenda-Label nennt nicht die Spanne, die getAgendaRange() laedt');
 });
 
@@ -2552,7 +2552,7 @@ test('Kalender-Zeitraumlabels verzichten auf das redundante Jahr', () => {
     'die Monatsansicht darf im Kopf nicht wieder das Jahr anhängen');
   assert(/view === 'agenda'[\s\S]*to: formatDayMonth\(to\)/.test(update),
     'die Agenda muss beide Bereichsenden ohne Jahr ausgeben');
-  assert(/view === 'day'\)\s+lbl\.textContent = formatCalendarDate\(state\.cursor, \{ weekday: true, long: true \}\)/.test(update),
+  assert(/view === 'day'\)\s+lbl\.textContent = formatCalendarDate\(state\.cursor!?, \{ weekday: true, long: true \}\)/.test(update),
     'die Tagesansicht muss auch mobil den vollstaendigen Wochentag ausgeben');
   assert(!/weekNumberLabel[\s\S]{0,140}\byear\b/.test(update),
     'die Wochenansicht darf das Jahr nicht an das Periodenlabel übergeben');
@@ -3373,7 +3373,7 @@ function weekColumnHtml(html, dayStr) {
   return html.slice(from, next === -1 ? undefined : next);
 }
 
-const TIMED_BLOCK_RE = /class="(week|day)-event[^"]*"[^>]*data-id="(\d+)"\s+style="top:([^;]+);height:([^;]+);left:([^;]+);width:([^;"]+);/g;
+const TIMED_BLOCK_RE = /class="(week|day)-event[^"]*"[^>]*data-id="(\d+)"(?:\s+data-calendar-event)?\s+style="top:([^;]+);height:([^;]+);left:([^;]+);width:([^;"]+);/g;
 
 function timedBlocks(html) {
   return [...html.matchAll(TIMED_BLOCK_RE)].map((m) => ({
@@ -6064,7 +6064,7 @@ test('Ansichtswechsel ist raeumlich: Richtung nach der Leiste, Tausch per swapRe
   const src = calendarSource();
   const onChange = src.slice(src.indexOf("activeClass: 'is-active'"), src.indexOf("attachSegmentIndicator(bar.querySelector<HTMLElement>('.cal-toolbar__views')"));
   assert(/const direction = viewSwapDirection\(state\.view, view\);\s*state\.view = view;/.test(onChange), 'die Richtung kommt aus der Ansicht VOR dem Wechsel');
-  assert(/await swapRegion\(_container!\.querySelector<HTMLElement>\('#cal-body'\), \(\) => \{\s*updateLabel\(\);\s*renderView\(\);\s*\}, \{ direction \}\);/.test(onChange),
+  assert(/await swapRegion\(_container!?\.querySelector<HTMLElement>\('#cal-body'\), \(\) => \{\s*updateLabel\(\);\s*renderView\(\);\s*\}, \{ direction \}\);/.test(onChange),
     'der Neuaufbau laeuft im Wechsel, nicht davor');
   assert(!/cal-view-swap-in/.test(calendarCss), 'die alte Blende ist weg');
 });

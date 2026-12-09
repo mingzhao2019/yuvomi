@@ -22,6 +22,7 @@ export interface CalendarSource {
   name: string;
   color: string | null;
   original_name?: string | null;
+  original_color?: string | null;
   provider?: string | null;
   custom_name?: string | null;
   custom_color?: string | null;
@@ -170,7 +171,7 @@ export function passesSourceFilter(item: CalendarEvent): boolean {
 export function calendarSources(): CalendarSource[] {
   const quellen = new Map<string, CalendarSource>();
   for (const source of state.calendarSourceCatalog ?? []) {
-    quellen.set(source.key, {
+    const catalogSource: CalendarSource = {
       key: source.key,
       name: source.custom_name || source.name || source.original_name || source.key,
       color: source.custom_color || source.color || null,
@@ -178,7 +179,9 @@ export function calendarSources(): CalendarSource[] {
       provider: source.provider,
       custom_name: source.custom_name,
       custom_color: source.custom_color,
-    });
+    };
+    if (source.original_color != null) catalogSource.original_color = source.original_color;
+    quellen.set(source.key, catalogSource);
   }
   for (const calendar of state.localCalendars ?? []) {
     quellen.set(`local:${calendar.id}`, {
@@ -206,6 +209,11 @@ export function calendarSources(): CalendarSource[] {
     quellen.set(key, { key, name, color });
   }
   for (const [key, merk] of state.hiddenSources ?? []) {
+    // Sobald der Server einen Katalog geliefert hat, ist er die autoritative
+    // Quellenliste. Ein alter Speicher-Eintrag fuer eine inzwischen entfernte
+    // Quelle darf nicht wieder als Phantom im Filterblatt auftauchen.
+    if (state.calendarSourceCatalog && !state.calendarSourceCatalog.some((source) => source.key === key)
+      && !key.startsWith('local:')) continue;
     const bekannt = quellen.get(key);
     if (!bekannt) {
       quellen.set(key, { key, name: merk.name || '', color: merk.color || null });

@@ -263,9 +263,9 @@ test('der Upload merkt sich, dass die hinausgeschickte Farbe unsere ist (#899)',
 
 test('三个 inbound 提供方都用 color_modified 保护颜色', () => {
   const files = [
-    'server/services/caldav-sync.js',
+    'server/services/caldav-sync/run.js',
     'server/services/apple-calendar.js',
-    'server/services/google-calendar.js',
+    'server/services/google-calendar/sync.js',
   ];
   const guard = /CASE\s+WHEN\s+(\w+)\s*=\s*0\s+THEN\s+\?\s+ELSE\s+color\s+END/g;
   let count = 0;
@@ -302,7 +302,7 @@ test('provider color fallbacks remain read-time only', () => {
 test('der Lesepfad speist cal_color aus beiden Toepfen', () => {
   const LESEPFADE = [
     'server/routes/calendar/read.js',
-    'server/routes/calendar/crud.js',
+    'server/routes/calendar/crud/events.ts',
     'server/services/calendar-event-reader.js',
   ];
   for (const datei of LESEPFADE) {

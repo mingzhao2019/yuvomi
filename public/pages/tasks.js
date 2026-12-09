@@ -4182,6 +4182,10 @@ async function handleFormSubmit(e, { container = null, onChanged = () => loadTas
   if (wantsReminder) {
     const offsetField = form.querySelector('#reminder-offset');
     const offsetPreset = offsetField?.value || 'offset_none';
+    if (offsetPreset !== 'offset_absolute' && !dueDate) {
+      resetSubmit(t('tasks.reminderNeedsDueDate'));
+      return;
+    }
     // ES FEHLT DER VORLAUF, NICHT DAS DATUM (#2705, Frage 5). Schalter an,
     // Auswahl auf „Keine": die Meldung nennt jetzt, was fehlt, und steht an
     // der Auswahl, die es aufloest.
@@ -4208,7 +4212,6 @@ async function handleFormSubmit(e, { container = null, onChanged = () => loadTas
       remindAt = wallTimeToStoredUtc(absoluteDate, absoluteTime);
       if (!remindAt) { resetSubmit(t('common.invalidInput')); return; }
     } else {
-      if (!dueDate) { resetSubmit(t('tasks.reminderNeedsDueDate')); return; }
       remindAt = reminderRemindAtFromForm(form, { dueDate, dueTime: body.due_time });
       if (!remindAt) { resetSubmit(t('common.invalidInput')); return; }
     }

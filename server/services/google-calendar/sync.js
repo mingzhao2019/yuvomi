@@ -398,7 +398,7 @@ export function upsertGoogleEvents(conn, items, calRefId = null, calColor = GOOG
       const refreshed = conn.prepare(
         'SELECT * FROM calendar_events WHERE id = ?'
       ).get(reminderEvent.id);
-      outbound.markReminderOutbound(refreshed, { writable: calWritable });
+      outbound.markReminderOutbound(refreshed, { writable: calWritable, conn });
     }
 
     // EXDATEs, die Google an der Serie selbst führt, als Ausnahmen ablegen.

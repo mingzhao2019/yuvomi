@@ -93,7 +93,7 @@ function groupOverdueRows(rows: TodayRow[]): TodayRow[] {
  *            shopping: object|null, coda: string|null}}
  */
 /** Der Blatt-Kontext - Cockpit, Wand und Kennzahlreihe fragen denselben. */
-function todaySheetContextFor(cfg: WidgetEntry[], now: Date, existing: TodayRow[] = []) {
+function todaySheetContextFor(cfg: WidgetEntry[], now: Date, existing: TodayRow[] = [], isDisplay = false) {
   const todayKey = zonedDateKey(now);
   return todaySheetContext({
     todayKey,
@@ -101,6 +101,7 @@ function todaySheetContextFor(cfg: WidgetEntry[], now: Date, existing: TodayRow[
     nowTime: zonedTimeKey(now),
     cfg,
     isModuleDisabled: (module: string) => Boolean(isModuleDisabled(module)),
+    isDisplay,
     existing,
   });
 }
@@ -186,7 +187,7 @@ export function buildTodayCockpitModel(data: OverviewData | null | undefined, cf
   // in utils/today-sheet.js - mit denselben drei Riegeln wie oben
   // (Modulschalter, Recht, Kein-Echo) und derselben Zeilenform. Cockpit und
   // Wand fragen beide hier; die Wand reicht nur keine Kachel-Konfiguration mit.
-  const sheetContext = todaySheetContextFor(cfg, now, program.rows);
+  const sheetContext = todaySheetContextFor(cfg, now, program.rows, isDisplay);
   const contributed = collectSourceRows(data, sheetContext);
   // DER TERMIN STEHT EINMAL (Ulas, 2026-10-26). Traegt die Zeitleiste einen
   // Termin als Block, verlaesst seine Zeile die Liste: der Block klappt sie

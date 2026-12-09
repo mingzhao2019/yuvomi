@@ -8,7 +8,7 @@ const dbmod = await import('../server/db.js');
 const { createCalendarApp } = await import('./calendar-app.js');
 const { buildCalendarFeed } = await import('../server/services/ics-export.js');
 const { findCalendarByFeedToken, ensureDefaultCalendar, resolveLocalCalendarId } = await import('../server/services/local-calendars.js');
-const { resolveEventColor } = await import('../public/utils/event-color.js');
+const { resolveEventColor } = await import('../public/shared/event-color.js');
 
 const db = dbmod.get();
 const ADMIN = { id: 1, role: 'admin' };
@@ -102,7 +102,7 @@ test('synced source catalog keeps empty calendars, local aliases survive provide
 
     // The same metadata update used by provider synchronization must not replace the alias.
     const { upsertExternalCalendar } = await import('../server/services/external-calendars.js');
-    upsertExternalCalendar('google', 'display-google', 'New provider name', '#112233');
+    upsertExternalCalendar(db, 'google', 'display-google', 'New provider name', '#112233');
     sources = (await call('GET', '/calendars')).body.sources;
     const customized = sources.find((source) => source.key === google.key);
     assert.equal(customized.name, 'Personal Google');

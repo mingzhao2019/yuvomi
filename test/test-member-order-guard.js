@@ -29,7 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Datei -> erlaubte Zahl solcher Stellen, mit Grund. */
 const ALLOWED = {
-  'server/routes/housekeeping.js': {
+  'server/routes/housekeeping/core.ts': {
     count: 1,
     reason: 'GET /housekeeping/workers lists housekeeping staff. Staff are no household members and have no position.',
   },

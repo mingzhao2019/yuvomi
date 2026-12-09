@@ -32,6 +32,9 @@ process.env.DB_PATH = ':memory:';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const {
   householdTimeZone, isValidTimeZone, localToUTC, localToUTCPrecise, serverTimeZone,
@@ -654,7 +657,7 @@ test('Guard: der Outlook-Push traegt keine fest verdrahtete Zone mehr', () => {
   // laesst er sich von keiner Einstellung erreichen.
   const source = readFileSync(path.join(SERVER_DIR, 'services', 'outlook-calendar.js'), 'utf8');
   const code = source.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(code, /const outlookTimeZone\s*=\s*\(\)\s*=>\s*householdTimeZone\(db\.get\(\)\)/,
+  assert.match(code, /const outlookTimeZone\s*=\s*\(conn\s*=\s*null\)\s*=>\s*householdTimeZone\(connectionFor\(conn\)\)/,
     'Outlook muss die Haushaltszone verwenden');
   assert.doesNotMatch(code, /const outlookTimeZone\s*=\s*\(\)\s*=>\s*['"]Europe\/Berlin/,
     'outlook-calendar.js enthaelt wieder eine feste Fallback-Zone');

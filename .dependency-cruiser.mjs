@@ -141,10 +141,6 @@ export default {
     // - server/services/medication-scheduler.js: recipients with Health denied are
     //   skipped (#2602), and only channels the recipient owns get a dose - never a
     //   household channel (#2598). Held by test:medication-scheduler.
-    // - server/routes/tasks/comments.ts: the @-mention push asks for each mentioned member
-    //   whether they can see the task and whether Tasks is denied to them
-    //   (resolvePermissions, own spelling; moves to authorize() in phase 2).
-    //   Held by test:tasks-routes.
     // - server/routes/push.js: the test push goes to the requester themself, with the
     //   text they sent. Held by test:push.
     // A provider or the push service handed to another file as a parameter imports
@@ -163,7 +159,6 @@ export default {
       severity: 'error',
       from: {
         pathNot: [
-          '^server/routes/tasks/comments\\.[jt]s$',
           '^server/routes/push\\.[jt]s$',
           '^server/services/medication-scheduler\\.[jt]s$',
           '^server/services/notifications\\.[jt]s$',

@@ -1104,7 +1104,6 @@
     },
     {
       "files": [
-        "server/routes/tasks/comments.ts",
         "server/routes/push.js",
         "server/services/medication-scheduler.js",
         "server/services/notifications.js"

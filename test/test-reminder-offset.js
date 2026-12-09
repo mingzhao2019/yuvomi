@@ -20,7 +20,7 @@ const {
   remindAtFromPreset,
   wallTimeToStoredUtc,
 } = await import('../public/utils/reminder-offset.js');
-const { setDisplayTimeZone } = await import('../public/utils/timezone.js');
+const { setDisplayTimeZone } = await import('../public/shared/timezone.js');
 
 // Bildet die Speicherlogik aus tasks.js nach: remind_at = (due - offset) als UTC.
 function saveReminder(task, offsetMs) {

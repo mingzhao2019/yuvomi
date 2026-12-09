@@ -23,7 +23,7 @@ import { csrfMiddleware } from './middleware/csrf.js';
 import idempotencyMiddleware from './middleware/idempotency.js';
 import { defaultEmptyBody } from './middleware/empty-body.js';
 import { createRestoreWriteGate, trackAdmittedWrite } from './middleware/restore-gate.js';
-import { waitUntilIdle } from './utils/restore-state.js';
+import { runExternalJob, waitUntilIdle } from './utils/restore-state.js';
 import { runDbJob } from './utils/db-job.ts';
 import { readinessHandler } from './services/readiness.js';
 import { createErrorHandler } from './middleware/error-handler.js';
