@@ -790,7 +790,8 @@
     "test:caldav-configured-path": "node --test test/test-caldav-configured-path.js",
     "test:documents-list": "node --loader ./test/test-browser-loader.mjs --test test/test-documents-list.js",
     "test:documents-dialogs": "node --loader ./test/test-browser-loader.mjs --test test/test-documents-dialogs.js",
-    "test:mutate": "node --test test/test-mutate.js"
+    "test:mutate": "node --test test/test-mutate.js",
+    "test:meals-type-names": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-type-names.js"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.0.3",
