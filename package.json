@@ -791,7 +791,8 @@
     "test:documents-list": "node --loader ./test/test-browser-loader.mjs --test test/test-documents-list.js",
     "test:documents-dialogs": "node --loader ./test/test-browser-loader.mjs --test test/test-documents-dialogs.js",
     "test:mutate": "node --test test/test-mutate.js",
-    "test:meals-type-names": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-type-names.js"
+    "test:meals-type-names": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-type-names.js",
+    "test:tasks-creator": "node --test test/test-tasks-creator.js"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.0.3",

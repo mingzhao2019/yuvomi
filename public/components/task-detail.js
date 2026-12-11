@@ -47,6 +47,7 @@ import { splitMentions, applyMention } from '/shared/mentions.js';
 import { refresh as refreshReminders } from '/reminders.js';
 import { parseRemindAtAsUtc } from '/utils/reminder-offset.js';
 import { isNavModuleReadOnly } from '/permissions.js';
+import { isSoloHousehold } from '/utils/household.js';
 import { pathAccess } from '/utils/module-access.js';
 import { installPopoverMenus, showPopoverMenuAt } from '/utils/popover-menu.js';
 import { addLocalDays } from '/shared/date.js';
@@ -1016,6 +1017,24 @@ function rotationDetailRow(task, ctx) {
   return { ...row, value };
 }
 
+/**
+ * Ersteller (#2451): wer hat diese Aufgabe angelegt, und wann? Die Daten
+ * lagen immer vor (created_by ist NOT NULL), wurden aber nie angezeigt.
+ * Nützlich in Haushalten, wo Kinder Aufgaben erstellen. Hinter derselben
+ * Einstellung wie die Karte in tasks.js (Review zu #2451): aus heisst
+ * aus, und ein Ein-Personen-Haushalt hat ohnehin nur einen Ersteller.
+ * Eigene Funktion, damit test:tasks-creator die Regel am Rueckgabewert misst.
+ *
+ * @param {{ created_by_name?: string | null, created_at?: string }} task
+ * @param {{ showCreator?: boolean }} ctx
+ */
+function creatorDetailRow(task, ctx) {
+  return ctx.showCreator && task.created_by_name && !isSoloHousehold()
+    ? { icon: 'user-pen', label: t('tasks.createdByLabel'),
+        value: `${task.created_by_name} · ${dateText(task.created_at)}` }
+    : null;
+}
+
 function renderTaskDetail(task, reminders = [], ctx) {
 
   return [
@@ -1069,6 +1088,7 @@ function renderTaskDetail(task, reminders = [], ctx) {
     task.is_recurring
       ? { icon: 'history', label: t('tasks.historySeriesTitle'), node: seriesHistoryNode(task), multiline: true }
       : null,
+    creatorDetailRow(task, ctx),
     // Ganz unten und immer sichtbar: die Unterhaltung ist der einzige Abschnitt,
     // der auch dann etwas anbietet, wenn er leer ist - nämlich das Eingabefeld.
     { icon: 'message-square', label: t('tasks.commentsLabel'), node: commentsNode(task, ctx), multiline: true },
@@ -1210,6 +1230,7 @@ async function toggleDescriptionCheck(task, box) {
  *   onClose?: () => void,
  *   onStale?: () => void,
  *   composeSubtask?: boolean,
+ *   showCreator?: boolean,
  * }} options
  *
  * `pane` ist der Koerper der Detailspalte (Liste + Detail). Dort schliesst die
@@ -1237,6 +1258,7 @@ export function openTaskDetail({
   onClose = null,
   onStale = null,
   composeSubtask = false,
+  showCreator = false,
 }) {
   const ctx = {
     users,
@@ -1249,6 +1271,7 @@ export function openTaskDetail({
     onStale,
     inPane: Boolean(pane),
     composeSubtask,
+    showCreator,
   };
   const archived = isArchived(task);
   const statusActions = archived ? [] : (STATUS_ACTIONS[task.status] ?? []);
@@ -1927,4 +1950,5 @@ export const __test = {
   advanceTaskStatus, toggleTaskArchive, toggleDescriptionCheck, commentRowNode,
   startCommentEdit, rotationDetailRow, nativeTodoOccurrencesNode,
   openNativeTodoOccurrenceEditor,
+  creatorDetailRow,
 };

@@ -189,6 +189,7 @@ const EXPECTED = {
 // recorded. Keep the old response rows explicit while adding those stable defaults
 // to every full preferences response; display responses intentionally stay filtered.
 const CURRENT_PREFERENCE_DEFAULTS = {
+  tasks_show_creator: false,
   calendar_default_all_day_reminder_time: '09:00',
   calendar_show_lunar: false,
   asset_default_scope: 'personal',

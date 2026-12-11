@@ -404,9 +404,12 @@ function loadSubtasks(taskId: number, reader: ReturnType<typeof taskReader>) {
   // Mit den Tags käme deren Freitext dazu.
   const rows = db.get().prepare(`
     SELECT t.*, u.display_name AS assigned_name, u.avatar_color AS assigned_color,
-      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL}
+      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL},
+      cu.display_name AS created_by_name, cu.avatar_color AS created_by_color,
+      ${personAvatarUrlSql('cu')} AS created_by_avatar
     FROM tasks t
     LEFT JOIN users u ON t.assigned_to = u.id
+    LEFT JOIN users cu ON t.created_by = cu.id
     LEFT JOIN task_lists tl ON tl.id = t.task_list_id
     LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
     LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
@@ -995,6 +998,9 @@ export function registerTaskReadRoutes(router: any) {
           AND r.dismissed = 0
         ORDER BY r.remind_at ASC
         LIMIT 1) AS remind_at,
+      cu.display_name AS created_by_name,
+      cu.avatar_color AS created_by_color,
+      ${personAvatarUrlSql('cu')} AS created_by_avatar,
       -- Unteraufgaben tragen eine EIGENE Sichtbarkeit, und diese Liste hing nie
       -- an ihr: unter einer geteilten Elternaufgabe lief eine private
       -- Unteraufgabe samt Titel mit, und Zähler wie Fortschrittsbalken zählten
@@ -1014,6 +1020,7 @@ export function registerTaskReadRoutes(router: any) {
     LEFT JOIN task_lists tl ON tl.id = t.task_list_id
     LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
     LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
+    LEFT JOIN users cu ON t.created_by = cu.id
     WHERE ${taskScopeWhere('t', { includeFuture: !!include_future })}
   `;
     const params = [];
@@ -1148,9 +1155,12 @@ export function registerTaskReadRoutes(router: any) {
     const reader = taskReader(req);
     const task = db.get().prepare(`
     SELECT t.*, u.display_name AS assigned_name, u.avatar_color AS assigned_color,
-      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL}
+      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL},
+      cu.display_name AS created_by_name, cu.avatar_color AS created_by_color,
+      ${personAvatarUrlSql('cu')} AS created_by_avatar
     FROM tasks t
     LEFT JOIN users u ON t.assigned_to = u.id
+    LEFT JOIN users cu ON t.created_by = cu.id
     LEFT JOIN task_lists tl ON tl.id = t.task_list_id
     LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
     LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
@@ -1352,9 +1362,12 @@ export function registerTaskCreateRoute(router: any) {
 
     const task = db.get().prepare(`
     SELECT t.*, u.display_name AS assigned_name, u.avatar_color AS assigned_color,
-      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL}
+      ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL},
+      cu.display_name AS created_by_name, cu.avatar_color AS created_by_color,
+      ${personAvatarUrlSql('cu')} AS created_by_avatar
     FROM tasks t
     LEFT JOIN users u ON t.assigned_to = u.id
+    LEFT JOIN users cu ON t.created_by = cu.id
     LEFT JOIN task_lists tl ON tl.id = t.task_list_id
     LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
     LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
@@ -1659,9 +1672,12 @@ export function registerTaskUpdateRoute(router: any) {
       // nicht über Lesearbeit gehalten wird.
       updated = db.get().prepare(`
         SELECT t.*, u.display_name AS assigned_name, u.avatar_color AS assigned_color,
-          ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL}
+          ${personAvatarUrlSql('u')} AS assigned_avatar, ${ASSIGNED_USERS_SQL}, ${TASK_LIST_SQL},
+          cu.display_name AS created_by_name, cu.avatar_color AS created_by_color,
+          ${personAvatarUrlSql('cu')} AS created_by_avatar
         FROM tasks t
         LEFT JOIN users u ON t.assigned_to = u.id
+        LEFT JOIN users cu ON t.created_by = cu.id
         LEFT JOIN task_lists tl ON tl.id = t.task_list_id
         LEFT JOIN caldav_accounts tla ON tla.id = tl.external_account_id AND tl.provider = 'caldav'
         LEFT JOIN outlook_accounts tlo ON tlo.id = tl.external_account_id AND tl.provider = 'microsoft_todo'
