@@ -20,7 +20,6 @@ const REALM = 'Yuvomi CalDAV';
 const PRINCIPAL_PREFIX = 'user-';
 
 function serverEnabled(database = db.get()) {
-  if (process.env.CALDAV_SERVER_ENABLED === 'true') return true;
   try {
     return Boolean(database.prepare(
       'SELECT enabled FROM caldav_server_settings WHERE id = 1'

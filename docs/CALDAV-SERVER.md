@@ -37,8 +37,11 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 - `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
 - `DELETE /api/v1/caldav-server/credentials/:id`
 
-生产镜像需要构建 `/opt/yuvomi-radicale` Python venv。服务端默认关闭；开启后需要重启
-服务让进程管理器启动 Radicale。服务端暴露已有本地日历、默认本地任务集合，并允许
+生产镜像需要构建 `/opt/yuvomi-radicale` Python venv。服务端默认关闭；管理员在设置页的
+“原生 CalDAV 服务端”中开启或关闭，立即启动或停止 Radicale，无需环境变量或重启应用。
+开关保存在数据库中，应用重启后沿用；启动失败会回退开关并在页面显示错误。页面同时提供
+当前站点的 `/dav/` 客户端地址、每个账户的独立应用凭据创建/撤销，以及仅显示一次的新密码。
+旧的 `CALDAV_SERVER_ENABLED` 环境变量不再覆盖网页设置。服务端暴露已有本地日历、默认本地任务集合，并允许
 客户端通过 `MKCALENDAR` 创建新的本地 VEVENT/VTODO 集合；客户端路径由独立映射表保存，
 不会把数据库 ID 暴露成可写协议契约，也不会把 Google、Outlook 或只读外部 CalDAV 订阅
 误标成可写集合。客户端创建的本地集合支持 `DELETE`：默认日历和默认提醒集合受保护；

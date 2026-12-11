@@ -169,6 +169,9 @@
 - 定制分支提供可选的 Yuvomi 原生 CalDAV/VTODO 服务端。协议层复用 Radicale 3.9.2，Node
   进程仍是 SQLite 的唯一所有者；Radicale 只能通过回环地址和每次进程启动生成的内部密钥
   访问 Node 存储适配器。默认关闭，必须启用 `caldav_server_settings` 后才接受客户端连接。
+- 管理员从设置页的“原生 CalDAV 服务端”开关即时启停服务；设置持久保存在数据库，应用重启
+  后继续生效，无需部署环境变量。页面显示客户端地址并支持创建/撤销当前账户的应用凭据，
+  新密码仅显示一次；普通成员可以管理自己的凭据和授权集合，但不能修改全局服务开关。
 - 日历集合来自本地日历，提醒事项集合提供 Yuvomi 本地任务；可见性继续使用现有
   `personReader`/`readerVisibleWhere`/`taskVisibleWhere`，不能用“登录即全家可见”替代行权限。
   外部 Google/Outlook/其他 CalDAV 订阅不被偷偷改成可写本地集合。

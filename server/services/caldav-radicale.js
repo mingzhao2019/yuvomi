@@ -27,9 +27,16 @@ let target = null;
 let ready = false;
 let internalSecret = process.env.YUVOMI_CALDAV_INTERNAL_SECRET || null;
 let workingDir = null;
+let internalHttpPort = Number(process.env.PORT) || 3000;
+let lifecycle = Promise.resolve();
+
+function serializeLifecycle(operation) {
+  const result = lifecycle.then(operation);
+  lifecycle = result.catch(() => {});
+  return result;
+}
 
 function enabledByConfiguration() {
-  if (process.env.CALDAV_SERVER_ENABLED === 'true') return true;
   try {
     return serverEnabled(db.get());
   } catch {
@@ -48,20 +55,38 @@ function freePort() {
   });
 }
 
-function waitForHttp(port) {
+function waitForHttp(port, spawned) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
+    let timer;
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      spawned.off('error', onError);
+      spawned.off('exit', onExit);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onError = (error) => finish(error);
+    const onExit = () => finish(new Error('Radicale exited before becoming ready.'));
+    spawned.once('error', onError);
+    spawned.once('exit', onExit);
     const probe = () => {
+      if (settled) return;
       const request = http.get({ host: '127.0.0.1', port, path: '/', timeout: 500 }, (response) => {
         response.resume();
         // 401/404 is fine: it proves the WSGI socket is accepting requests.
-        resolve();
+        finish();
       });
       request.once('error', () => {
+        if (settled) return;
         if (Date.now() - started >= START_TIMEOUT_MS) {
-          reject(new Error('Radicale did not start within the timeout.'));
+          finish(new Error('Radicale did not start within the timeout.'));
         } else {
-          setTimeout(probe, 100).unref();
+          timer = setTimeout(probe, 100);
+          timer.unref();
         }
       });
       request.once('timeout', () => request.destroy());
@@ -96,14 +121,22 @@ function configText(port) {
   ].join('\n');
 }
 
-export async function startRadicale({ internalPort = Number(process.env.PORT) || 3000 } = {}) {
+export function startRadicale({ internalPort = internalHttpPort } = {}) {
+  internalHttpPort = internalPort;
+  return serializeLifecycle(startRadicaleProcess);
+}
+
+async function startRadicaleProcess() {
   if (child || !enabledByConfiguration()) return false;
+  // A worker that exited unexpectedly may have left its temporary config.
+  if (workingDir) await rm(workingDir, { recursive: true, force: true });
+  workingDir = null;
   const port = await freePort();
   workingDir = await mkdtemp(join(tmpdir(), 'yuvomi-caldav-'));
   const configPath = join(workingDir, 'radicale.conf');
   internalSecret ||= randomBytes(32).toString('base64url');
   process.env.YUVOMI_CALDAV_INTERNAL_SECRET = internalSecret;
-  process.env.YUVOMI_CALDAV_INTERNAL_URL = `http://127.0.0.1:${internalPort}/__internal/caldav`;
+  process.env.YUVOMI_CALDAV_INTERNAL_URL = `http://127.0.0.1:${internalHttpPort}/__internal/caldav`;
 
   await writeFile(configPath, configText(port), 'utf8');
   const python = process.env.YUVOMI_CALDAV_PYTHON || '/opt/yuvomi-radicale/bin/python';
@@ -133,37 +166,36 @@ export async function startRadicale({ internalPort = Number(process.env.PORT) ||
     }
   });
   try {
-    await waitForHttp(port);
+    await waitForHttp(port, spawned);
     ready = true;
     log.info(`Native CalDAV server ready on loopback port ${port}.`);
     return true;
   } catch (error) {
-    spawned.kill('SIGTERM');
-    child = null;
-    target = null;
-    ready = false;
-    await rm(workingDir, { recursive: true, force: true }).catch(() => {});
-    workingDir = null;
+    await stopRadicaleProcess();
     throw error;
   }
 }
 
-export async function stopRadicale(deadline = Date.now() + 5_000) {
-  const process = child;
+export function stopRadicale(deadline = Date.now() + 5_000) {
+  return serializeLifecycle(() => stopRadicaleProcess(deadline));
+}
+
+async function stopRadicaleProcess(deadline = Date.now() + 5_000) {
+  const spawned = child;
   child = null;
   target = null;
   ready = false;
-  if (process) {
-    const exited = () => process.exitCode !== null || process.signalCode !== null;
-    if (!exited()) process.kill('SIGTERM');
+  if (spawned) {
+    const exited = () => !spawned.pid || spawned.exitCode !== null || spawned.signalCode !== null;
+    if (!exited()) spawned.kill('SIGTERM');
     await new Promise((resolve) => {
       if (exited()) return resolve();
       const remaining = Math.max(0, deadline - Date.now());
-      let timer = setTimeout(() => {
-        if (!exited()) process.kill('SIGKILL');
+      const timer = setTimeout(() => {
+        if (!exited()) spawned.kill('SIGKILL');
         resolve();
       }, remaining);
-      process.once('exit', () => {
+      spawned.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });

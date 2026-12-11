@@ -8,11 +8,12 @@ import { csrfMiddleware } from '../middleware/csrf.js';
 import { validateRequest } from '../api/validate-request.ts';
 import * as db from '../db.js';
 import { hashPassword } from '../utils/password.js';
-import { isRadicaleReady } from '../services/caldav-radicale.js';
+import { isRadicaleReady, startRadicale, stopRadicale } from '../services/caldav-radicale.js';
 import * as store from '../services/caldav-server-store.js';
 
 const router = express.Router();
 const CREDENTIAL_NAME_MAX = 80;
+let settingsUpdate = Promise.resolve();
 
 function actorId(req) {
   return Number(req.authUserId || req.session?.userId);
@@ -143,22 +144,39 @@ router.delete('/collections/:href', requireAuth, csrfMiddleware, validateRequest
   }
 });
 
-router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, validateRequest(), (req, res) => {
+router.patch('/settings', requireAuth, requireAdmin, csrfMiddleware, validateRequest(), async (req, res, next) => {
   if (typeof req.body?.enabled !== 'boolean') {
     return res.status(400).json({ error: 'enabled must be a boolean.', code: 400, reason: 'caldav_enabled_invalid' });
   }
-  db.get().prepare(`
-    UPDATE caldav_server_settings
-       SET enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-     WHERE id = 1
-  `).run(req.body.enabled ? 1 : 0);
-  return res.json({
-    data: {
-      enabled: req.body.enabled,
-      ready: isRadicaleReady(),
-      restart_required: req.body.enabled && !isRadicaleReady(),
-    },
+  const enabled = req.body.enabled;
+  const update = settingsUpdate.then(async () => {
+    const database = db.get();
+    const previous = database.prepare('SELECT enabled FROM caldav_server_settings WHERE id = 1').get();
+    const save = database.prepare(`
+      UPDATE caldav_server_settings
+         SET enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE id = 1
+    `);
+    save.run(enabled ? 1 : 0);
+    try {
+      if (enabled) {
+        await startRadicale();
+        if (!isRadicaleReady()) throw new Error('CalDAV server could not be started.');
+      } else {
+        await stopRadicale();
+      }
+    } catch (error) {
+      save.run(previous?.enabled ? 1 : 0);
+      throw error;
+    }
+    return { enabled, ready: isRadicaleReady(), restart_required: false };
   });
+  settingsUpdate = update.catch(() => {});
+  try {
+    return res.json({ data: await update });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 router.get('/credentials', requireAuth, validateRequest(), (req, res) => {

@@ -17,7 +17,6 @@
 
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret';
 process.env.DB_PATH = ':memory:';
-process.env.CALDAV_SERVER_ENABLED = 'true';
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -57,6 +56,7 @@ if (!python) {
   const { default: express } = await import('express');
   const dbmod = await import('../server/db.js');
   const database = dbmod.get();
+  database.prepare('UPDATE caldav_server_settings SET enabled = 1 WHERE id = 1').run();
   const { hashPassword } = await import('../server/utils/password.js');
   const { ensureDefaultCalendar } = await import('../server/services/local-calendars.js');
   const {

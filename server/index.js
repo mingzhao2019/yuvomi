@@ -933,9 +933,9 @@ const server = app.listen(PORT, BIND_ADDRESS, () => {
   logYuvomi.info(`Server running on port ${server.address()?.port ?? PORT}${boundTo} | Version ${APP_VERSION}`);
   logYuvomi.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
-  // Native CalDAV is opt-in through the database setting (or the explicit
-  // CALDAV_SERVER_ENABLED=true deployment switch). A missing Python/Radicale
-  // runtime must not make the ordinary Yuvomi app unavailable; DAV then
+  // Native CalDAV is opt-in through the persisted administrator setting.
+  // A missing Python/Radicale runtime must not make the ordinary app
+  // unavailable; DAV then
   // returns a visible 503 until the runtime is repaired.
   runExternalJob(() => startRadicale({ internalPort: server.address()?.port ?? PORT }))
     .catch((err) => logYuvomi.error('Native CalDAV server failed to start:', err.message));

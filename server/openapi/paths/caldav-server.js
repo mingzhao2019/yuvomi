@@ -115,14 +115,14 @@ export function caldavServerPaths() {
         summary: 'Get native CalDAV server settings',
         tag: 'CalDAV Server',
         admin: true,
-        description: 'Returns whether the embedded, opt-in CalDAV/VTODO server is enabled and whether its Radicale worker is ready. Enabling or disabling the service takes effect after the Yuvomi process restarts.',
+        description: 'Returns whether the embedded, opt-in CalDAV/VTODO server is enabled and whether its Radicale worker is ready. The administrator can change the persisted setting from the web interface; changes take effect immediately.',
       }),
       patch: op({
         summary: 'Enable or disable the native CalDAV server',
         tag: 'CalDAV Server',
         admin: true,
         stateChanging: true,
-        requestBody: jsonBody(null, 'Body: { enabled: boolean }. The service is started or stopped on the next Yuvomi process restart.'),
+        requestBody: jsonBody(null, 'Body: { enabled: boolean }. Persists the setting and starts or stops the embedded service immediately, without restarting Yuvomi. A startup failure restores the previous setting and returns an error.'),
         responses: {
           200: { description: 'CalDAV server setting updated' },
           400: { $ref: '#/components/responses/BadRequest' },
