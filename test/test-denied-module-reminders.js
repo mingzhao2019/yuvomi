@@ -115,7 +115,7 @@ const makeTask = (database, owner) => database.prepare(
   `INSERT INTO tasks (title, category, status, created_by) VALUES ('Kehrwoche', 'Sonstiges', 'open', ?)`,
 ).run(owner).lastInsertRowid;
 const makeEvent = (database, owner) => database.prepare(
-  `INSERT INTO calendar_events (title, start_datetime, created_by) VALUES ('Elternabend', '2024-07-01T19:00', ?)`,
+  `INSERT INTO calendar_events (title, start_datetime, created_by) VALUES ('Elternabend', '2099-07-01T19:00', ?)`,
 ).run(owner).lastInsertRowid;
 const makeSubscription = (database, owner) => database.prepare(
   `INSERT INTO budget_subscriptions (name, amount, currency, billing_cycle, next_payment_date, created_by)

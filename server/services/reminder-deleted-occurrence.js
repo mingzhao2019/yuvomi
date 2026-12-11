@@ -67,6 +67,7 @@
  * trifft deshalb nur dieses Vorkommen.
  */
 import { createLogger } from '../logger.js';
+import { eventEndInstantMs } from './calendar-event-reminders.js';
 import {
   attachEventRDates, calendarEventRdateExistsSql, exceptionsInclude, expandRecurringEvents,
   loadEventExceptions, occurrenceSlotOf, seriesReadingZone,
@@ -190,10 +191,51 @@ export function withoutCancelledEvents(database, rows) {
 }
 
 /**
+ * A one-off event reminder is no longer actionable once its event has ended.
+ * Recurring and RDATE-backed rows are series anchors, so their occurrence-aware
+ * checks remain responsible for those instead of comparing the anchor itself.
+ * Legacy values that cannot be parsed are kept rather than silently dropped.
+ */
+export function withoutExpiredEvents(database, rows, now = new Date()) {
+  const expired = new Map();
+  const target = database.prepare(`
+    SELECT e.*,
+           ${calendarEventRdateExistsSql(database, 'e')} AS has_rdates
+      FROM calendar_events e
+     WHERE e.id = ?
+  `);
+  return rows.filter((row) => {
+    if (row.entity_type !== 'event') return true;
+    const id = Number(row.entity_id);
+    if (!expired.has(id)) {
+      let isExpired = false;
+      try {
+        const event = target.get(id);
+        const recurring = String(event?.recurrence_rule ?? '').trim() || Number(event?.has_rdates) === 1;
+        if (event && !recurring) {
+          const endMs = eventEndInstantMs(event, database);
+          isExpired = Number.isFinite(endMs) && endMs <= now.getTime();
+        }
+      } catch {
+        // Keep an unparseable legacy row visible; the missing-target check is
+        // still responsible for rows whose event no longer exists.
+      }
+      expired.set(id, isExpired);
+    }
+    return !expired.get(id);
+  });
+}
+
+/**
  * Der eine Check fuer `GET /reminders/pending`, `GET /reminders/upcoming` und
  * die Zustellung: ohne die Termin-Erinnerungen, deren Termin nicht stattfindet
- * - vom Anbieter abgesagt (#2499) oder erstes Vorkommen geloescht (#2470).
+ * - vom Anbieter abgesagt (#2499), erstes Vorkommen geloescht (#2470), oder
+ *   ein beendeter Einzeltermin.
  */
-export function withoutGoneEvents(database, rows) {
-  return withoutDeletedFirstOccurrence(database, withoutCancelledEvents(database, rows));
+export function withoutGoneEvents(database, rows, now = new Date()) {
+  return withoutExpiredEvents(
+    database,
+    withoutDeletedFirstOccurrence(database, withoutCancelledEvents(database, rows)),
+    now,
+  );
 }

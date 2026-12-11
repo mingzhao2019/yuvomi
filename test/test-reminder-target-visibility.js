@@ -102,7 +102,7 @@ function makeTask(database, owner, visibility = 'all', assignees = []) {
 
 function makeEvent(database, owner, visibility = 'all', assignees = []) {
   const id = database.prepare(
-    `INSERT INTO calendar_events (title, start_datetime, created_by, visibility) VALUES (?, '2024-07-01T19:00', ?, ?)`,
+    `INSERT INTO calendar_events (title, start_datetime, created_by, visibility) VALUES (?, '2099-07-01T19:00', ?, ?)`,
   ).run(`${SECRET}-Termin`, owner, visibility).lastInsertRowid;
   for (const uid of assignees) database.prepare('INSERT INTO event_assignments (event_id, user_id) VALUES (?, ?)').run(id, uid);
   return id;
@@ -115,7 +115,7 @@ function makeIcsEvent(database, owner, shared) {
   ).run(shared ? 1 : 0, owner).lastInsertRowid;
   return database.prepare(`
     INSERT INTO calendar_events (title, start_datetime, created_by, external_source, subscription_id)
-    VALUES (?, '2024-07-01T19:00', ?, 'ics', ?)
+    VALUES (?, '2099-07-01T19:00', ?, 'ics', ?)
   `).run(`${SECRET}-ICS-Termin`, owner, sub).lastInsertRowid;
 }
 

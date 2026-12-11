@@ -1164,6 +1164,10 @@ test('Heute-Blatt: eine Erinnerung folgt dem Widget-Recht ihres Moduls', async (
     const model = __test.buildTodayCockpitModel({ pendingReminders: reminders }, [], { now: todayAt(9) });
     nodeAssert.deepEqual(titles(model), ['Darmkrebs-Vorsorge', 'Reisepass', 'Steuer abgeben', 'Streaming-Abo', 'Zahnarzt'],
       'Vorbedingung: mit allen Rechten spricht jede Erinnerung');
+    nodeAssert.equal(model.rows.find((row) => row.title === 'Zahnarzt')?.route, '/calendar?open=10',
+      'eine Termin-Erinnerung öffnet den konkreten Termin');
+    nodeAssert.equal(model.rows.find((row) => row.title === 'Steuer abgeben')?.route, '/tasks?open=9',
+      'eine Aufgaben-Erinnerung öffnet die konkrete Aufgabe');
   });
   await withSheetEnv({ perms: { admin: false, widgets: { health: 'none', budget: 'none', tasks: 'none', calendar: 'none' } } }, (__test) => {
     const model = __test.buildTodayCockpitModel({ pendingReminders: reminders }, [], { now: todayAt(9) });

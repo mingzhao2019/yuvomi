@@ -76,7 +76,7 @@ function makeTask(owner, title = 'Steuer') {
 }
 function makeEvent(owner, title = 'Zahnarzt') {
   return db.prepare(
-    `INSERT INTO calendar_events (title, start_datetime, created_by) VALUES (?, '2026-05-01T10:00', ?)`,
+    `INSERT INTO calendar_events (title, start_datetime, created_by) VALUES (?, '2099-05-01T10:00', ?)`,
   ).run(title, owner).lastInsertRowid;
 }
 function makeSubscription(owner, name = 'Netflix') {
@@ -218,9 +218,12 @@ test('GET /pending unterdrückt erledigte Aufgaben, aber nicht die nächste offe
 
   const completed = makeTask(owner, 'August task');
   const next = makeTask(owner, 'September task');
+  const archived = makeTask(owner, 'Filed task');
   db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(completed);
+  db.prepare("UPDATE tasks SET archived_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(archived);
   insertReminder(owner, 'task', completed, PAST);
   insertReminder(owner, 'task', next, PAST);
+  insertReminder(owner, 'task', archived, PAST);
 
   const suppressed = await call('GET', '/pending');
   assert.equal(suppressed.status, 200);
@@ -230,6 +233,25 @@ test('GET /pending unterdrückt erledigte Aufgaben, aber nicht die nächste offe
   const reopened = await call('GET', '/pending');
   assert.equal(reopened.status, 200);
   assert.deepEqual(new Set(reopened.body.data.map((row) => row.entity_id)), new Set([completed, next]));
+});
+
+test('GET /pending unterdrückt Erinnerungen an beendete Einzeltermine', async () => {
+  const owner = freshUser();
+  currentUid = owner;
+  const old = db.prepare(`
+    INSERT INTO calendar_events (title, start_datetime, end_datetime, created_by)
+    VALUES ('Alter Termin', '2000-01-01T10:00', '2000-01-01T11:00', ?)
+  `).run(owner).lastInsertRowid;
+  const future = db.prepare(`
+    INSERT INTO calendar_events (title, start_datetime, end_datetime, created_by)
+    VALUES ('Kommender Termin', '2099-01-01T10:00', '2099-01-01T11:00', ?)
+  `).run(owner).lastInsertRowid;
+  insertReminder(owner, 'event', old, PAST);
+  insertReminder(owner, 'event', future, PAST);
+
+  const res = await call('GET', '/pending');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.map((row) => row.entity_id), [future]);
 });
 
 test('GET /pending ist sortiert nach remind_at aufsteigend', async () => {

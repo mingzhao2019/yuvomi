@@ -88,6 +88,17 @@ function joinNames(names) {
   return [...new Set(names.filter(Boolean))].join(', ');
 }
 
+/** A reminder row should open its actual target, not only the module landing page. */
+function reminderRoute(reminder, origin) {
+  const target = typeof reminder?.target_url === 'string' ? reminder.target_url : '';
+  if (target.startsWith('/') && !target.startsWith('//')) return target;
+  if (reminder?.entity_id != null && (reminder.entity_type === 'task' || reminder.entity_type === 'event')) {
+    const page = reminder.entity_type === 'event' ? '/calendar' : '/tasks';
+    return `${page}?open=${encodeURIComponent(String(reminder.entity_id))}`;
+  }
+  return origin.route;
+}
+
 /**
  * Die Quellen neben Termin, Aufgabe und Essen (die baut das Programm in
  * dashboard.js selbst). Reihenfolge egal: das Blatt sortiert nach Tag.
@@ -323,7 +334,7 @@ export const TODAY_SHEET_SOURCES = [
           sub: t('reminders.toastTitle'),
           icon: origin.icon,
           tone: origin.tone,
-          route: origin.route,
+          route: reminderRoute(reminder, origin),
           who: null,
           priority: 5,
           open: true,

@@ -64,6 +64,22 @@ function runBloecke(text) {
   return bloecke;
 }
 
+/**
+ * YAML literal blocks lose their common indentation before the shell sees them.
+ * The workflow test executes selected fragments directly, so mirror that
+ * decoding step before handing a fragment to bash or Python.
+ * @param {string} block
+ */
+function dedentYamlBlock(block) {
+  const lines = block.split('\n');
+  const indents = lines
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.length - line.trimStart().length);
+  const indent = Math.min(...indents);
+  if (!Number.isFinite(indent) || indent === 0) return block;
+  return lines.map((line) => line.slice(Math.min(indent, line.length - line.trimStart().length))).join('\n');
+}
+
 test('ausgeloest wird nur von pull_request, nicht von push oder pull_request_target', () => {
   const on = ohneKommentare.match(/^on:\n((?:[ ]+.*\n)+)/m)?.[1] ?? '';
   assert.match(on, /^\s+pull_request:/m);
@@ -185,7 +201,7 @@ test('der Diff-Zaun ist laenger als jede Backtick-Folge in Diff und Beschreibung
 test('ein zu grosser Diff wird an einer Zeilengrenze gekuerzt, nie mitten in einem Zeichen', (t) => {
   // Mistral-Review #2965: `head -c` teilte ein Mehrbyte-Zeichen, und der
   // Rest ging als ungueltiges UTF-8 an `jq --rawfile`.
-  const kuerzung = workflow.match(/# KUERZUNG-ANFANG\n([\s\S]*?)\n\s*# KUERZUNG-ENDE/)?.[1];
+  const kuerzung = dedentYamlBlock(workflow.match(/# KUERZUNG-ANFANG\n([\s\S]*?)\n\s*# KUERZUNG-ENDE/)?.[1] ?? '');
   assert.ok(kuerzung, 'Kuerzung nicht gefunden');
   try {
     execFileSync('bash', ['--version'], { stdio: 'ignore' });

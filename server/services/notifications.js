@@ -799,10 +799,14 @@ function prepareDueReminderReader(activeDb, nowIso, fastingSyncFailed) {
   // diese Zeile noch einmal - synchron, ohne `await` bis zum Festhalten der
   // Zustellung. Eine Funktion fuer beide Fragen, damit sie nie auseinanderlaufen.
   /** @param {number | null} [onlyId] */
-  const dueNow = (onlyId = null) => withoutGoneEvents(activeDb, withoutModulesDeniedToRecipient(
+  const dueNow = (onlyId = null) => withoutGoneEvents(
     activeDb,
-    withoutSwitchedOffModules(activeDb, dueStatement.all(remindAtCompareKey(nowIso), onlyId, onlyId)),
-  )).filter((row) => !fastingSyncFailed
+    withoutModulesDeniedToRecipient(
+      activeDb,
+      withoutSwitchedOffModules(activeDb, dueStatement.all(remindAtCompareKey(nowIso), onlyId, onlyId)),
+    ),
+    new Date(nowIso),
+  ).filter((row) => !fastingSyncFailed
     || (row.entity_type !== 'fasting_goal' && row.entity_type !== 'fasting_next_start'));
   return dueNow;
 }
