@@ -2093,6 +2093,7 @@ const PENDING = {
     'public/pages/health/views/fasting.ts': 1,
     'public/pages/housekeeping.js': 1,
     'public/pages/tasks.js': 1,
+    'public/pages/housekeeping/views/staff.ts': 1,
     'public/settings/pages/personal-calendar-subscriptions.js': 1,
   },
   // Leer seit R21: gegen den Stand davor rot gesehen (Rezeptzeile).
