@@ -196,7 +196,7 @@ export async function loadLocalCalendars() {
  */
 export async function openTaskFromCalendar(taskId: number | string, { pane = null, signal = null }: { pane?: HTMLElement | null; signal?: AbortSignal | null } = {}) {
   try {
-    const { openTaskById } = await import('/pages/tasks.js');
+    const { openTaskById } = await import('/pages/tasks/index.ts');
     await openTaskById(taskId, {
       user: state.user,
       container: calState._container,
