@@ -136,13 +136,13 @@ export function caldavServerPaths() {
       get: op({
         summary: 'List native CalDAV app-password metadata',
         tag: 'CalDAV Server',
-        description: 'Lists the current user’s dedicated CalDAV app-password metadata. Administrators can list all household credentials. Passwords are never returned by this operation.',
+        description: 'Legacy compatibility: lists dedicated CalDAV app-password metadata. New clients use the existing Yuvomi account username and sign-in password by default. Administrators can list all household credentials. Passwords are never returned by this operation.',
       }),
       post: op({
         summary: 'Create a native CalDAV app password',
         tag: 'CalDAV Server',
         stateChanging: true,
-        requestBody: { ...jsonBody(null, 'Optional body: { name: string }. The generated username and password are returned once; store the password in the native client immediately.'), required: false },
+        requestBody: { ...jsonBody(null, 'Legacy compatibility. New clients use their existing Yuvomi account credentials instead. Optional body: { name: string }. Generated credentials are returned once.'), required: false },
         responses: {
           201: { description: 'CalDAV app password created' },
           401: { $ref: '#/components/responses/Unauthorized' },

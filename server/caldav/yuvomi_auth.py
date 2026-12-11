@@ -13,5 +13,8 @@ class Auth(http_x_remote_user.Auth):
         set_client_profile(
             environ.get("HTTP_X_YUVOMI_CLIENT_PROFILE", "generic"),
             environ.get("HTTP_X_YUVOMI_CLIENT_PROFILE_VERSION", "1"),
+            if_match=environ.get("HTTP_IF_MATCH", ""),
+            if_none_match=environ.get("HTTP_IF_NONE_MATCH", ""),
+            request_id=environ.get("HTTP_X_YUVOMI_REQUEST_ID", ""),
         )
         return super().get_external_login(environ)

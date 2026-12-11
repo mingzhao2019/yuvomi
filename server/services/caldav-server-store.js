@@ -7,7 +7,7 @@
  * intentional: a PUT must not erase properties that Yuvomi does not model.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as db from '../db.js';
 import { withTx } from '../db/tx.ts';
 import {
@@ -18,6 +18,8 @@ import {
   validateCalendarColor,
 } from './local-calendars.js';
 import {
+  actorForUser,
+  authorize,
   personReader,
   readerBinds,
   readerVisibleWhere,
@@ -63,6 +65,9 @@ import { syncTaskCompletion } from './task-completions.js';
 const ROOT_PRODID = '-//Yuvomi//CalDAV Server//EN';
 const MAX_ICS_BYTES = 2 * 1024 * 1024;
 const calendarTimezoneCache = new Map();
+const syncViews = new WeakMap();
+const MAX_SYNC_VIEWS = 64;
+const MAX_SYNC_VIEW_OBJECTS = 50_000;
 
 class CaldavStoreError extends Error {
   constructor(status, message, code = 'caldav_store_error') {
@@ -211,22 +216,34 @@ function isDefaultCollectionKey(database, key) {
   ).get(calendarId)?.is_default);
 }
 
+function nativeModuleAccess(database, userId, component) {
+  const actor = actorForUser(database, userId);
+  if (!actor || actor.unresolved || ['guest', 'display'].includes(actor.kind)) return null;
+  const resource = { module: component === 'VTODO' ? 'tasks' : 'calendar' };
+  if (!authorize(actor, 'read', resource).allowed) return null;
+  return authorize(actor, 'write', resource).allowed ? 'write' : 'read';
+}
+
 /**
  * Collection ACL is deliberately a boundary around the native collection.
  * It never replaces the event/task row reader: a granted member can discover
  * the collection, but still only receives rows allowed by Yuvomi visibility.
  */
 function collectionAccess(database, userId, key, createdBy = null) {
-  if (isDefaultCollectionKey(database, key)) return 'write';
-  if (isAdminUser(database, userId) || Number(createdBy) === Number(userId)) return 'write';
+  const moduleAccess = nativeModuleAccess(database, userId,
+    key === 'tasks:local' || taskListIdForKey(key) ? 'VTODO' : 'VEVENT');
+  if (!moduleAccess) return null;
+  if (isDefaultCollectionKey(database, key)) return moduleAccess;
+  if (isAdminUser(database, userId) || Number(createdBy) === Number(userId)) return moduleAccess;
   const path = collectionPathRow(database, key);
   if (!path) return null;
   if (path.created_via !== 'caldav') return 'read';
-  return database.prepare(`
+  const grant = database.prepare(`
     SELECT access
       FROM caldav_server_collection_access
      WHERE collection_id = ? AND user_id = ?
   `).get(path.id, userId)?.access || null;
+  return grant === 'write' ? moduleAccess : grant;
 }
 
 function collectionCanRead(database, userId, key, createdBy = null) {
@@ -250,6 +267,7 @@ function assertCollectionWritable(database, userId, info) {
 }
 
 function assertCollectionManager(database, userId, info) {
+  assertCollectionWritable(database, userId, info);
   const ownerId = info?.createdBy == null ? null : Number(info.createdBy);
   if (!info || (ownerId !== null && ownerId !== Number(userId) && !isAdminUser(database, userId))) {
     throw new CaldavStoreError(403, 'This collection is read-only for this account.', 'caldav_collection_read_only');
@@ -612,9 +630,7 @@ function collectionInfo(database, userId, key) {
       tag: 'VCALENDAR',
       component: 'VTODO',
       calendarTimezone,
-      readOnly: false,
-      access: 'write',
-      canRead: true,
+      ...collectionState(null),
       isDefault: true,
     };
   }
@@ -1432,7 +1448,7 @@ function parseTodoForWrite(raw, info, existingRaw = null) {
 }
 
 function ensureIfMatch(existing, ifMatch, ifNoneMatch) {
-  if (ifMatch && ifMatch !== '*' && (!existing || !ifMatch.split(',').map((v) => v.trim()).includes(existing.etag))) {
+  if (ifMatch && (!existing || (ifMatch !== '*' && !ifMatch.split(',').map((v) => v.trim()).includes(existing.etag)))) {
     throw new CaldavStoreError(412, 'The calendar object changed on the server.', 'caldav_etag_mismatch');
   }
   if (ifNoneMatch === '*' && existing) {
@@ -1662,7 +1678,7 @@ export function listCollectionMetadata(userId) {
       // `tasks:local` is the compatibility bucket for Yuvomi's default
       // reminder destination; it has no task_lists row to rename. Keep it
       // visible, but do not advertise a no-op metadata editor to clients.
-      can_manage: canManage && info.key !== 'tasks:local',
+      can_manage: canManage && !info.readOnly && info.key !== 'tasks:local',
       access: info.access,
       read_only: info.readOnly,
       object_count: sourceRows(database, userId, info.key).length,
@@ -1895,6 +1911,9 @@ export function createCollection(userId, principal, path, props = {}, { clientPr
       'caldav_invalid_component_set',
     );
   }
+  if (nativeModuleAccess(database, userId, uniqueComponents[0]) !== 'write') {
+    throw new CaldavStoreError(403, 'This module is read-only or unavailable for this account.', 'caldav_module_access_denied');
+  }
   const displayCandidate = props['D:displayname'] || href;
   const displayName = validateCalendarName(String(displayCandidate));
   if (displayName.error) {
@@ -2028,18 +2047,47 @@ export function getObject(userId, key, href, { clientProfile = null } = {}) {
 export function syncObjects(userId, key, oldToken = '', { clientProfile = null } = {}) {
   const { objects } = snapshotCollection(db.get(), userId, key, { clientProfile });
   const database = db.get();
-  const latest = database.prepare(
-    'SELECT COALESCE(MAX(id), 0) AS id FROM caldav_server_journal WHERE collection_key = ?'
-  ).get(key).id;
-  const tokenMatch = String(oldToken || '').match(/(\d+)$/);
-  const since = tokenMatch ? Number(tokenMatch[1]) : 0;
-  if (since > latest) throw new CaldavStoreError(409, 'The CalDAV sync token is invalid.', 'caldav_sync_token_invalid');
-  if (!oldToken) return { token: String(latest), hrefs: objects.map((object) => object.href) };
-  const hrefs = database.prepare(`
-    SELECT DISTINCT href FROM caldav_server_journal
-     WHERE collection_key = ? AND id > ? ORDER BY id
-  `).all(key, since).map((row) => row.href);
-  return { token: String(latest), hrefs };
+  let state = syncViews.get(database);
+  if (!state) {
+    state = { epoch: randomUUID(), views: new Map(), objectCount: 0 };
+    syncViews.set(database, state);
+  }
+  const scope = `${Number(userId)}:${key}:`;
+  const previousToken = String(oldToken || '').replace(/^http:\/\/radicale\.org\/ns\/sync\//, '');
+  const previous = previousToken ? state.views.get(scope + previousToken) : null;
+  // Old/evicted tokens require a standard full resync. Never return the shared
+  // journal: its hrefs include objects this principal has never been allowed
+  // to see, and it cannot describe visibility-only removals correctly.
+  if (oldToken && !previous) {
+    throw new CaldavStoreError(409, 'The CalDAV sync token is invalid.', 'caldav_sync_token_invalid');
+  }
+  const current = new Map(objects.map((object) => [object.href, object.etag]));
+  const entries = [...current].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const digest = createHash('sha256').update(JSON.stringify([scope, entries])).digest('hex');
+  const token = `${state.epoch}-${digest}`;
+  const hrefs = previous
+    ? [...new Set([...previous.keys(), ...current.keys()])]
+      .filter((href) => previous.get(href) !== current.get(href))
+    : [...current.keys()];
+  const cacheKey = scope + token;
+  const cached = state.views.get(cacheKey);
+  if (cached) {
+    state.views.delete(cacheKey);
+    state.objectCount -= cached.size;
+  }
+  // Keep only bounded href/ETag snapshots, never ICS or passwords. A process
+  // restart invalidates tokens safely rather than losing a user's deletions.
+  if (current.size <= MAX_SYNC_VIEW_OBJECTS) {
+    while (state.views.size >= MAX_SYNC_VIEWS
+        || state.objectCount + current.size > MAX_SYNC_VIEW_OBJECTS) {
+      const oldest = state.views.keys().next().value;
+      state.objectCount -= state.views.get(oldest).size;
+      state.views.delete(oldest);
+    }
+    state.views.set(cacheKey, current);
+    state.objectCount += current.size;
+  }
+  return { token, hrefs };
 }
 
 export function writeObject(userId, key, rawInput, {

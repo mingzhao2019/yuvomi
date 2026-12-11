@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 import os
+from threading import RLock
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -26,6 +27,10 @@ class AdapterError(ValueError):
 _ACTIVE_PRINCIPAL = ContextVar("yuvomi_caldav_principal", default="")
 _ACTIVE_PROFILE = ContextVar("yuvomi_caldav_client_profile", default="")
 _ACTIVE_PROFILE_VERSION = ContextVar("yuvomi_caldav_client_profile_version", default="")
+_ACTIVE_IF_MATCH = ContextVar("yuvomi_caldav_if_match", default="")
+_ACTIVE_IF_NONE_MATCH = ContextVar("yuvomi_caldav_if_none_match", default="")
+_ACTIVE_REQUEST_ID = ContextVar("yuvomi_caldav_request_id", default="")
+_STORAGE_LOCK = RLock()
 
 
 def _endpoint():
@@ -44,10 +49,13 @@ def _profile_version():
     return _ACTIVE_PROFILE_VERSION.get() or os.environ.get("YUVOMI_CALDAV_CLIENT_PROFILE_VERSION", "1")
 
 
-def set_client_profile(profile, version="1"):
+def set_client_profile(profile, version="1", *, if_match="", if_none_match="", request_id=""):
     """Set the untrusted per-request profile captured by the auth plugin."""
     _ACTIVE_PROFILE.set(str(profile or "generic")[:40])
     _ACTIVE_PROFILE_VERSION.set(str(version or "1")[:20])
+    _ACTIVE_IF_MATCH.set(str(if_match or "")[:4096])
+    _ACTIVE_IF_NONE_MATCH.set(str(if_none_match or "")[:4096])
+    _ACTIVE_REQUEST_ID.set(str(request_id or "")[:64])
 
 
 def _principal_from_path(path):
@@ -70,6 +78,7 @@ def _request(method, path, params=None, body=None, content_type=None,
         "X-Yuvomi-Principal": principal or _principal(),
         "X-Yuvomi-Client-Profile": _profile(),
         "X-Yuvomi-Client-Profile-Version": _profile_version(),
+        "X-Yuvomi-Request-Id": _ACTIVE_REQUEST_ID.get(),
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -157,13 +166,25 @@ class Collection(BaseCollection):
 
     def upload(self, href, item):
         old = next((current for current in self.get_all() if current.href == href), None)
+        # Carry the client's preconditions through to the final SQLite write.
+        # Replacing them with a freshly fetched ETag would allow an intervening
+        # edit in the web UI to be silently overwritten.
+        conditions = {}
+        if _ACTIVE_IF_MATCH.get():
+            conditions["X-Yuvomi-If-Match"] = _ACTIVE_IF_MATCH.get()
+        elif old:
+            conditions["X-Yuvomi-If-Match"] = old.etag
+        if _ACTIVE_IF_NONE_MATCH.get():
+            conditions["X-Yuvomi-If-None-Match"] = _ACTIVE_IF_NONE_MATCH.get()
+        elif old is None:
+            conditions["X-Yuvomi-If-None-Match"] = "*"
         payload = _request(
             "PUT",
             "object",
             {"collection": self._key(), "href": href},
             item.serialize().encode("utf-8"),
             "text/calendar; charset=utf-8",
-            {"X-Yuvomi-If-Match": old.etag} if old else {"X-Yuvomi-If-None-Match": "*"},
+            conditions,
             principal=self._principal_name,
         )
         return _item(self.path, payload["object"], self), old
@@ -172,7 +193,9 @@ class Collection(BaseCollection):
         if href is None:
             _request("DELETE", "collection", {"collection": self._key()}, principal=self._principal_name)
             return
-        _request("DELETE", "object", {"collection": self._key(), "href": href}, principal=self._principal_name)
+        conditions = {"X-Yuvomi-If-Match": _ACTIVE_IF_MATCH.get()} if _ACTIVE_IF_MATCH.get() else None
+        _request("DELETE", "object", {"collection": self._key(), "href": href},
+                 extra_headers=conditions, principal=self._principal_name)
 
     def sync(self, old_token=""):
         payload = _request(
@@ -268,13 +291,15 @@ class Storage(BaseStorage):
 
     @contextmanager
     def acquire_lock(self, mode, user="", *args, **kwargs):
-        # SQLite transactions in the Node adapter provide the actual write
-        # boundary.  Radicale's process-local lock is unnecessary here.
-        token = _ACTIVE_PRINCIPAL.set(str(user or ""))
-        try:
-            yield
-        finally:
-            _ACTIVE_PRINCIPAL.reset(token)
+        # Radicale checks preconditions and UID uniqueness before calling the
+        # adapter. Keep those checks and the mutation in one critical section;
+        # SQLite transactions alone do not cover separate HTTP adapter calls.
+        with _STORAGE_LOCK:
+            token = _ACTIVE_PRINCIPAL.set(str(user or ""))
+            try:
+                yield
+            finally:
+                _ACTIVE_PRINCIPAL.reset(token)
 
     def verify(self):
         _request("GET", "health")

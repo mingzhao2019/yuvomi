@@ -2,15 +2,16 @@
  * Authentication and client-profile detection for Yuvomi's native CalDAV
  * endpoint.
  *
- * CalDAV clients use HTTP Basic authentication and usually cannot carry the
- * browser session's CSRF token.  They therefore receive a separate, revocable
- * app password.  The password is never logged and is never stored in plain
- * text.
+ * CalDAV clients use the existing Yuvomi username and password over HTTP
+ * Basic authentication. Password verification shares the application's hash
+ * implementation; no second account or plaintext password is stored.
+ * Previously issued app passwords remain valid for existing clients.
  */
 
 import * as db from '../db.js';
 import { verifyPassword } from '../utils/password.js';
 import { activeAccountSql } from './account-state.js';
+import { canSignIn, isPasswordLoginEnabled, isSplitExpenseGuest } from '../auth/users-shared.ts';
 import {
   CALDAV_CLIENT_PROFILE_REGISTRY_VERSION,
   detectCaldavClientProfile,
@@ -74,28 +75,56 @@ export async function authenticateCaldavRequest(req, { touch = true } = {}) {
   const credentials = parseBasicAuthorization(req.headers.authorization);
   if (!credentials) return unauthorized();
 
-  const row = database.prepare(`
+  const account = database.prepare(`
+    SELECT u.id AS user_id, u.username, u.username AS account_username,
+           u.password_hash, u.display_name, u.role
+      FROM users u
+     WHERE u.username = ? AND ${activeAccountSql('u')}
+  `).get(credentials.username);
+  // Account usernames take precedence if an old app-password name collides.
+  const row = account || database.prepare(`
     SELECT c.*, u.username AS account_username, u.display_name, u.role,
            u.avatar_color
       FROM caldav_server_credentials c
       JOIN users u ON u.id = c.user_id
      WHERE c.username = ? AND ${activeAccountSql('u')}
   `).get(credentials.username);
-  if (!row || row.revoked_at || (row.expires_at && row.expires_at <= new Date().toISOString())) {
-    // Keep the response indistinguishable from an invalid password.  Do not
-    // reveal whether a credential name exists.
-    return unauthorized('caldav_auth_invalid');
-  }
-
   let verified = false;
   try {
-    verified = (await verifyPassword(credentials.password, row.password_hash)).valid;
+    // Unknown accounts do the same password work as an invalid password.
+    verified = (await verifyPassword(credentials.password, row?.password_hash)).valid;
   } catch {
     verified = false;
   }
-  if (!verified) return unauthorized('caldav_auth_invalid');
+  if (!row || !verified) return unauthorized('caldav_auth_invalid');
+  if (!serverEnabled(database)) return { ok: false, status: 404, reason: 'caldav_disabled' };
 
-  if (touch && !db.isRestoreRunning()) {
+  // Verification awaits hashing. Re-read the live credential so a concurrent
+  // password change, revocation or account deactivation invalidates this request.
+  const current = account
+    ? database.prepare(`
+      SELECT u.password_hash, u.username FROM users u
+       WHERE u.id = ? AND ${activeAccountSql('u')}
+    `).get(row.user_id)
+    : database.prepare(`
+      SELECT c.password_hash, c.revoked_at, c.expires_at
+        FROM caldav_server_credentials c
+        JOIN users u ON u.id = c.user_id
+       WHERE c.id = ? AND ${activeAccountSql('u')}
+    `).get(row.id);
+  if (!current || current.password_hash !== row.password_hash
+      || (account && current.username !== credentials.username)
+      || current.revoked_at
+      || (current.expires_at && current.expires_at <= new Date().toISOString())
+      || !canSignIn(database, row.user_id)
+      || isSplitExpenseGuest(row.user_id, database)) {
+    return unauthorized('caldav_auth_invalid');
+  }
+  if (account && !isPasswordLoginEnabled(database)) {
+    return unauthorized('caldav_auth_invalid');
+  }
+
+  if (!account && touch && !db.isRestoreRunning()) {
     database.prepare(
       "UPDATE caldav_server_credentials SET last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?"
     ).run(row.id);

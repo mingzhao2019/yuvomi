@@ -7,7 +7,7 @@
 1. `server/routes/caldav-server.js` 在 JSON body parser 前接收 DAV 请求，并把公网
    `/dav/` 代理到回环 Radicale；代理只改写 DAV XML 中的 `href`（响应恢复公网
    `/dav/`，请求移除公网前缀），不改写 ICS/VTODO 内容；`/.well-known/caldav` 提供发现重定向。
-2. `server/services/caldav-server-auth.js` 使用独立 app password 做 Basic 认证，交给
+2. `server/services/caldav-server-auth.js` 默认使用现有 Yuvomi 用户名和登录密码做 Basic 认证，交给
    `server/services/caldav-client-profiles.js` 的版本化注册表识别兼容性 profile，但
    profile 不改变标准语义。
 3. `server/services/caldav-server-store.js` 负责 Yuvomi 日历/任务权限、ICS 翻译、ETag、
@@ -34,13 +34,14 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 - `GET /api/v1/caldav-server/audit`（管理员分页读取集合管理审计；只含元数据，不含凭据、原始 ICS 或任务正文）
 - `GET/PUT /api/v1/caldav-server/collections/{href}/access`（集合创建者或管理员读取/替换客户端创建集合的成员级 `read`/`write` 授权；默认集合不使用独立 ACL）
 - `PATCH/DELETE /api/v1/caldav-server/collections/{href}`（不暴露内部 key 的集合显示元数据管理和删除）
-- `GET/POST /api/v1/caldav-server/credentials`（每个账户独立凭据）
+- `GET/POST /api/v1/caldav-server/credentials`（保留旧版独立应用凭据的兼容接口，不是默认连接步骤）
 - `DELETE /api/v1/caldav-server/credentials/:id`
 
 生产镜像需要构建 `/opt/yuvomi-radicale` Python venv。服务端默认关闭；管理员在设置页的
 “原生 CalDAV 服务端”中开启或关闭，立即启动或停止 Radicale，无需环境变量或重启应用。
 开关保存在数据库中，应用重启后沿用；启动失败会回退开关并在页面显示错误。页面同时提供
-当前站点的 `/dav/` 客户端地址、每个账户的独立应用凭据创建/撤销，以及仅显示一次的新密码。
+当前站点的 `/dav/` 客户端地址和当前账户用户名；第三方客户端填写现有 Yuvomi 登录密码，
+并可使用客户端自己的凭据保存功能。服务端复用已有密码哈希，不保存可读明文，也不另建一次性账户。
 旧的 `CALDAV_SERVER_ENABLED` 环境变量不再覆盖网页设置。服务端暴露已有本地日历、默认本地任务集合，并允许
 客户端通过 `MKCALENDAR` 创建新的本地 VEVENT/VTODO 集合；客户端路径由独立映射表保存，
 不会把数据库 ID 暴露成可写协议契约，也不会把 Google、Outlook 或只读外部 CalDAV 订阅
@@ -123,6 +124,32 @@ Node 存储层在一个事务内更新事件/任务的集合归属、对象快�
 下一次该集合的 PROPFIND/REPORT 或 `sync-collection` 刷新会把旧 href 作为删除变化写入
 sync journal；如果对象只是对当前 principal 不可见但仍属于原集合，则继续保留共享快照，避免
 家庭成员刷新时丢失客户端选择的 href。
+
+## 2026-12-11 主用服务代码审阅
+
+- 默认认证复用 Yuvomi 账户用户名和密码哈希，沿用账户登录资格及禁用密码登录策略；不新建
+  CalDAV 用户，不复制明文密码。密码校验完成后重新核对密码哈希、用户名和账户状态，避免
+  改密、撤销或停用发生在异步校验期间时继续放行。公网入口限制失败认证请求。
+- 公网连接必须使用 HTTPS；Basic 认证不执行网页端二次验证，因此不能把它描述成与网页
+  登录的多因素流程相同。分账访客、展示设备不可使用；集合读取、写入、管理和新建同时
+  受现有 calendar/tasks 模块权限约束，集合授权不能提升模块权限。
+- Radicale 意外退出后进行最多五次退避重启；管理员关闭或应用退出会取消重试。频繁崩溃
+  不无限拉起，页面仍显示未就绪。启停操作串行处理，避免快速切换启动多个后端。
+- DAV XML 在 Node 缓冲前执行与 ICS 一致的 2 MiB 上限，后端请求设置超时；内部接口继续
+  要求回环地址、进程密钥和有效 principal。
+- Radicale 请求级锁覆盖协议层版本检查与存储调用，原始 `If-Match`/`If-None-Match` 继续传到
+  SQLite 写入；内部拒绝通过请求关联传回公网状态，避免版本冲突变成普通 400/500，或覆盖
+  网页端的并发修改。`If-Match: *` 不得重新创建已被删除的条目。
+- 增量同步按账户可见的 href/ETag 视图计算，不再直接返回共享 journal 的条目路径；权限收回
+  会返回该账户先前可见条目的删除变化。同步视图只在内存保留最多 64 个、合计 50,000 个对象
+  引用，不保存 ICS 或密码。重启、缓存淘汰或超大集合会使旧 token 失效，客户端按标准执行
+  全量重新同步；不同账户和集合不能复用彼此的 token。旧数字 token 在升级后也需全量同步一次。
+
+本次遵照要求未执行 npm 测试或协议测试；仅进行代码审阅、JavaScript/Python 语法和语言
+JSON 检查。已补账户改密、访客隔离、模块权限、私有路径隔离、可见性撤回与条件写入的
+回归用例，但尚未执行。
+真实客户端的认证、双向修改、删除、重连和冲突处理仍需运行环境验收，不能把静态审阅当作
+完整的主用客户端兼容性保证。
 
 ## 兼容性策略
 

@@ -1912,7 +1912,7 @@ test('collection metadata updates the local calendar name and color', () => {
   );
 });
 
-test('authentication accepts only enabled, non-revoked app passwords and exposes a client profile', async () => {
+test('authentication retains enabled, non-revoked legacy app passwords and exposes a client profile', async () => {
   database.prepare('UPDATE caldav_server_settings SET enabled = 1 WHERE id = 1').run();
   const password = 'native-client-password';
   const result = database.prepare(`
@@ -1942,6 +1942,82 @@ test('authentication accepts only enabled, non-revoked app passwords and exposes
   assert.equal(revoked.status, 401);
 });
 
+test('native CalDAV uses the account password and observes password changes, guest scope and disablement', async () => {
+  const username = 'caldav-account-login';
+  const password = 'account-password-including:colon';
+  const changedPassword = 'changed-account-password';
+  const result = database.prepare(`
+    INSERT INTO users (username, display_name, password_hash, role)
+    VALUES (?, 'CalDAV account login', ?, 'member')
+  `).run(username, await hashPassword(password));
+  const accountId = Number(result.lastInsertRowid);
+  const request = (value = password) => ({ headers: {
+    authorization: `Basic ${Buffer.from(`${username}:${value}`).toString('base64')}`,
+  } });
+  const credentialCount = database.prepare('SELECT COUNT(*) AS n FROM caldav_server_credentials').get().n;
+  database.prepare('UPDATE caldav_server_settings SET enabled = 1 WHERE id = 1').run();
+  const accepted = await auth.authenticateCaldavRequest(request());
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.userId, accountId);
+  assert.equal(accepted.principal, `user-${accountId}`);
+  assert.equal(accepted.username, username);
+  assert.equal((await auth.authenticateCaldavRequest(request('wrong-password'))).status, 401);
+  assert.equal(database.prepare('SELECT COUNT(*) AS n FROM caldav_server_credentials').get().n, credentialCount);
+
+  database.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+    .run(await hashPassword(changedPassword), accountId);
+  assert.equal((await auth.authenticateCaldavRequest(request())).status, 401);
+  assert.equal((await auth.authenticateCaldavRequest(request(changedPassword))).ok, true);
+
+  database.prepare('INSERT INTO split_expense_guest_users (user_id) VALUES (?)').run(accountId);
+  try {
+    assert.equal((await auth.authenticateCaldavRequest(request(changedPassword))).status, 401);
+    assert.deepEqual(store.getCollections(accountId), []);
+  } finally {
+    database.prepare('DELETE FROM split_expense_guest_users WHERE user_id = ?').run(accountId);
+  }
+
+  database.prepare('UPDATE caldav_server_settings SET enabled = 0 WHERE id = 1').run();
+  assert.equal((await auth.authenticateCaldavRequest(request(changedPassword))).status, 404);
+  database.prepare('UPDATE caldav_server_settings SET enabled = 1 WHERE id = 1').run();
+});
+
+test('CalDAV collection grants cannot bypass account module restrictions', () => {
+  const principal = auth.principalForUser(memberId);
+  const owned = store.createCollection(memberId, principal, `/${principal}/module-restricted-tasks`, {
+    'C:supported-calendar-component-set': 'VTODO',
+  });
+  const permission = database.prepare(`
+    INSERT INTO access_permissions (subject_type, subject_id, resource_type, resource_key, access)
+    VALUES ('user', ?, 'module', ?, ?)
+    ON CONFLICT(subject_type, subject_id, resource_type, resource_key)
+    DO UPDATE SET access = excluded.access
+  `);
+  permission.run(String(memberId), 'calendar', 'none');
+  permission.run(String(memberId), 'tasks', 'read');
+  try {
+    const collections = store.getCollections(memberId);
+    assert.ok(collections.every((info) => info.component === 'VTODO' && info.readOnly));
+    assert.equal(store.permissionsForPath(memberId, principal, `/${principal}/tasks/`), 'r');
+    assert.equal(store.permissionsForPath(memberId, principal, `/${principal}/${owned.info.href}/`), 'r');
+    assert.throws(() => store.listObjects(memberId, calendarKey()), (error) => error.status === 404);
+    for (const key of ['tasks:local', owned.info.key]) {
+      assert.throws(() => store.writeObject(memberId, key, todoIcs({ uid: 'module-denied@test' }), {
+        href: 'module-denied.ics', ifNoneMatch: '*',
+      }), (error) => error.status === 403);
+    }
+    assert.throws(() => store.createCollection(memberId, principal, `/${principal}/denied-calendar`),
+      (error) => error.status === 403);
+    assert.throws(() => store.deleteCollection(memberId, owned.info.key), (error) => error.status === 403);
+    assert.equal(store.listCollectionMetadata(memberId).find((row) => row.href === owned.info.href).can_manage, false);
+  } finally {
+    database.prepare(`DELETE FROM access_permissions
+      WHERE subject_type = 'user' AND subject_id = ? AND resource_type = 'module'
+        AND resource_key IN ('calendar', 'tasks')`).run(String(memberId));
+    store.deleteCollection(memberId, owned.info.key);
+  }
+});
+
 test('client profile detection accepts native Apple headers without changing authorization semantics', () => {
   assert.equal(auth.detectCaldavClientProfile('CalendarAgent/1.0'), 'apple');
   assert.equal(auth.detectCaldavClientProfile('unknown/1.0', { 'x-client-name': 'Tasks.org' }), 'tasks-org');
@@ -1958,6 +2034,48 @@ test('deleting a server object removes its local task/event and records sync sta
   );
   const after = store.syncObjects(userId, calendarKey(), before);
   assert.ok(after.hrefs.includes(object.href));
+});
+
+test('incremental sync isolates private hrefs and reports visibility removals', () => {
+  const before = store.syncObjects(memberId, calendarKey(), '').token;
+  const privateObject = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'sync-private-isolation@test', summary: 'Private sync object',
+  }), { href: 'private-sync-name.ics', ifNoneMatch: '*' });
+  database.prepare("UPDATE calendar_events SET visibility = 'private' WHERE id = ?")
+    .run(privateObject.object.entity_id);
+  const hiddenDelta = store.syncObjects(memberId, calendarKey(), before);
+  assert.equal(hiddenDelta.hrefs.includes(privateObject.object.href), false);
+
+  const shared = store.writeObject(userId, calendarKey(), eventIcs({
+    uid: 'sync-visibility-removal@test', summary: 'Initially shared',
+  }), { href: 'shared-then-private.ics', ifNoneMatch: '*' });
+  const visible = store.syncObjects(memberId, calendarKey(), '');
+  assert.ok(visible.hrefs.includes(shared.object.href));
+  database.prepare("UPDATE calendar_events SET visibility = 'private' WHERE id = ?")
+    .run(shared.object.entity_id);
+  const removed = store.syncObjects(memberId, calendarKey(), visible.token);
+  assert.ok(removed.hrefs.includes(shared.object.href));
+  assert.throws(
+    () => store.getObject(memberId, calendarKey(), shared.object.href),
+    (error) => error.status === 404,
+  );
+  assert.throws(
+    () => store.syncObjects(userId, calendarKey(), removed.token),
+    (error) => error.code === 'caldav_sync_token_invalid',
+  );
+  assert.throws(
+    () => store.syncObjects(memberId, calendarKey(), 'invalid-token'),
+    (error) => error.code === 'caldav_sync_token_invalid',
+  );
+});
+
+test('If-Match wildcard must not recreate a deleted object', () => {
+  assert.throws(
+    () => store.writeObject(userId, 'tasks:local', todoIcs({ uid: 'missing-if-match@test' }), {
+      href: 'missing-if-match.ics', ifMatch: '*',
+    }),
+    (error) => error.status === 412,
+  );
 });
 
 test('sync refresh journals application-level collection moves and task archives', () => {

@@ -170,14 +170,16 @@
   进程仍是 SQLite 的唯一所有者；Radicale 只能通过回环地址和每次进程启动生成的内部密钥
   访问 Node 存储适配器。默认关闭，必须启用 `caldav_server_settings` 后才接受客户端连接。
 - 管理员从设置页的“原生 CalDAV 服务端”开关即时启停服务；设置持久保存在数据库，应用重启
-  后继续生效，无需部署环境变量。页面显示客户端地址并支持创建/撤销当前账户的应用凭据，
-  新密码仅显示一次；普通成员可以管理自己的凭据和授权集合，但不能修改全局服务开关。
+  后继续生效，无需部署环境变量。页面显示客户端地址和当前账户用户名；客户端默认直接
+  使用现有 Yuvomi 用户名和登录密码。普通成员可以管理授权集合，但不能修改全局服务开关。
 - 日历集合来自本地日历，提醒事项集合提供 Yuvomi 本地任务；可见性继续使用现有
   `personReader`/`readerVisibleWhere`/`taskVisibleWhere`，不能用“登录即全家可见”替代行权限。
   外部 Google/Outlook/其他 CalDAV 订阅不被偷偷改成可写本地集合。
-- 客户端使用独立的 CalDAV app password，不接受浏览器密码、主 API token 或把 DAV 请求放进
-  `/api/v1`。凭据可撤销，明文只在创建响应返回一次；服务端只记录经过规范化的客户端 profile，
-  不记录 Authorization 或密码。
+- CalDAV Basic 认证复用现有用户密码哈希及账户登录资格，不新建用户名或重复保存密码。
+  账户改密、停用和服务关闭会在后续请求中生效；先前已签发的独立应用凭据仅作为旧客户端
+  兼容保留。DAV 请求仍走 `/dav/`，不接受主 API token；不记录 Authorization 或密码。
+- DAV 同时执行现有 calendar/tasks 模块权限和集合/条目权限；集合写授权不得绕过模块只读
+  或禁用，分账访客及展示设备不得进入。公网须使用 HTTPS，Basic 认证不执行网页二次验证。
 - VEVENT/VTODO 的 PUT 先经过 Radicale 的 RFC 校验，再由 Node 解析并更新本地模型。服务端
   保存完整原始 ICS，只用 `patchICSEvent`/`patchICSTodo` 替换 Yuvomi 管理的字段，保留参加者、
   扩展属性、未知提醒和供应商字段。VEVENT 的系列主项与 `RECURRENCE-ID` 例外作为一个

@@ -130,32 +130,6 @@ async function loadServiceState(section) {
   }
 }
 
-async function loadCredentials(section, user) {
-  const list = section.querySelector('#native-caldav-credentials');
-  try {
-    const { data } = await api.get('/caldav-server/credentials');
-    list.replaceChildren();
-    for (const credential of data.filter((row) => Number(row.user_id) === Number(user?.id)
-      && !row.revoked_at && (!row.expires_at || row.expires_at > new Date().toISOString()))) {
-      const item = document.createElement('li');
-      item.className = 'settings-member';
-      item.insertAdjacentHTML('beforeend', `
-        <div class="settings-member__info">
-          <span class="settings-member__name">${esc(credential.name)}</span>
-          <span class="settings-member__meta">${esc(credential.username)}</span>
-        </div>
-        <button type="button" class="btn btn--danger-outline" data-revoke-caldav="${credential.id}">${esc(t('settings.nativeCaldav.revoke'))}</button>
-      `);
-      list.appendChild(item);
-    }
-  } catch (error) {
-    list.replaceChildren(createRetryState({
-      message: loadErrorSentence(error) ?? t('settings.nativeCaldav.loadFailed'),
-      onRetry: () => loadCredentials(section, user),
-    }));
-  }
-}
-
 function buildSection(user) {
   const section = document.createElement('section');
   section.className = 'settings-section';
@@ -170,92 +144,20 @@ function buildSection(user) {
         stacked: true,
         control: `<input class="form-input" id="native-caldav-address" readonly value="${esc(new URL('/dav/', window.location.origin).href)}">`,
       })}
+      ${settingRowHtml({
+        label: t('settings.nativeCaldav.username'), labelFor: 'native-caldav-username', stacked: true,
+        control: `<input class="form-input" id="native-caldav-username" readonly value="${esc(user?.username || '')}" autocomplete="off">`,
+      })}
     </div>
-    <h3 class="settings-card__title">${esc(t('settings.nativeCaldav.credentials'))}</h3>
     <p class="form-hint">${esc(t('settings.nativeCaldav.credentialsHint'))}</p>
-    <form id="native-caldav-create">
-      <div class="row-carrier settings-group">
-        ${settingRowHtml({
-          label: t('settings.nativeCaldav.clientName'),
-          labelFor: 'native-caldav-client-name',
-          stacked: true,
-          control: '<input class="form-input" id="native-caldav-client-name" name="name" maxlength="80">',
-        })}
-      </div>
-      <div class="settings-form-actions">
-        <button type="submit" class="btn btn--primary">${esc(t('settings.nativeCaldav.create'))}</button>
-      </div>
-      <p class="form-hint" id="native-caldav-create-error" role="alert" hidden></p>
-    </form>
-    <div id="native-caldav-new-credential" hidden>
-      <p class="form-hint">${esc(t('settings.nativeCaldav.passwordOnce'))}</p>
-      <div class="row-carrier settings-group">
-        ${settingRowHtml({
-          label: t('settings.nativeCaldav.username'), labelFor: 'native-caldav-username', stacked: true,
-          control: '<input class="form-input" id="native-caldav-username" readonly autocomplete="off">',
-        })}
-        ${settingRowHtml({
-          label: t('settings.nativeCaldav.password'), labelFor: 'native-caldav-password', stacked: true,
-          control: '<input class="form-input" id="native-caldav-password" readonly autocomplete="off">',
-        })}
-      </div>
-      <div class="settings-form-actions">
-        <button type="button" class="btn btn--secondary" id="native-caldav-hide-password">${esc(t('common.close'))}</button>
-      </div>
-    </div>
-    <ul id="native-caldav-credentials" class="settings-member-list"></ul>
     <h3 class="settings-card__title">${esc(t('settings.nativeCaldav.collections'))}</h3>
     <div id="native-caldav-collections" class="settings-sync-accounts"></div>
   `);
   return section;
 }
 
-function bindEvents(section, user) {
-  const form = section.querySelector('#native-caldav-create');
-  const generated = section.querySelector('#native-caldav-new-credential');
-  const clearPassword = () => {
-    generated.hidden = true;
-    generated.querySelectorAll('input').forEach((input) => { input.value = ''; });
-  };
-  section.querySelector('#native-caldav-hide-password').addEventListener('click', clearPassword);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const button = form.querySelector('button[type="submit"]');
-    const errorBox = section.querySelector('#native-caldav-create-error');
-    button.disabled = true;
-    errorBox.hidden = true;
-    clearPassword();
-    try {
-      const name = form.elements.namedItem('name').value.trim();
-      const { data } = await api.post('/caldav-server/credentials', { name });
-      section.querySelector('#native-caldav-username').value = data.username;
-      section.querySelector('#native-caldav-password').value = data.password;
-      generated.hidden = false;
-      await loadCredentials(section, user);
-    } catch (error) {
-      errorBox.textContent = errorSentence(error);
-      errorBox.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
-  });
+function bindEvents(section) {
   section.addEventListener('click', async (event) => {
-    const revoke = event.target.closest('[data-revoke-caldav]');
-    if (revoke) {
-      if (!await confirmModal(t('settings.nativeCaldav.revoke'), {
-        danger: true, detail: t('settings.nativeCaldav.revokeHint'),
-      })) return;
-      revoke.disabled = true;
-      try {
-        await api.delete(`/caldav-server/credentials/${encodeURIComponent(revoke.dataset.revokeCaldav)}`);
-        clearPassword();
-        await loadCredentials(section, user);
-      } catch (error) {
-        showToast(errorSentence(error), 'danger');
-        revoke.disabled = false;
-      }
-      return;
-    }
     const card = event.target.closest('[data-collection-href]');
     if (!card) return;
     const href = card.dataset.collectionHref;
@@ -300,6 +202,6 @@ function bindEvents(section, user) {
 export async function render(container, { user } = {}) {
   const section = buildSection(user);
   container.replaceChildren(section);
-  bindEvents(section, user);
-  await Promise.all([loadServiceState(section), loadCredentials(section, user), loadCollections(section)]);
+  bindEvents(section);
+  await Promise.all([loadServiceState(section), loadCollections(section)]);
 }

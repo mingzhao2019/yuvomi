@@ -2,7 +2,7 @@
  * Lifecycle manager for the embedded Radicale process.
  *
  * Radicale is deliberately kept on loopback.  The public HTTP server performs
- * app-password authentication and forwards only a verified Yuvomi principal;
+ * account-password authentication and forwards only a verified Yuvomi principal;
  * the random per-process secret protects the Node storage adapter as a second
  * boundary.
  */
@@ -29,6 +29,28 @@ let internalSecret = process.env.YUVOMI_CALDAV_INTERNAL_SECRET || null;
 let workingDir = null;
 let internalHttpPort = Number(process.env.PORT) || 3000;
 let lifecycle = Promise.resolve();
+let stopping = false;
+let restartTimer = null;
+let restartAttempts = 0;
+const MAX_RESTART_ATTEMPTS = 5;
+
+function scheduleRestart() {
+  if (stopping || restartTimer || !enabledByConfiguration()) return;
+  if (restartAttempts >= MAX_RESTART_ATTEMPTS) {
+    log.error('CalDAV worker repeatedly exited; restart it from settings after checking the runtime.');
+    return;
+  }
+  const delay = 1_000 * (2 ** restartAttempts++);
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    if (stopping || !enabledByConfiguration()) return;
+    serializeLifecycle(startRadicaleProcess).catch((error) => {
+      log.error('CalDAV worker restart failed:', error.message);
+      scheduleRestart();
+    });
+  }, delay);
+  restartTimer.unref();
+}
 
 function serializeLifecycle(operation) {
   const result = lifecycle.then(operation);
@@ -123,6 +145,10 @@ function configText(port) {
 
 export function startRadicale({ internalPort = internalHttpPort } = {}) {
   internalHttpPort = internalPort;
+  stopping = false;
+  clearTimeout(restartTimer);
+  restartTimer = null;
+  restartAttempts = 0;
   return serializeLifecycle(startRadicaleProcess);
 }
 
@@ -157,12 +183,18 @@ async function startRadicaleProcess() {
     const message = String(chunk).trim();
     if (message) log.warn(`Radicale: ${message}`);
   });
+  const startedAt = Date.now();
   spawned.once('exit', (code, signal) => {
     if (child === spawned) {
+      const wasReady = ready;
       child = null;
       target = null;
       ready = false;
       log.warn(`Radicale exited (code=${code ?? 'none'}, signal=${signal ?? 'none'}).`);
+      if (wasReady) {
+        if (Date.now() - startedAt >= 60_000) restartAttempts = 0;
+        scheduleRestart();
+      }
     }
   });
   try {
@@ -177,6 +209,9 @@ async function startRadicaleProcess() {
 }
 
 export function stopRadicale(deadline = Date.now() + 5_000) {
+  stopping = true;
+  clearTimeout(restartTimer);
+  restartTimer = null;
   return serializeLifecycle(() => stopRadicaleProcess(deadline));
 }
 

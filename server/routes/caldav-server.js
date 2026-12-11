@@ -6,6 +6,10 @@
 
 import express from 'express';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import rateLimit from 'express-rate-limit';
+import { HttpError } from '../utils/http-error.js';
+import { canSignIn, isSplitExpenseGuest } from '../auth/users-shared.ts';
 import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
 import { authenticateCaldavRequest } from '../services/caldav-server-auth.js';
 import { caldavClientProfileContext } from '../services/caldav-client-profiles.js';
@@ -18,9 +22,13 @@ const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
+const activeMutations = new Map();
 
 function errorResponse(res, error) {
   const status = Number.isInteger(error?.status) ? error.status : 500;
+  // Preserve a storage refusal across Radicale's exception translation. In
+  // particular, a concurrent edit must remain HTTP 412 at the public endpoint.
+  if (res.locals?.caldavMutation) res.locals.caldavMutation.error = error;
   const body = {
     error: status >= 500 ? 'CalDAV server error.' : (error?.message || 'CalDAV request rejected.'),
     code: status,
@@ -128,7 +136,16 @@ function rewriteDavXmlHrefsForBackend(req, body) {
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > store.MAX_ICS_BYTES) {
+        chunks.length = 0;
+        reject(new HttpError(413, 'The CalDAV request body is too large.', { reason: 'caldav_body_too_large' }));
+        return;
+      }
+      chunks.push(Buffer.from(chunk));
+    });
     req.once('end', () => resolve(Buffer.concat(chunks)));
     req.once('error', reject);
     req.once('aborted', () => reject(new Error('CalDAV client aborted the request.')));
@@ -183,6 +200,8 @@ async function publicDavProxy(req, res) {
   headers['x-remote-user'] = auth.principal;
   headers['x-yuvomi-client-profile'] = auth.profile;
   headers['x-yuvomi-client-profile-version'] = String(auth.profileVersion);
+  const requestId = randomUUID();
+  headers['x-yuvomi-request-id'] = requestId;
   const contentType = String(req.headers['content-type'] || '');
   const rewritesRequestBody = /xml/i.test(contentType)
     && ['ACL', 'MKCALENDAR', 'PROPFIND', 'PROPPATCH', 'REPORT'].includes(String(req.method || '').toUpperCase());
@@ -193,6 +212,13 @@ async function publicDavProxy(req, res) {
     headers['content-length'] = String(requestBody.length);
   }
 
+  const mutation = ['PUT', 'DELETE', 'MOVE', 'MKCALENDAR', 'PROPPATCH', 'ACL'].includes(req.method)
+    ? { error: null }
+    : null;
+  if (mutation) {
+    activeMutations.set(requestId, mutation);
+    res.once('close', () => activeMutations.delete(requestId));
+  }
   const upstream = http.request({
     host: '127.0.0.1',
     port: target.port,
@@ -200,6 +226,17 @@ async function publicDavProxy(req, res) {
     path: req.url,
     headers,
   }, (response) => {
+    const failResponse = () => {
+      if (res.writableEnded || res.destroyed) return;
+      if (!res.headersSent) return res.status(502).json({ error: 'CalDAV backend response interrupted.', code: 502 });
+      res.destroy();
+    };
+    response.once('error', failResponse);
+    response.once('aborted', failResponse);
+    if (mutation?.error) {
+      response.resume();
+      return errorResponse(res, mutation.error);
+    }
     const contentType = String(response.headers['content-type'] || '');
     if (!/xml/i.test(contentType)) {
       res.status(response.statusCode || 502);
@@ -220,6 +257,7 @@ async function publicDavProxy(req, res) {
     if (!res.headersSent) return res.status(502).json({ error: 'CalDAV backend unavailable.', code: 502, reason: error.code || 'caldav_proxy_error' });
     res.destroy(error);
   });
+  upstream.setTimeout(60_000, () => upstream.destroy(new Error('CalDAV backend timed out.')));
   req.once('aborted', () => upstream.destroy());
   if (requestBody !== undefined) upstream.end(requestBody);
   else req.pipe(upstream);
@@ -233,6 +271,16 @@ caldavWellKnownRouter.get('/', (_req, res) => res.redirect(301, '/dav/'));
 // Express stack easier to audit, this prevents a root-mounted router from
 // looking like a database-free global middleware during restore gating.
 const caldavDavRouter = express.Router();
+caldavDavRouter.use(rateLimit({
+  windowMs: Number.parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 60_000,
+  max: Number.parseInt(process.env.RATE_LIMIT_MAX_ATTEMPTS, 10) || 20,
+  skip: (req) => !req.headers.authorization,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many CalDAV sign-in attempts. Please wait.', code: 429, reason: 'caldav_auth_rate_limited' },
+}));
 caldavDavRouter.use(publicDavProxy);
 
 function internalRequest(req, res, next) {
@@ -240,6 +288,9 @@ function internalRequest(req, res, next) {
   const secret = req.headers['x-yuvomi-caldav-internal'];
   const expected = getInternalSecret();
   if (!secret || !expected || secret !== expected) return res.status(404).end();
+  if (['PUT', 'POST', 'DELETE'].includes(req.method)) {
+    res.locals.caldavMutation = activeMutations.get(req.headers['x-yuvomi-request-id']);
+  }
   // Radicale calls the health probe before it has a user-bound collection
   // context.  The random loopback secret and socket check are sufficient for
   // this non-data endpoint; all other adapter methods still require a
@@ -251,7 +302,9 @@ function internalRequest(req, res, next) {
   const active = db.get().prepare(
     `SELECT 1 FROM users u WHERE u.id = ? AND ${activeAccountSql('u')}`
   ).get(userId);
-  if (!active) return res.status(401).json({ error: 'Invalid CalDAV principal.', code: 401 });
+  if (!active || !canSignIn(db.get(), userId) || isSplitExpenseGuest(userId, db.get())) {
+    return res.status(401).json({ error: 'Invalid CalDAV principal.', code: 401 });
+  }
   req.caldavInternalUserId = userId;
   req.caldavInternalPrincipal = principal;
   req.caldavInternalProfileContext = caldavClientProfileContext(

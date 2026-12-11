@@ -506,7 +506,7 @@ export const SETTINGS_SECTIONS = freezeEntries([
     scope: 'mine',
     labelKey: 'settings.nativeCaldav.title',
     descriptionKey: 'settings.nativeCaldav.description',
-    options: ['settings.nativeCaldav.enable', 'settings.nativeCaldav.credentials', 'settings.nativeCaldav.collections'],
+    options: ['settings.nativeCaldav.enable', 'settings.nativeCaldav.username', 'settings.nativeCaldav.collections'],
     adminOnly: false,
     loader: () => import('/settings/pages/native-caldav.js'),
   },

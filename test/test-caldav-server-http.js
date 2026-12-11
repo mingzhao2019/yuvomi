@@ -272,18 +272,14 @@ if (!python) {
   }
 
   before(async () => {
+    username = 'caldav-http-smoke';
+    password = 'caldav-http-smoke-password';
     const user = database.prepare(`
       INSERT INTO users (username, display_name, password_hash, role)
-      VALUES ('caldav-http-smoke', 'CalDAV HTTP Smoke', 'unused', 'admin')
-    `).run();
+      VALUES (?, 'CalDAV HTTP Smoke', ?, 'admin')
+    `).run(username, await hashPassword(password));
     userId = Number(user.lastInsertRowid);
     calendarId = Number(ensureDefaultCalendar(database).id);
-    username = 'caldav-http-smoke-client';
-    password = 'caldav-http-smoke-password';
-    database.prepare(`
-      INSERT INTO caldav_server_credentials (user_id, username, name, password_hash)
-      VALUES (?, ?, 'HTTP smoke client', ?)
-    `).run(userId, username, await hashPassword(password));
     authHeader = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 
     const app = express();
