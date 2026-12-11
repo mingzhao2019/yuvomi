@@ -793,7 +793,8 @@
     "test:mutate": "node --test test/test-mutate.js",
     "test:meals-type-names": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-type-names.js",
     "test:tasks-creator": "node --test test/test-tasks-creator.js",
-    "test:meals-page": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-page.js"
+    "test:meals-page": "node --loader ./test/test-browser-loader.mjs --test test/test-meals-page.js",
+    "test:waste-page": "node --loader ./test/test-browser-loader.mjs --test test/test-waste-page.js"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.0.3",
