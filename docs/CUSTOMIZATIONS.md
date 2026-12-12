@@ -1,6 +1,6 @@
 # custom 分支定制边界
 
-最后核对：2026-12-08（本次上游 v2.99.0 选择性同步完成；构建和受影响的 CalDAV/dashboard 聚焦检查已记录在 UPSTREAM-SYNC.md，完整 npm test 受本机 Node 22 缺少 crypto.argon2 阻断）。本文根据定制分支的开发记录、提交历史
+最后核对：2026-12-12（上游 v2.99.0 的 42 个提交已选择性同步；任务、Housekeeping、订阅 typed-folder 回归和源审计已记录在 UPSTREAM-SYNC.md）。本文根据定制分支的开发记录、提交历史
 和当前代码整理，目的是上游同步时防止把定制功能当成普通文件差异而覆盖掉。
 
 ## 分支和版本约定
@@ -20,6 +20,9 @@
 
 ### 任务列表
 
+- 任务页现在以 `public/pages/tasks/index.ts` 为唯一入口，目录内的 typed modules 是实现边界；旧的
+  `public/pages/tasks.js` 已移除。同步时必须在目录内保留任务列表导航/排序、搜索深链、Microsoft/CalDAV
+  目标、绝对提醒墙上时间以及共享任务详情行为，不能把这些定制语义留在旧文件或折回上游单文件版本。
 - 任务列表是持久化的一等对象，层级是“全部 → 来源 → 具体列表”；只有一个全局“全部”，
   不要为每个来源再造一个“全部”。选择来源后可以重置为该来源的所有任务。
 - 本地、CalDAV、Microsoft To Do 等来源保留各自的列表身份；列表的启用选择、来源/列表
@@ -253,7 +256,8 @@
 上游同步时至少逐项检查下列路径的语义，不得整文件替换：
 
 - `server/routes/tasks.js`、任务列表相关服务、`server/services/microsoft-todo.js`、
-  `public/pages/tasks.js`、`public/styles/tasks.css`；
+  `public/pages/tasks/`、`public/styles/tasks.css`；
+- `public/pages/subscriptions/`、预算订阅路由和 `public/styles/subscriptions.css`；
 - `server/routes/calendar/`、`server/services/outlook-calendar.js`、ICS 订阅服务、
   `public/pages/calendar.js`、`public/utils/event-color.js`、日历样式；
 - `server/routes/notifications.js`、通知服务/provider、通知设置页、模板文档和所有

@@ -22,75 +22,94 @@ than the seven-day retention window are removed during documentation cleanup.
 
 ## Current repository state
 
-Last verified: **2026-12-08 UTC**. Local `main` is fast-forwarded to
-`upstream/main` at `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` (v2.99.0). The
+Last verified: **2026-12-12 UTC**. Local `main` and `upstream/main` are both
+fast-forwarded to `6a40b4268934231d57ea9457af802859326d3ef6` (v2.99.0). The
 selective integration started from local `custom` at
-`3cb36036927abf4df7eb7f8e5bcbba6debc37bfa0`, using the dated branch
-`custom-upstream-selective-2026-12-08`; all 15 commits after the previous
-upstream baseline were reviewed and adopted.
+`1c9d03978` on the temporary branch
+`custom-upstream-selective-2026-12-12`. The temporary branch reviewed all 42
+upstream commits after the documented baseline and is ready for a fast-forward
+back into `custom`; no remote write or image publication was performed.
 
 | Reference | Commit | Meaning |
 | --- | --- | --- |
-| `main`, `upstream/main` | `6ef380f58c369aeaa6df5576ca4eabe1af6065fc` | Local upstream-compatible baseline matches the current upstream tip (v2.99.0). |
-| `custom` | current branch tip | Product branch after the validated selective integration; no remote push was performed. |
-| `origin/main`, `origin/custom` | unchanged by this run | No remote write or image publication was authorized. |
-| temporary integration | removed after fast-forward | Used only to review and validate the 15 upstream commits. |
+| `main`, `upstream/main` | `6a40b4268934231d57ea9457af802859326d3ef6` | Local upstream-compatible baseline matches the current upstream tip (v2.99.0). |
+| `custom` | `1c9d03978` before this run | Product branch from which the selective integration was created. |
+| temporary integration | `dc62f5da9` before documentation changes | Validated selective result; it will be fast-forwarded into `custom` and then removed. |
+| `origin/main`, `origin/custom` | unchanged by this run | No remote write, force-push, deployment, or image publication was authorized. |
 
-The integration includes every upstream commit after
-`3f55a14eb8f353312af24e8fcad1bc780543a806` through
-`6ef380f58c369aeaa6df5576ca4eabe1af6065fc`:
+The 42-commit audit was performed oldest first. Unless a manual decision is
+called out below, the upstream change was adopted by a focused cherry-pick.
 
-- `aef7949` Docker Node.js 24.23.0; `cae89ee` RSD currency.
-- `df1f23a`, `c3ebd04`, `69e487a`, and `cf31ca4` CalDAV connection
-  injection across sync, reminders, VTODO outbound, and iCloud/outbound
-  services.
-- `a6deac3`, `51e6fb3`, `4f80fd4`, and `00c1d51` health typing,
-  dialog/CSS cleanup, behavior tests, and the frozen-clock test.
-- `5305e44` v2.99.0 release metadata.
-- `8109edd`, `9469c99`, and `5be4a96` dashboard lit-html sinks,
-  tile templates, and remaining views.
-- `6ef380f` extends the fasting browser CI job to 30 minutes.
+1. `260d29041` router dialog back wait — already present as equivalent custom `f4ca4e53`; skipped.
+2. `0d81239d1` health page frame/navigation — equivalent custom `5c25bb72`; skipped.
+3. `4b744bdd7` health cycle views — equivalent custom `e12512fb`; skipped.
+4. `8fea58485` health overview/vitals/activity/fasting — equivalent custom `2156c46`; skipped.
+5. `682051513` health labs/meds/nutrition/prevention — equivalent custom `955d3d19`; skipped.
+6. `e13db960f` health day-log/lab/med dialogs — equivalent custom `ee6020f`; skipped.
+7. `b8138fd5d` health last dialogs/helpers — equivalent custom `cd2320c`; skipped.
+8. `21e87e93c` tasks golden master — equivalent custom `2b7dba03`; skipped.
+9. `41dd9188c` CalDAV unreadable VTODO deletion — manually ported as `c96be7d36`; adopted with pending queue reads failing closed.
+10. `54d634f65` documents golden master — adopted as `73af1e459`.
+11. `6f152a2d8` documents typed folder — adopted as `10150217f`, preserving the custom blank-only change.
+12. `b2dff7cad` documents CSS pages layer — adopted as `3d69699fe`.
+13. `a575f924d` documents parked dialog — adopted as `aad808cfb`.
+14. `e52ed5fec` documents list/grid/filter tests — adopted as `5d2f660f7`.
+15. `72799f13b` documents dialogs/viewer tests — adopted as `c6611b1c2`.
+16. `afff481be` documents shell/views lit-html — adopted as `fb7859a16`.
+17. `8f7b47f78` split-expenses golden master — adopted as `5f1103131`.
+18. `f2c042c52` shared mutation runner — adopted as `f5e812471`.
+19. `d153fa11b` meals golden master — adopted as `0beb34660`.
+20. `d50c682db` document poster wait — adopted as `0d1624baa`.
+21. `3ffdcdc21` mutation runner server build — adopted as `38667979e`.
+22. `09f117949` computed-style page golden — adopted as `e1841ebb5`.
+23. `296ee2d06` one golden file per page — adopted as `5583e53b3`.
+24. `d39a6715d` meal type names as text — adopted as `efb612b12`.
+25. `7ad264061` waste golden master — adopted as `43d6740ca`.
+26. `12a12f43d` documents dialogs/viewer lit-html — adopted as `029d67d16`.
+27. `81ad77e31` housekeeping golden master — adopted as `7e31947fd`.
+28. `a28f4a508` split-expenses typed folder — adopted as `16a952fdc`; text-reader inventory was manually unioned.
+29. `be0e7b502` subscriptions golden master — adopted as `9eec466ce`.
+30. `576c47003` task creator — manually ported as `3ad553cac`, preserving task-list/reminder/provider fields and the custom settings-registry contract; the OpenAPI fingerprint was regenerated after validation.
+31. `fbad04560` meals typed folder — adopted as `ba66b993b`; the new folder paths and local member-order guard were retained.
+32. `2fb7b7946` user-deactivation test registration — adopted as `065cc9ec8`.
+33. `c3ccd8aa0` waste typed folder — adopted as `cd1147032`; custom modal-context behavior was ported into the new dialog modules.
+34. `989907b3f` split behavior tests — adopted as `5027ebc9e`.
+35. `90a26e134` meals behavior tests — adopted as `750dc6663`.
+36. `5c2399087` waste behavior tests — adopted as `3578ce193`.
+37. `1c9b51254` housekeeping typed folder — adopted as `95ccc7b3f`; the control-dialect and text-reader references were manually unioned.
+38. `7c05596ac` inventory golden master — adopted as `ca24baa02`.
+39. `78dc7ad9c` tasks typed folder — manually ported as `df9f6147d`, and the old `tasks.js` was removed only after moving task-list navigation/order, Microsoft/CalDAV targets, absolute reminders, search/deep-link behavior, shared task-detail behavior, and selection reconciliation into the typed modules; task tests and source-audit hooks were updated to the folder entry.
+40. `8b5de7acf` housekeeping behavior tests — adopted as `73788656c`; the `package.json` conflict kept the custom full test chain and added `test:housekeeping-page`.
+41. `403c29a32` subscriptions typed folder — manually completed as `348cd2d88`, and the old `subscriptions.js` was removed; the typed folder became the entry point, and the custom string-input compatibility for category/payment labels was retained in `common.ts`.
+42. `6a40b4268` tasks CSS stage C — manually completed as `dc62f5da9`; the CSS moved to `@layer pages`, the task-list/search/reminder markup and semantics stayed intact, and the `task-save.ts` and `index.ts` conflicts were explicitly unioned.
 
-Conflict repairs retain the custom task-list identities, Microsoft To Do
-semantics, Outlook/ICS and Google/CalDAV provider contracts, household
-timezone/reminder rules, CalDAV upload gating, notification ownership,
-inventory/assets, lunar dashboard display, completed-event indicators, and
-device/layout behavior. The dashboard migration also converts the custom
-asset summary to the new template API rather than dropping it. No migration
-was added or rewritten.
-
-The append-only migration history remains authoritative: custom migration 0286
-(`external_rrule`) is retained, while the Paperless schema was appended as
-0304 after the existing custom migrations. The sync also centralizes the
-Microsoft Windows-to-IANA timezone vocabulary, accepts both upstream and
-custom calendar-source color precedence in the lint guard, retains the custom
-auth user-id guard, and keeps the shared open-task predicate on the pending
-reminder route.
+Conflict and preservation review covered task lists and source/list identity, Microsoft To Do and
+CalDAV VTODO targets, Outlook/ICS/Google calendar contracts, reminder wall-time conversion,
+notification ownership, inventory/assets and dashboard widgets, permissions/visibility, and
+desktop/mobile layout. The typed-folder moves for documents, meals, waste, housekeeping,
+tasks, and subscriptions were treated as path migrations; no old page was deleted until its
+custom behavior had a destination. The sync-only delta contains no `server/migrations/` file
+and no `package-lock.json` change.
 
 Validation completed on the integration branch:
 
-- `git diff --check` and the conflict-marker scan passed.
-- `npm run build` passed after the dashboard template merges.
-- Focused CalDAV tests passed: VTODO outbound 111/111, CalDAV outbound
-  116/116, and scheduler connection 37/37.
-- `npm run test:dashboard-clarity` passed 1/1. The dashboard week suite
-  completed its 19 assertions before the existing asynchronous
-  `TASK_REAL_STATUSES is not defined` guard fired; the related today,
-  calendar-selection, and event-limit suites are blocked by the same existing
-  guard.
-- The explicitly requested `npm test` was run. Its pretest stopped at
-  `test:caldav-server`: 41/42 passed, with the sole failure
-  `crypto.argon2 is not a function` under the installed Node.js
-  v22.23.2. The project requires Node.js `^24.12.0 || >=26.0.0`; no runtime
-  installation was performed.
+- `npx tsc --noEmit --pretty false --incremental false` passed after the final conflict repairs.
+- Tasks source tests passed 3/3; Housekeeping page/UI/edit-visit tests passed 3/3.
+- Subscription account/error tests passed 60/60 with local-listener permission enabled; the
+  manager-endzone browser test passed separately.
+- `test-page-folders` passed 6/6 and `test-text-reader-inventory` passed 28/28 with the
+  required child-process permission.
+- The complete frontend source audit passed 566/566; its stale duplicate meals assertion was
+  updated to the typed page's direct shell-module guard before the final run.
+- OpenAPI fingerprint was regenerated from the deliberate task-creator/CalDAV contract and
+  then passed the normal 3-test suite (the regeneration run skips only the equality assertion
+  by design).
+- `git diff --check` and the conflict-marker check passed. The full `npm test` suite was
+  not run; this was a focused upstream synchronization.
 
-Version metadata is consistent at v2.99.0 in `package.json`,
-`package-lock.json`, and `CHANGELOG.md`. No migration was added or
-rewritten.
-Product-specific behavior remains authoritative on `custom`; the full list is
-maintained in [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md).
+The final local operation is a fast-forward of `custom` to the validated temporary branch,
+followed by deletion of the temporary branch. No push or deployment is part of this run.
 
-## Image publication and verification
 
 No Git push, deployment, permission change, or image publication was performed
 in this synchronization. The remote state is therefore unchanged.

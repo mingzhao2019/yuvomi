@@ -1872,7 +1872,9 @@ test('#936: a linked recipe has an actionable deep link from the meal card', () 
   // und weil der interne Knopf dem externen vorgeht, naehme er den noch mit.
   assert.match(meals, /meal\.recipe_id && recipesReachable\(\)/,
     'der interne Knopf haengt nicht an der Erreichbarkeit des Rezeptmoduls');
-  assert.match(meals, /isModuleDisabled\?\.\('recipes'\)/);
+  // The typed meals page imports the shell module directly rather than reading the legacy global.
+  assert.match(meals, /import \{ isModuleDisabled \} from '\/shell\/modules\.ts';/);
+  assert.match(meals, /!isModuleDisabled\('recipes'\)/);
 
   // Und der Deep-Link muss an einem stehengebliebenen Filter vorbeikommen:
   // `state` ueberlebt den Seitenwechsel, und ein Rezept, das die letzte Suche
