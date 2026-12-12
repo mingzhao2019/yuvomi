@@ -44,6 +44,7 @@ const { deleteAccount } = await import('../server/services/caldav-sync.js');
 const { parseVTODO } = await import('../server/services/ics-parser.js');
 const { loadTags, loadItemTags, setTags, tagsKey } = await import('../server/utils/task-tags.js');
 const { MAX_OUTBOUND_ATTEMPTS } = await import('../server/services/calendar-outbound.js');
+const { withTableGone } = await import('./helpers/forced-db-error.js');
 
 db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('admin','Admin','x','admin')").run();
 
@@ -1162,6 +1163,53 @@ test('pendingUpdateUids meldet genau die wartenden Bearbeitungen', () => {
   assert.strictEqual(pendingUpdateUids(db, accountId, 'tasks').size, 0);
   db.prepare('UPDATE tasks SET outbound_dirty = 1 WHERE id = ?').run(task.id);
   assert.deepStrictEqual([...pendingUpdateUids(db, accountId, 'tasks')], ['todo-1@test']);
+});
+
+test('pending deletion/update reads fail closed instead of pretending there is no work', async () => {
+  const accountId = reset();
+  await withTableGone(db, 'caldav_todo_pending_deletions', async () => {
+    assert.throws(
+      () => pendingDeletionUids(db, accountId, 'tasks'),
+      /no such table: caldav_todo_pending_deletions/,
+    );
+  });
+  await withTableGone(db, 'tasks', async () => {
+    assert.throws(() => pendingUpdateUids(db, accountId, 'tasks'), /no such table: tasks/);
+  });
+});
+
+test('an unreadable pending-deletion table stops the account before inbound writes', async () => {
+  const accountId = reset();
+  enableList(accountId, 'tasks');
+  const task = seedTask(accountId);
+  queueTodoDeletion('tasks', task);
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(task.id);
+
+  const listed = [{ url: OBJ_URL, etag: 'e1', data: serverTodo() }];
+  const broken = fakeClient({ objects: listed });
+  const fetch = broken.fetchCalendarObjects;
+  let gone = false;
+  broken.fetchCalendarObjects = async (args) => {
+    db.exec('ALTER TABLE caldav_todo_pending_deletions RENAME TO caldav_todo_pending_deletions_gone');
+    gone = true;
+    return fetch(args);
+  };
+  try {
+    await syncWith({ createClient: async () => broken });
+  } finally {
+    if (gone) db.exec('ALTER TABLE caldav_todo_pending_deletions_gone RENAME TO caldav_todo_pending_deletions');
+  }
+
+  assert.ok(gone, 'the VTODO list was fetched');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM tasks').get().n, 0,
+    'a failed pending-deletion read must not resurrect the deleted task');
+  assert.strictEqual(pendingDeletions(db, accountId, 'tasks').length, 1,
+    'the deletion remains queued for the next run');
+  assert.deepStrictEqual(
+    [broken.calls.deleted.length, broken.calls.updated.length, broken.calls.created.length],
+    [0, 0, 0],
+  );
+  assert.strictEqual(db.prepare('SELECT last_sync FROM caldav_accounts WHERE id = ?').get(accountId).last_sync, null);
 });
 
 // ── Migration v113 gegen eine befüllte Bestands-DB ──────────────────────────────
