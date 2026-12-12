@@ -611,6 +611,7 @@
     "test:housekeeping-ui": "node --loader ./test/test-browser-loader.mjs --test test/test-housekeeping-ui.js",
     "test:housekeeping-routes": "node --test test/test-housekeeping-routes.js",
     "test:housekeeping-editvisit": "node --loader ./test/test-browser-loader.mjs --test test/test-housekeeping-editvisit.js",
+    "test:housekeeping-page": "node --loader ./test/test-browser-loader.mjs --test test/test-housekeeping-page.js",
     "test:documents": "node test/test-documents.js",
     "test:documents-viewer-focus": "node --loader ./test/test-browser-loader.mjs --test test/test-documents-viewer-focus.js",
     "test:documents-ux": "node --test test/test-documents-ux.js",
