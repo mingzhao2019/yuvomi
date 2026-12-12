@@ -14,6 +14,7 @@ import { normalizeTagList, seriesDoneText } from '/utils/task-fields.js';
 import { reloadAfterSave } from '/utils/reload-after-save.js';
 import { errorSentence, isAlreadyDeleted, loadErrorSentence } from '/utils/friendly-error.js';
 import { wallTimeToStoredUtc } from '/utils/reminder-offset.js';
+import { showToast } from '/utils/toast-show.js';
 import { taskState } from '../state.ts';
 import { readOnly, reminderAccess } from '../access.ts';
 import { reloadIfTaskGone } from '../common.ts';
@@ -240,11 +241,11 @@ export async function handleFormSubmit(e: Event, { container = null, onChanged =
       // PUT liefert `next_due_date` nur beim Uebergang nach „erledigt".
       const response = await api.put(`/tasks/${taskId}`, body);
       const seriesText = body.status === 'done' ? seriesDoneText(response, { title: body.title }) : null;
-      window.yuvomi.showToast(seriesText ?? t('tasks.savedToast'), 'success');
+      showToast(seriesText ?? t('tasks.savedToast'), 'success');
     } else {
       const res = await api.post('/tasks', body);
       savedTaskId = res.data?.id;
-      window.yuvomi.showToast(t('tasks.createdToast'), 'success');
+      showToast(t('tasks.createdToast'), 'success');
     }
 
     // Erinnerung speichern oder löschen (Vorbedingungen bereits oben geprüft).
@@ -321,7 +322,7 @@ export async function handleFormSubmit(e: Event, { container = null, onChanged =
       console.error('[Tasks] reload after save failed:', err);
       // Ein Ladefehler: sein Satz (Netz, Bremse, Server), nie der Text des
       // Servers (#1909).
-      window.yuvomi.showToast(loadErrorSentence(err) ?? t('common.errorGeneric'), 'danger');
+      showToast(loadErrorSentence(err) ?? t('common.errorGeneric'), 'danger');
       return;
     }
     // Angelegt, nicht bearbeitet: die neue Zeile zeigen (siehe revealCreatedTask).
@@ -343,7 +344,7 @@ export async function handleFormSubmit(e: Event, { container = null, onChanged =
     // Die Aufgabe gibt es nicht mehr (#1909): nichts mehr zu speichern - das
     // Formular geht zu, solange es das offene ist, und die Liste kommt frisch.
     if (taskId && isAlreadyDeleted(err, 'tasks_task_not_found')) {
-      window.yuvomi.showToast(errorSentence(err), 'danger');
+      showToast(errorSentence(err), 'danger');
       closeModal({ force: true, context: dialog });
       await Promise.resolve(onChanged()).catch(() => {});
       refocusAfterRender();
@@ -372,7 +373,7 @@ export async function handleRenameSubtask(id: number | string, currentTitle: str
     await reloadAfterSave(() => loadTasks(container));
     refocusAfterRender();
   } catch (err) {
-    window.yuvomi.showToast(errorSentence(err), 'danger');
+    showToast(errorSentence(err), 'danger');
     await reloadIfTaskGone(err, container);
   }
 }
@@ -403,7 +404,7 @@ export function handleDeleteSubtask(id: number | string, title: string, containe
     },
     restore: (err) => {
       for (const el of els) el.hidden = false;
-      if (err) window.yuvomi.showToast(errorSentence(err), 'danger');
+      if (err) showToast(errorSentence(err), 'danger');
     },
   });
 }
