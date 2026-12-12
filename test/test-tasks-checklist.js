@@ -254,14 +254,15 @@ test('ein folgenloser Tap merkt nichts vor', async () => {
 // --------------------------------------------------------------------------
 
 test('die Aufgaben-Detailansicht schaltet die Kaestchen frei', async () => {
-  const src = pageSource('tasks');
+  assert.match(pageSource('tasks'), /\bopenTaskDetail\b/, 'die Seite nutzt die gemeinsame Detailansicht');
+  const src = await readFile(new URL('../public/components/task-detail.js', import.meta.url), 'utf8');
   assert.match(src, /interactive:\s*true/, 'die Kaestchen sind Bedienelemente');
   assert.match(src, /tasks\/\$\{task\.id\}\/check/, 'sie schreiben ueber die schmale Route zurueck');
   assert.match(src, /note-md-box\[data-md-line\]/, 'ein Klick auf das Kaestchen wird erkannt');
 });
 
 test('der Zeilenindex wird gegen den GESEHENEN Text geprueft', async () => {
-  const src = pageSource('tasks');
+  const src = await readFile(new URL('../public/components/task-detail.js', import.meta.url), 'utf8');
   assert.match(src, /splitKeepingLineEndings\(task\.description\)\[line \* 2\]/,
     'expect ist die Gegenprobe zum Index - ohne sie landet ein Haken in der falschen Zeile');
   assert.match(src, /task\.description = res\.data\.description/,
