@@ -66,6 +66,7 @@ if (!python) {
   } = await import('../server/routes/caldav-server.js');
   const { startRadicale, stopRadicale } = await import('../server/services/caldav-radicale.js');
   const { createCalDAVClient } = await import('../server/utils/caldav-client.js');
+  const { createTasksApp } = await import('./tasks-app.js');
 
   let server;
   let base;
@@ -287,6 +288,13 @@ if (!python) {
     app.use('/.well-known/caldav', caldavWellKnownRouter);
     app.use('/dav', caldavDavRouter);
     app.use('/__internal/caldav', caldavServerInternalRouter);
+    app.use(await createTasksApp({
+      auth: (req, _res, next) => {
+        req.authUserId = userId;
+        req.authRole = 'admin';
+        next();
+      },
+    }));
     server = await listen(app);
     base = `http://127.0.0.1:${server.address().port}`;
     await startRadicale({ internalPort: server.address().port });
@@ -297,10 +305,55 @@ if (!python) {
     await close(server);
   });
 
-  test('redirects the unauthenticated CalDAV well-known endpoint to the public DAV mount', async () => {
-    const response = await fetch(`${base}/.well-known/caldav`, { redirect: 'manual' });
-    assert.equal(response.status, 301);
-    assert.equal(response.headers.get('location'), '/dav/');
+  test('redirects CalDAV discovery methods without requiring authentication', async () => {
+    for (const method of ['GET', 'HEAD', 'OPTIONS', 'PROPFIND']) {
+      const response = await fetch(`${base}/.well-known/caldav`, { method, redirect: 'manual' });
+      assert.equal(response.status, 301, method);
+      assert.equal(response.headers.get('location'), '/dav/', method);
+      await response.arrayBuffer();
+    }
+    const discovered = await request('/.well-known/caldav', propfind('1'));
+    assert.equal(discovered.status, 207, discovered.body);
+    assert.match(discovered.body, new RegExp(`/dav/user-${userId}/`));
+  });
+
+  test('a DAV-created empty reminder list appears immediately in the local task-list API', async () => {
+    const collection = `/dav/user-${userId}/ios-created-test/`;
+    const created = await request(collection, {
+      method: 'MKCALENDAR',
+      headers: { 'Content-Type': 'application/xml; charset=utf-8', 'User-Agent': 'iOS dataaccessd' },
+      body: `<?xml version="1.0" encoding="utf-8"?>
+        <C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:set><D:prop>
+            <D:displayname>test</D:displayname>
+            <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+          </D:prop></D:set>
+        </C:mkcalendar>`,
+    });
+    assert.equal(created.status, 201, created.body);
+
+    const listed = await request('/api/v1/tasks/lists');
+    assert.equal(listed.status, 200, listed.body);
+    const list = JSON.parse(listed.body).data.find((entry) => entry.name === 'test');
+    assert.ok(list, 'the empty native list must not need a Provider sync or a first task');
+    assert.equal(list.provider, 'local');
+    assert.equal(list.task_count, 0);
+    assert.equal(list.external_account_id, null);
+
+    const home = await request(`/dav/user-${userId}/`, propfind('1'));
+    assert.equal(home.status, 207, home.body);
+    assert.match(home.body, /ios-created-test/);
+    const put = await request(`${collection}test.ics`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*' },
+      body: todoIcs.replace('http-todo-smoke@yuvomi.test', 'ios-created-test@yuvomi.test'),
+    });
+    assert.equal(put.status, 201, put.body);
+    const tasks = await request(`/api/v1/tasks?task_list_id=${list.id}`);
+    assert.equal(tasks.status, 200, tasks.body);
+    assert.ok(JSON.parse(tasks.body).data.some((task) => task.title === 'HTTP smoke reminder'));
+    const removed = await request(collection, { method: 'DELETE' });
+    assert.equal(removed.status, 200, removed.body);
   });
 
   test('discovers principal and both native collection component types', async () => {

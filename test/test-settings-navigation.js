@@ -281,6 +281,56 @@ test('native CalDAV collection settings import without browser globals', async (
   assert.equal(typeof module.render, 'function');
 });
 
+test('native CalDAV collections keep editors collapsed and immutable defaults read-only', async (context) => {
+  const globals = ['document', 'window', '__apiStub', '__tDict'];
+  const saved = globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  context.after(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const { FakeDocument } = await import('./fake-dom.js');
+  globalThis.document = new FakeDocument();
+  globalThis.window = { location: { origin: 'https://yuvomi.example' }, yuvomi: { showToast() {} } };
+  globalThis.__tDict = {
+    'calendar.localCalendarEventCount': '29 events',
+    'tasks.tagUsageCount': '0 tasks',
+  };
+  const collections = [
+    { href: 'cal-1', display_name: 'Yuvomi', component: 'VEVENT', object_count: 29, can_manage: true, is_default: true },
+    { href: 'tasks', display_name: 'Yuvomi Tasks', component: 'VTODO', object_count: 0, can_manage: false, is_default: true },
+    { href: 'phone-test', display_name: 'test', component: 'VTODO', object_count: 0, can_manage: true },
+  ];
+  const writes = [];
+  globalThis.__apiStub = {
+    get: async () => ({ data: collections }),
+    patch: async (path, body) => { writes.push({ path, body }); return { data: {} }; },
+  };
+  const { render } = await import('/settings/pages/native-caldav.js');
+  const container = document.body.appendChild(document.createElement('div'));
+  await render(container, { user: member });
+  const calendar = container.querySelector('[data-collection-href="cal-1"]');
+  assert.equal(calendar.querySelector('.settings-disclosure__panel').hidden, true);
+  assert.match(calendar.querySelector('.settings-disclosure__trigger').textContent, /Yuvomi · 29 events/);
+  const defaults = container.querySelector('[data-collection-href="tasks"]');
+  assert.match(defaults.textContent, /0 tasks/);
+  assert.equal(defaults.querySelector('input'), null);
+  assert.equal(defaults.querySelector('button'), null);
+
+  const list = container.querySelector('[data-collection-href="phone-test"]');
+  const panel = list.querySelector('.settings-disclosure__panel');
+  assert.equal(panel.hidden, true);
+  list.querySelector('.settings-disclosure__trigger').click();
+  assert.equal(panel.hidden, false);
+  assert.equal(list.querySelector('[data-color-picker]'), null);
+  list.querySelector('.js-native-caldav-name').value = 'renamed';
+  const save = list.querySelector('.js-native-caldav-save');
+  save.click();
+  await Promise.all(save.lastDispatch);
+  assert.deepEqual(writes, [{ path: '/caldav-server/collections/phone-test', body: { display_name: 'renamed' } }]);
+});
+
 test('sign out other devices names the rate limit instead of a generic failure (#1354)', async () => {
   // Review zu #1423: ein 429 las sich wie "fehlgeschlagen", obwohl nur zu
   // schnell geklickt wurde - die Seite muss sagen, dass Warten hilft.

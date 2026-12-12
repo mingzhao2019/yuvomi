@@ -2677,7 +2677,7 @@
         "caldavTitle": "CalDAV Calendars",
         "nativeCaldav": {
             "title": "Native CalDAV server",
-            "description": "Connect calendar and task apps to your local Yuvomi data.",
+            "description": "Connect calendar and reminders apps to your local data. Lists created by a client appear directly in Yuvomi's local tasks.",
             "enable": "Enable CalDAV server",
             "disabled": "Server disabled.",
             "ready": "Server running.",
@@ -2685,7 +2685,7 @@
             "applying": "Applying…",
             "loadFailed": "Could not load CalDAV settings.",
             "address": "Server address",
-            "credentialsHint": "Use this username and your Yuvomi sign-in password. Update the client when you change your account password.",
+            "credentialsHint": "Use this username and your Yuvomi sign-in password. Update the client when you change your password. No Provider connection to Yuvomi itself is needed.",
             "username": "Username",
             "collections": "Calendars and task lists"
         },

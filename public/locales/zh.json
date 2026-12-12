@@ -2607,7 +2607,7 @@
         "caldavTitle": "CalDAV 日历",
         "nativeCaldav": {
             "title": "原生 CalDAV 服务端",
-            "description": "让日历和待办客户端连接 Yuvomi 的本地数据。",
+            "description": "让日历和提醒事项客户端连接本地数据。客户端创建的列表会直接出现在 Yuvomi 本地任务中。",
             "enable": "启用 CalDAV 服务端",
             "disabled": "服务已关闭。",
             "ready": "服务正在运行。",
@@ -2615,7 +2615,7 @@
             "applying": "正在应用…",
             "loadFailed": "无法加载 CalDAV 设置。",
             "address": "服务端地址",
-            "credentialsHint": "使用这里的用户名和你登录 Yuvomi 的密码。修改账户密码后，也请更新客户端保存的密码。",
+            "credentialsHint": "使用这里的用户名和你登录 Yuvomi 的密码。修改密码后，请更新客户端保存的密码。无需在 Provider 同步中连接 Yuvomi 自己。",
             "username": "用户名",
             "collections": "日历和任务列表"
         },

@@ -6,7 +6,8 @@
 
 1. `server/routes/caldav-server.js` 在 JSON body parser 前接收 DAV 请求，并把公网
    `/dav/` 代理到回环 Radicale；代理只改写 DAV XML 中的 `href`（响应恢复公网
-   `/dav/`，请求移除公网前缀），不改写 ICS/VTODO 内容；`/.well-known/caldav` 提供发现重定向。
+   `/dav/`，请求移除公网前缀），不改写 ICS/VTODO 内容；`/.well-known/caldav` 对包括
+   `PROPFIND`、`OPTIONS`、`GET` 和 `HEAD` 在内的请求均提供发现重定向，不先要求认证。
 2. `server/services/caldav-server-auth.js` 默认使用现有 Yuvomi 用户名和登录密码做 Basic 认证，交给
    `server/services/caldav-client-profiles.js` 的版本化注册表识别兼容性 profile，但
    profile 不改变标准语义。
@@ -48,6 +49,10 @@ VTODO occurrence 投影，迁移 299 追加了单次 occurrence 的完成历史�
 误标成可写集合。客户端创建的本地集合支持 `DELETE`：默认日历和默认提醒集合受保护；
 删除普通本地日历时，事件沿用 Yuvomi 现有语义回到默认日历并保留 CalDAV 快照，删除本地
 提醒列表时清理该列表中的任务、提醒和集合快照。外部同步集合仍不通过这条原生服务端路径暴露。
+
+客户端创建的空 VTODO 列表会立即出现在 `/api/v1/tasks/lists` 和任务页的本地来源下，
+无需创建首条任务或再连接一个 Provider 账户。设置页仅展示集合名称和带标签的日程/任务数；
+可管理集合的名称和颜色编辑默认折叠，固定默认任务集合不显示不可操作的编辑框。
 
 当前已落地的对象语义包括：一个 VEVENT 对象内的系列主项与
 `RECURRENCE-ID` 例外会映射到 Yuvomi 的 occurrence override 模型，读取时仍作为一个

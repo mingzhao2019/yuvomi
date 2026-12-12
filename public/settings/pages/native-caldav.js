@@ -4,7 +4,7 @@ import { esc } from '/utils/html.js';
 import { safeHexColor } from '/utils/color.js';
 import { colorPickerHtml, wireColorPicker } from '/utils/color-picker.js';
 import { confirmModal } from '/components/modal.js';
-import { createRetryState, settingRowHtml, settingSwitchRowHtml } from '/settings/components.js';
+import { createDisclosure, createRetryState, createStatusSummary, settingRowHtml, settingSwitchRowHtml } from '/settings/components.js';
 import { errorSentence, loadErrorSentence } from '/utils/friendly-error.js';
 import { reloadAfterSave } from '/utils/reload-after-save.js';
 
@@ -19,47 +19,50 @@ function collectionPath(href) {
 function collectionCard(collection) {
   const canManage = collection.can_manage === true;
   const isCalendar = collection.component === 'VEVENT';
+  const name = collection.display_name || collection.href;
+  const status = t(isCalendar ? 'calendar.localCalendarEventCount' : 'tasks.tagUsageCount', {
+    count: collection.object_count ?? 0,
+  });
+  if (!canManage) {
+    const card = createStatusSummary({ title: name, status });
+    card.dataset.collectionHref = collection.href;
+    return card;
+  }
   const color = safeHexColor(collection.color, '#8E8E93');
   const nameId = `native-caldav-name-${encodeURIComponent(String(collection.href))}`;
   const colorId = `native-caldav-color-${encodeURIComponent(String(collection.href))}`;
-  const card = document.createElement('article');
-  card.className = 'settings-card';
-  card.dataset.collectionHref = collection.href;
-  card.insertAdjacentHTML('beforeend', `
-    <div class="settings-card__header">
-      <div>
-        <h3 class="settings-card__title">${esc(collection.display_name || collection.href)}</h3>
-        <p class="settings-card-description">${esc(collection.component)} · ${esc(collection.href)}</p>
-      </div>
-      <span class="settings-card__status">${esc(String(collection.object_count ?? 0))}</span>
-    </div>
+  const editor = document.createElement('div');
+  editor.insertAdjacentHTML('beforeend', `
     <div class="row-carrier settings-group">
-      <label class="form-label" for="${esc(nameId)}">${esc(t('calendar.localCalendarName'))}</label>
-      <input class="form-input js-native-caldav-name" id="${esc(nameId)}" value="${esc(collection.display_name || '')}" maxlength="80"${canManage ? '' : ' disabled'}>
-      ${isCalendar ? `
-        <label class="form-label" id="${esc(`${colorId}-label`)}">${esc(t('calendar.localCalendarColor'))}</label>
-        ${colorPickerHtml({
+      ${settingRowHtml({
+        label: t('common.nameLabel'),
+        labelFor: nameId,
+        control: `<input class="form-input js-native-caldav-name" id="${esc(nameId)}" value="${esc(name)}" maxlength="80">`,
+      })}
+      ${isCalendar ? settingRowHtml({
+        label: t('calendar.localCalendarColor'),
+        labelId: `${colorId}-label`,
+        stacked: true,
+        control: colorPickerHtml({
           id: colorId,
           value: color,
           labelledBy: `${colorId}-label`,
           inputClass: 'js-native-caldav-color',
-        })}` : ''}
+        }),
+      }) : ''}
     </div>
-    ${canManage ? `
-      <div class="settings-form-actions">
-        <button type="button" class="btn btn--secondary js-native-caldav-save">${esc(t('common.save'))}</button>
-        ${collection.is_default ? '' : `<button type="button" class="btn btn--danger js-native-caldav-delete">${esc(t('common.delete'))}</button>`}
-      </div>` : ''}
+    <div class="settings-form-actions">
+      <button type="button" class="btn btn--secondary js-native-caldav-save">${esc(t('common.save'))}</button>
+      ${collection.is_default ? '' : `<button type="button" class="btn btn--danger js-native-caldav-delete">${esc(t('common.delete'))}</button>`}
+    </div>
   `);
-  if (isCalendar) {
-    wireColorPicker(card);
-    if (!canManage) {
-      card.querySelectorAll('.color-picker__native, .color-swatch').forEach((control) => {
-        control.disabled = true;
-        control.setAttribute('aria-disabled', 'true');
-      });
-    }
-  }
+  const card = createDisclosure({
+    id: `native-caldav-${encodeURIComponent(String(collection.href))}`,
+    summary: `${name} · ${status}`,
+    content: editor,
+  });
+  card.dataset.collectionHref = collection.href;
+  if (isCalendar) wireColorPicker(card);
   return card;
 }
 
@@ -73,7 +76,7 @@ async function loadCollections(section) {
     if (!collections.length) {
       const empty = document.createElement('p');
       empty.className = 'form-hint';
-      empty.textContent = t('settings.caldavEmptyState');
+      empty.textContent = t('calendar.localCalendarEmpty');
       list.appendChild(empty);
       return;
     }

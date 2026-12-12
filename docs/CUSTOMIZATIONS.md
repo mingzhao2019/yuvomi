@@ -183,6 +183,9 @@
   兼容保留。DAV 请求仍走 `/dav/`，不接受主 API token；不记录 Authorization 或密码。
 - DAV 同时执行现有 calendar/tasks 模块权限和集合/条目权限；集合写授权不得绕过模块只读
   或禁用，分账访客及展示设备不得进入。公网须使用 HTTPS，Basic 认证不执行网页二次验证。
+- `/.well-known/caldav` 的发现重定向必须覆盖 `PROPFIND`，不能只处理浏览器 GET。
+  客户端创建的空 VTODO 列表直接进入本地任务列表，无需 Provider 自连接。集合管理默认只展示
+  名称和带标签的数量，编辑按需展开；默认任务集合没有可修改的名称，不显示无效编辑框。
 - VEVENT/VTODO 的 PUT 先经过 Radicale 的 RFC 校验，再由 Node 解析并更新本地模型。服务端
   保存完整原始 ICS，只用 `patchICSEvent`/`patchICSTodo` 替换 Yuvomi 管理的字段，保留参加者、
   扩展属性、未知提醒和供应商字段。VEVENT 的系列主项与 `RECURRENCE-ID` 例外作为一个

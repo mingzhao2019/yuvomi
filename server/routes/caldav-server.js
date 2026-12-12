@@ -263,9 +263,10 @@ async function publicDavProxy(req, res) {
   else req.pipe(upstream);
 }
 
-// Safari/Apple's well-known discovery request is normally unauthenticated.
+// CalDAV discovery uses PROPFIND as well as GET/HEAD (RFC 6764). Redirect
+// before authentication so clients can find the DAV mount for every method.
 const caldavWellKnownRouter = express.Router();
-caldavWellKnownRouter.get('/', (_req, res) => res.redirect(301, '/dav/'));
+caldavWellKnownRouter.all('/', (_req, res) => res.redirect(301, '/dav/'));
 
 // Keep the public proxy on an explicit mount path.  Apart from making the
 // Express stack easier to audit, this prevents a root-mounted router from
