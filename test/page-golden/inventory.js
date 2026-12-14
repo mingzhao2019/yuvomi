@@ -68,8 +68,9 @@ const PHOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 /**
  * Storage places, the items, their tracked dates and the car's service log.
  *
- * Nobody else reads these rows: the overview has no inventory block, the search
- * reads item names only for the `goldkiwi` token (none here), reminders and
+ * The custom dashboard's asset summary also reads these rows: its overview
+ * golden fixtures must include their counts, currency totals and daily costs.
+ * The search reads item names only for the `goldkiwi` token (none here), reminders and
  * notifications read an item or a tracked date only through a `reminders` row
  * (none here), the documents count only `inventory_item_documents` and the budget
  * only `inventory_item_entries` (none here). No GET route of the page writes

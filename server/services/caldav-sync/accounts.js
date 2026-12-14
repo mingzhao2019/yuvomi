@@ -96,21 +96,15 @@ async function testConnection(caldavUrl, username, password, { createClient } = 
     const client = await makeClient({ caldav_url: caldavUrl, username, password });
 
     const calendars = await client.fetchCalendars();
-    if (!calendars.length) {
-      const empty = new Error('Connected, but no calendars found.');
-      empty.code = 'caldav_no_calendars';
-      throw empty;
-    }
+    // Authentication/discovery succeeded. An empty account is valid; creating
+    // or selecting collections belongs to the user, not the connection test.
+    if (!Array.isArray(calendars)) throw new Error('Invalid CalDAV collection response.');
 
     return { ok: true, calendars };
   } catch (err) {
     log.error('Connection test failed:', err.message);
     // `cause` keeps status and network code for the route's answer (Phase 0 H).
     const failed = new Error(`CalDAV connection failed: ${err.message}`, { cause: err });
-    // Der eine Fall, den die App selbst kennt (#1909): der Server hat
-    // geantwortet, das Konto hat nur keine Kalender. Alles andere ist die
-    // Angabe des fremden Servers und bleibt ohne Code.
-    if (err.code === 'caldav_no_calendars') failed.code = err.code;
     throw failed;
   }
 }

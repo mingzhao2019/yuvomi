@@ -1009,14 +1009,19 @@
       "listCount": 50
     },
     "assets": {
-      "total": 9,
-      "active": 8,
+      "total": 14,
+      "active": 12,
       "retired": 0,
-      "sold": 1,
+      "sold": 2,
       "currencies": [
         {
           "currency": "EUR",
-          "purchaseTotal": 0,
+          "purchaseTotal": 20747,
+          "currentDailyCost": 15.131942296792094
+        },
+        {
+          "currency": "USD",
+          "purchaseTotal": 89.9,
           "currentDailyCost": 0
         }
       ]

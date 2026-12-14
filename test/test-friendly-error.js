@@ -745,7 +745,6 @@ test('die Faelle der Einstellungen haben ihren Satz, und die Toasts sagen ihn (#
     // Kalender-Sync und Kalender-Abos (#1909); die echte Antwort misst
     // test:sync-form-errors.
     ['caldav_account_exists', 'settings.cardavErrorDuplicate'],
-    ['caldav_no_calendars', 'settings.caldavErrorNoCalendars'],
     ['apple_no_calendars', 'settings.caldavErrorNoCalendars'],
     ['apple_url_invalid', 'settings.icsErrorUrlScheme'],
     ['calendar_subscription_name_invalid', 'settings.icsErrorNameInvalid'],

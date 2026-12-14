@@ -829,7 +829,7 @@ const REMOTE_FAILURE = 'a refusal of the server answers 502 with `remote_auth_fa
 const CASE_REASONS = {
   '/api/v1/calendar/caldav/accounts': {
     post: '`caldav_account_exists` (409, an account with this URL and username is already connected), '
-      + `\`caldav_no_calendars\` (400, the server answered, but the account has no calendars); ${REMOTE_FAILURE}`,
+      + `${REMOTE_FAILURE}. An authenticated account with no collections connects successfully and returns an empty calendars array`,
   },
   '/api/v1/calendar/apple/connect': {
     post: '`apple_url_invalid` (400, `url` does not start with http(s)), '

@@ -13,7 +13,7 @@ import { canSignIn, isSplitExpenseGuest } from '../auth/users-shared.ts';
 import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
 import { authenticateCaldavRequest } from '../services/caldav-server-auth.js';
 import { caldavClientProfileContext } from '../services/caldav-client-profiles.js';
-import * as store from '../services/caldav-server-store.js';
+import { createCaldavStore, MAX_ICS_BYTES } from '../services/caldav-dav-store.ts';
 import { activeAccountSql } from '../services/account-state.js';
 import * as db from '../db.js';
 import { getInternalSecret, getRadicaleTarget, isRadicaleReady } from '../services/caldav-radicale.js';
@@ -23,6 +23,7 @@ const HOP_BY_HOP = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
 const activeMutations = new Map();
+const store = () => createCaldavStore(db.get());
 
 function errorResponse(res, error) {
   const status = Number.isInteger(error?.status) ? error.status : 500;
@@ -139,7 +140,7 @@ function readRequestBody(req) {
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > store.MAX_ICS_BYTES) {
+      if (size > MAX_ICS_BYTES) {
         chunks.length = 0;
         reject(new HttpError(413, 'The CalDAV request body is too large.', { reason: 'caldav_body_too_large' }));
         return;
@@ -329,7 +330,7 @@ internal.get('/health', (_req, res) => res.json({ ok: true }));
 internal.get('/rights', (req, res) => {
   try {
     return res.json({
-      permissions: store.permissionsForPath(
+      permissions: store().permissionsForPath(
         req.caldavInternalUserId,
         req.caldavInternalPrincipal,
         req.query.path || '/',
@@ -343,7 +344,7 @@ internal.get('/rights', (req, res) => {
 
 internal.get('/discover', (req, res) => {
   try {
-    return res.json(store.discover(
+    return res.json(store().discover(
       req.caldavInternalUserId,
       req.caldavInternalPrincipal,
       req.query.path || '/',
@@ -357,7 +358,7 @@ internal.get('/discover', (req, res) => {
 
 internal.get('/collection', (req, res) => {
   try {
-    return res.json(store.readableCollectionInfo(
+    return res.json(store().readableCollectionInfo(
       req.caldavInternalUserId,
       req.query.collection,
       internalClientProfileOptions(req),
@@ -369,7 +370,7 @@ internal.get('/collection', (req, res) => {
 
 internal.get('/objects', (req, res) => {
   try {
-    const result = store.listObjects(
+    const result = store().listObjects(
       req.caldavInternalUserId,
       req.query.collection,
       internalClientProfileOptions(req),
@@ -382,7 +383,7 @@ internal.get('/objects', (req, res) => {
 
 internal.get('/object', (req, res) => {
   try {
-    return res.json(store.getObject(
+    return res.json(store().getObject(
       req.caldavInternalUserId,
       req.query.collection,
       req.query.href,
@@ -395,7 +396,7 @@ internal.get('/object', (req, res) => {
 
 internal.get('/sync', (req, res) => {
   try {
-    return res.json(store.syncObjects(
+    return res.json(store().syncObjects(
       req.caldavInternalUserId,
       req.query.collection,
       req.query.token || '',
@@ -408,7 +409,7 @@ internal.get('/sync', (req, res) => {
 
 internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
   try {
-    return res.status(201).json(store.createCollection(
+    return res.status(201).json(store().createCollection(
       req.caldavInternalUserId,
       req.caldavInternalPrincipal,
       req.body?.path,
@@ -422,7 +423,7 @@ internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
 
 internal.delete('/collection', (req, res) => {
   try {
-    return res.json(store.deleteCollection(
+    return res.json(store().deleteCollection(
       req.caldavInternalUserId,
       req.query.collection,
       internalClientProfileOptions(req),
@@ -432,9 +433,9 @@ internal.delete('/collection', (req, res) => {
   }
 });
 
-internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES }), (req, res) => {
+internal.put('/object', express.raw({ type: '*/*', limit: MAX_ICS_BYTES }), (req, res) => {
   try {
-    const result = store.writeObject(
+    const result = store().writeObject(
       req.caldavInternalUserId,
       req.query.collection,
       req.body,
@@ -453,7 +454,7 @@ internal.put('/object', express.raw({ type: '*/*', limit: store.MAX_ICS_BYTES })
 
 internal.post('/move', express.json({ limit: '32kb' }), (req, res) => {
   try {
-    const result = store.moveObject(
+    const result = store().moveObject(
       req.caldavInternalUserId,
       req.body?.source_collection,
       req.body?.source_href,
@@ -472,7 +473,7 @@ internal.post('/move', express.json({ limit: '32kb' }), (req, res) => {
 
 internal.delete('/object', (req, res) => {
   try {
-    return res.json(store.deleteObject(
+    return res.json(store().deleteObject(
       req.caldavInternalUserId,
       req.query.collection,
       req.query.href,
@@ -488,7 +489,7 @@ internal.delete('/object', (req, res) => {
 
 internal.post('/meta', express.json({ limit: '32kb' }), (req, res) => {
   try {
-    return res.json(store.setCollectionMeta(
+    return res.json(store().setCollectionMeta(
       req.caldavInternalUserId,
       req.query.collection,
       req.body || {},

@@ -1,5 +1,7 @@
 /**
- * Node-owned storage adapter for the embedded Radicale CalDAV server.
+ * Legacy application-backed adapter retained for pre-isolation task history.
+ * Live DAV and server-management routes use caldav-dav-store.ts instead.
+ * Do not reconnect this module to the CalDAV server or create new projections.
  *
  * Radicale owns RFC 4791/6578 protocol handling and filtering.  This module
  * owns Yuvomi's database, visibility rules, and the translation between local

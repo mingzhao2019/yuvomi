@@ -498,11 +498,9 @@ export const SETTINGS_SECTIONS = freezeEntries([
     loader: () => import('/settings/pages/sync-calendar.js'),
   },
   {
-    // Native CalDAV collections belong to the account that created them. The
-    // management API applies the creator/admin boundary per collection, so
-    // this section must remain visible to ordinary household members too.
+    // Hosting CalDAV is a backend facility, not a client sync provider.
     id: 'native-caldav',
-    sheetId: 'module-calendar-sync',
+    sheetId: 'admin-caldav-server',
     scope: 'mine',
     labelKey: 'settings.nativeCaldav.title',
     descriptionKey: 'settings.nativeCaldav.description',
@@ -813,6 +811,7 @@ export const SETTINGS_LEAVES = freezeEntries([
   { id: 'admin-system', domainId: 'admin', path: '/settings/admin/system', labelKey: 'settings.pageSystem', descriptionKey: 'settings.pageSystemDescription', icon: 'info' },
   { id: 'admin-api', domainId: 'admin', path: '/settings/admin/api', labelKey: 'settings.pageApiAccess', descriptionKey: 'settings.pageApiAccessDescription', icon: 'key-round' },
   { id: 'admin-integrations', domainId: 'admin', path: '/settings/admin/integrations', labelKey: 'settings.pageIntegrations', descriptionKey: 'settings.pageIntegrationsDescription', icon: 'plug' },
+  { id: 'admin-caldav-server', domainId: 'admin', path: '/settings/admin/caldav-server', labelKey: 'settings.nativeCaldav.title', descriptionKey: 'settings.nativeCaldav.description', icon: 'server' },
   // Module - in der Reihenfolge der Seitenleiste ohne eigene Anordnung
   // (settingsSheetsForDomain sortiert nach Gruppe und Haushalts-Reihenfolge).
   { id: 'modules-active', domainId: 'modules', path: '/settings/modules/active', labelKey: 'settings.pageActiveModules', descriptionKey: 'settings.pageActiveModulesDescription', icon: 'toggle-right' },

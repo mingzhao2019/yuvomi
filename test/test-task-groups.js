@@ -213,7 +213,15 @@ test('a failed task-list catalog stays an error and preserves the selected sourc
   }
 });
 
-test('客户端创建的本地提醒列表进入本地来源并可按列表筛选', () => {
+test('CalDAV source uses the user-entered account name, not a server or provider default', () => {
+  const previous = tasks.state.taskLists;
+  try {
+    tasks.state.taskLists = [{ id: 99, name: 'Work', provider: 'caldav', account_name: '我的服务', external_account_id: 7 }];
+    assert.equal(tasks.taskListSourceGroups().find((group) => group.key === 'caldav')?.name, '我的服务');
+  } finally { tasks.state.taskLists = previous; }
+});
+
+test('历史本地列表仍可筛选，但不代表 CalDAV 服务端集合', () => {
   const previous = {
     taskLists: tasks.state.taskLists,
     activeTaskListId: tasks.state.activeTaskListId,

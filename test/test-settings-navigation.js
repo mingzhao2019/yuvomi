@@ -231,7 +231,7 @@ test('die Blaetter verteilen sich wie beschlossen auf drei Bereiche, je Modul ei
   // installieren ist eine Handlung im Modul-Bereich, kein Modul - deshalb ein
   // Blatt ohne `module`, aber in derselben Domaene.
   // R23 D14: die Kalender-Synchronisation ist ein eigenes Blatt (vorher 16).
-  assert.deepEqual(perDomain, { personal: 5, admin: 8, modules: 17 });
+  assert.deepEqual(perDomain, { personal: 5, admin: 9, modules: 17 });
   assert.deepEqual(SETTINGS_DOMAINS.map((domain) => domain.id), ['personal', 'admin', 'modules']);
   // Jedes Blatt haengt an einem existierenden Bereich, jeder Abschnitt an
   // einem existierenden Blatt, und kein Blatt ist leer.
@@ -281,7 +281,7 @@ test('native CalDAV collection settings import without browser globals', async (
   assert.equal(typeof module.render, 'function');
 });
 
-test('native CalDAV collections keep editors collapsed and immutable defaults read-only', async (context) => {
+test('independent CalDAV collections keep editors collapsed and shared read-only lists immutable', async (context) => {
   const globals = ['document', 'window', '__apiStub', '__tDict'];
   const saved = globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   context.after(() => {
@@ -298,8 +298,8 @@ test('native CalDAV collections keep editors collapsed and immutable defaults re
     'tasks.tagUsageCount': '0 tasks',
   };
   const collections = [
-    { href: 'cal-1', display_name: 'Yuvomi', component: 'VEVENT', object_count: 29, can_manage: true, is_default: true },
-    { href: 'tasks', display_name: 'Yuvomi Tasks', component: 'VTODO', object_count: 0, can_manage: false, is_default: true },
+    { href: 'cal-1', display_name: 'Work', component: 'VEVENT', object_count: 29, can_manage: true },
+    { href: 'shared', display_name: 'Shared read-only', component: 'VTODO', object_count: 0, can_manage: false },
     { href: 'phone-test', display_name: 'test', component: 'VTODO', object_count: 0, can_manage: true },
   ];
   const writes = [];
@@ -312,8 +312,8 @@ test('native CalDAV collections keep editors collapsed and immutable defaults re
   await render(container, { user: member });
   const calendar = container.querySelector('[data-collection-href="cal-1"]');
   assert.equal(calendar.querySelector('.settings-disclosure__panel').hidden, true);
-  assert.match(calendar.querySelector('.settings-disclosure__trigger').textContent, /Yuvomi · 29 events/);
-  const defaults = container.querySelector('[data-collection-href="tasks"]');
+  assert.match(calendar.querySelector('.settings-disclosure__trigger').textContent, /Work · 29 events/);
+  const defaults = container.querySelector('[data-collection-href="shared"]');
   assert.match(defaults.textContent, /0 tasks/);
   assert.equal(defaults.querySelector('input'), null);
   assert.equal(defaults.querySelector('button'), null);
@@ -329,6 +329,11 @@ test('native CalDAV collections keep editors collapsed and immutable defaults re
   save.click();
   await Promise.all(save.lastDispatch);
   assert.deepEqual(writes, [{ path: '/caldav-server/collections/phone-test', body: { display_name: 'renamed' } }]);
+  Object.assign(globalThis, { __apiStub: { get: async () => ({ data: [] }) } });
+  await render(container, { user: member });
+  assert.equal(container.querySelector('[data-collection-href]'), null);
+  assert.doesNotMatch(container.textContent, /Yuvomi Tasks/);
+  assert.equal(writes.length, 1, 'opening an empty server must not create a list or a provider account');
 });
 
 test('sign out other devices names the rate limit instead of a generic failure (#1354)', async () => {
@@ -5781,7 +5786,11 @@ test('R23: Kalender-Synchronisation als eigenes Blatt, Prosa hoechstens ein bis 
   const sync = SETTINGS_LEAVES.find((leaf) => leaf.id === 'module-calendar-sync');
   assert.equal(sync?.path, '/settings/modules/calendar-sync');
   assert.equal(sync.moduleStatus, false, 'keine zweite Zeile "Kalender ist eingeschaltet"');
-  assert.deepEqual(settingsSheetSections(sync, admin).map((s) => s.id), ['native-caldav', 'sync-calendar']);
+  assert.deepEqual(settingsSheetSections(sync, admin).map((s) => s.id), ['sync-calendar']);
+  const server = SETTINGS_LEAVES.find((leaf) => leaf.id === 'admin-caldav-server');
+  assert.equal(server.path, '/settings/admin/caldav-server');
+  assert.equal(server.module, undefined, 'hosting must not depend on a client module');
+  assert.deepEqual(settingsSheetSections(server, admin).map((s) => s.id), ['native-caldav']);
   const shell = await readFile(new URL('../public/settings/shell.js', import.meta.url), 'utf8');
   assert.match(shell, /if \(leaf\.moduleStatus === false\) return null;/);
   for (const [file, key] of [['modules-active.js', 'activeModulesHint'], ['admin-permissions.js', 'permIntro'], ['sync-calendar.js', 'sync.backfillDescription']]) {

@@ -76,7 +76,7 @@ async function loadCollections(section) {
     if (!collections.length) {
       const empty = document.createElement('p');
       empty.className = 'form-hint';
-      empty.textContent = t('calendar.localCalendarEmpty');
+      empty.textContent = t('shopping.noLists');
       list.appendChild(empty);
       return;
     }
@@ -137,7 +137,6 @@ function buildSection(user) {
   const section = document.createElement('section');
   section.className = 'settings-section';
   section.insertAdjacentHTML('beforeend', `
-    <h2 class="settings-section__title">${esc(t('settings.nativeCaldav.title'))}</h2>
     <p class="settings-card-description">${esc(t('settings.nativeCaldav.description'))}</p>
     ${user?.role === 'admin' ? '<div id="native-caldav-service" class="row-carrier settings-group" aria-live="polite"></div>' : ''}
     <div class="row-carrier settings-group">

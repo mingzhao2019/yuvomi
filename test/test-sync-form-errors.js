@@ -83,12 +83,14 @@ async function withPrivateNetwork(fn) {
 
 const caldav = (body) => admin('POST', '/calendar/caldav/accounts', { name: 'Fake', username: 'u', password: 'p', ...body });
 
-test('CalDAV: ein Konto ohne Kalender nennt seinen Fall', async () => {
+test('CalDAV: an authenticated account without collections connects without creating a default', async () => {
   dav.reset();
   const res = await caldav({ caldavUrl: dav.url });
-  assert.equal(res.status, 400, JSON.stringify(res.body));
-  assert.equal(res.body.reason, 'caldav_no_calendars');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM caldav_accounts').get().n, 0, 'nichts gespeichert');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.data.calendars, []);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM caldav_accounts').get().n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM caldav_calendar_selection').get().n, 0);
+  db.prepare('DELETE FROM caldav_accounts WHERE id = ?').run(res.body.data.accountId);
 });
 
 test('CalDAV: dasselbe Konto ein zweites Mal ist ein eigener Fall', async () => {

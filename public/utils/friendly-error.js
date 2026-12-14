@@ -478,7 +478,6 @@ export const CASE_MESSAGES = new Map([
   // des fremden Servers und kommt als Angabe (errorSentenceWithDetail). Ein
   // doppeltes Konto sagt denselben Satz wie bei CardDAV.
   ['caldav_account_exists', 'settings.cardavErrorDuplicate'],
-  ['caldav_no_calendars', 'settings.caldavErrorNoCalendars'],
   // Das Konto aenderte sich in jedem Verbindungstest beim Speichern neuer
   // Zugangsdaten (#2947): nichts ist gespeichert, nochmal speichern hilft.
   ['caldav_account_changed', 'settings.caldavErrorAccountChanged'],

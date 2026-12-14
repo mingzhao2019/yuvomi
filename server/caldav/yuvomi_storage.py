@@ -276,8 +276,8 @@ class Storage(BaseStorage):
 
     def create_collection(self, href, items=None, props=None):
         # Radicale has already checked the empty parent and collection tag.
-        # The Node adapter owns the actual local-calendar/task-list row and
-        # stores the client-facing path separately from its numeric id.
+        # The Node adapter owns independent DAV collections, not application
+        # calendars or task lists. No default collection is synthesized.
         principal = _principal_from_path(href)
         _request(
             "POST",

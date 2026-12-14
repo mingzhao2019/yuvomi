@@ -26,7 +26,7 @@ export function caldavServerPaths() {
       get: op({
         summary: 'List native CalDAV collections',
         tag: 'CalDAV Server',
-        description: 'Lists the native VEVENT and VTODO collections visible to the current account. The response exposes client-facing paths, display metadata, ownership and a visibility-aware object count; it does not expose internal collection keys or credentials.',
+        description: 'Lists independent CalDAV server VEVENT and VTODO collections visible through collection ACLs. New servers have no collections. Application calendars and tasks are never exported implicitly. The response exposes client-facing paths, display metadata, ownership and object counts, not internal keys or credentials.',
       }),
     },
     '/api/v1/caldav-server/audit': {
@@ -53,7 +53,7 @@ export function caldavServerPaths() {
         summary: 'Get native CalDAV collection access',
         tag: 'CalDAV Server',
         params: [stringPathParam('href', 'Client-facing collection path segment.')],
-        description: 'Returns the explicit member grants for a client-created collection. The collection owner or an administrator can manage this list; default Yuvomi collections use the application permission model instead.',
+        description: 'Returns explicit member grants for an independent server collection. Only the owner or an administrator can manage this list. There are no implicit default collections or application row permissions.',
         responses: {
           200: { description: 'Collection access grants' },
           401: { $ref: '#/components/responses/Unauthorized' },
@@ -67,7 +67,7 @@ export function caldavServerPaths() {
         tag: 'CalDAV Server',
         params: [stringPathParam('href', 'Client-facing collection path segment.')],
         stateChanging: true,
-        requestBody: jsonBody(null, 'Body: { grants: [{ user_id: number, access: "read"|"write" }], component?: "VEVENT"|"VTODO" }. Replaces the complete explicit grant list; only active household members may be listed. Object visibility still follows Yuvomi row permissions.'),
+        requestBody: jsonBody(null, 'Body: { grants: [{ user_id: number, access: "read"|"write" }], component?: "VEVENT"|"VTODO" }. Replaces the complete explicit grant list; only active household members may be listed. Grants apply to objects in this independent server collection, not to application tasks or calendars.'),
         responses: {
           200: { description: 'Collection access grants replaced' },
           400: { $ref: '#/components/responses/BadRequest' },

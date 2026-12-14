@@ -81,10 +81,10 @@ export const TABLE_OWNERS: Readonly<Record<string, Owner>> = Object.freeze({
   caldav_server_audit_log: 'calendar',
   caldav_server_collection_access: 'calendar',
   caldav_server_collection_paths: 'calendar',
-  caldav_server_credentials: 'calendar',
+  caldav_server_credentials: 'core', // independent hosting, not a calendar sync account
   caldav_server_journal: 'calendar',
   caldav_server_objects: 'calendar',
-  caldav_server_settings: 'calendar',
+  caldav_server_settings: 'core',
   caldav_server_todo_occurrence_completions: 'calendar',
   caldav_server_todo_occurrences: 'calendar',
   caldav_todo_pending_deletions: 'calendar',
@@ -107,6 +107,10 @@ export const TABLE_OWNERS: Readonly<Record<string, Owner>> = Object.freeze({
   cycle_periods: 'health',
   cycle_reminder_anchors: 'health',
   cycle_settings: 'health',
+  dav_audit_log: 'core',
+  dav_collection_access: 'core',
+  dav_collections: 'core',
+  dav_objects: 'core',
   device_pairing_codes: 'auth', // a code that signs a person in on a phone
   display_accounts: 'display',
   display_devices: 'display',

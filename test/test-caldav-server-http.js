@@ -69,12 +69,12 @@ if (!python) {
   const { createTasksApp } = await import('./tasks-app.js');
 
   let server;
-  let base;
-  let userId;
-  let username;
-  let password;
-  let calendarId;
-  let authHeader;
+  /** @type {string} */ let base;
+  /** @type {number} */ let userId;
+  /** @type {string} */ let username;
+  /** @type {string} */ let password;
+  /** @type {number} */ let calendarId;
+  /** @type {string} */ let authHeader;
 
   const listen = (app) => new Promise((resolve) => {
     const handle = app.listen(0, '127.0.0.1', () => resolve(handle));
@@ -317,7 +317,24 @@ if (!python) {
     assert.match(discovered.body, new RegExp(`/dav/user-${userId}/`));
   });
 
-  test('a DAV-created empty reminder list appears immediately in the local task-list API', async () => {
+  test('server starts empty and never exports application calendars', async () => {
+    const home = await request(`/dav/user-${userId}/`, propfind('1'));
+    assert.equal(home.status, 207, home.body);
+    assert.doesNotMatch(home.body, /Yuvomi Tasks|supported-calendar-component-set[^>]*>[\s\S]*VTODO/);
+    assert.doesNotMatch(home.body, new RegExp(`/cal-${calendarId}/`));
+    const { createCalDAVClient } = await import('../server/utils/caldav-client.js');
+    const client = await createCalDAVClient({ caldav_url: `${base}/dav/`, username, password });
+    assert.deepEqual(await client.fetchCalendars(), []);
+    const { addAccount, deleteAccount } = await import('../server/services/caldav-sync/accounts.js');
+    const account = await addAccount(database, 'Empty server', `${base}/dav/`, username, password);
+    assert.deepEqual(account.calendars, []);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM caldav_calendar_selection').get().n, 0);
+    deleteAccount(database, account.accountId);
+  });
+
+  test('DAV-created empty lists and objects stay isolated from client task data', async () => {
+    const beforeLists = await request('/api/v1/tasks/lists');
+    const beforeTasks = await request('/api/v1/tasks');
     const collection = `/dav/user-${userId}/ios-created-test/`;
     const created = await request(collection, {
       method: 'MKCALENDAR',
@@ -334,11 +351,7 @@ if (!python) {
 
     const listed = await request('/api/v1/tasks/lists');
     assert.equal(listed.status, 200, listed.body);
-    const list = JSON.parse(listed.body).data.find((entry) => entry.name === 'test');
-    assert.ok(list, 'the empty native list must not need a Provider sync or a first task');
-    assert.equal(list.provider, 'local');
-    assert.equal(list.task_count, 0);
-    assert.equal(list.external_account_id, null);
+    assert.deepEqual(JSON.parse(listed.body), JSON.parse(beforeLists.body));
 
     const home = await request(`/dav/user-${userId}/`, propfind('1'));
     assert.equal(home.status, 207, home.body);
@@ -349,14 +362,25 @@ if (!python) {
       body: todoIcs.replace('http-todo-smoke@yuvomi.test', 'ios-created-test@yuvomi.test'),
     });
     assert.equal(put.status, 201, put.body);
-    const tasks = await request(`/api/v1/tasks?task_list_id=${list.id}`);
+    const tasks = await request('/api/v1/tasks');
     assert.equal(tasks.status, 200, tasks.body);
-    assert.ok(JSON.parse(tasks.body).data.some((task) => task.title === 'HTTP smoke reminder'));
+    assert.deepEqual(JSON.parse(tasks.body), JSON.parse(beforeTasks.body));
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM caldav_accounts').get().n, 0);
     const removed = await request(collection, { method: 'DELETE' });
     assert.equal(removed.status, 200, removed.body);
   });
 
   test('discovers principal and both native collection component types', async () => {
+    // Collections exist only after a client explicitly creates them.
+    for (const [href, component, name] of [[`cal-${calendarId}`, 'VEVENT', 'Work'], ['tasks', 'VTODO', 'My reminders']]) {
+      const created = await request(`/dav/user-${userId}/${href}/`, {
+        method: 'MKCALENDAR', headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+        body: `<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop>
+          <D:displayname>${name}</D:displayname><C:supported-calendar-component-set><C:comp name="${component}"/></C:supported-calendar-component-set>
+          </D:prop></D:set></C:mkcalendar>`,
+      });
+      assert.equal(created.status, 201, created.body);
+    }
     const root = await request('/dav/', propfind('1'));
     assert.equal(root.status, 207, root.body);
     assert.match(root.body, new RegExp(`user-${userId}`));
@@ -369,7 +393,7 @@ if (!python) {
     assert.match(principal.body, /sync-collection/i);
     assert.match(principal.body, /calendar-query/i);
     assert.match(principal.body, /calendar-multiget/i);
-    assert.match(principal.body, /TZID:Europe\/Berlin/);
+    assert.match(principal.body, /My reminders/);
     assert.match(principal.body, /tasks/);
     assert.match(principal.body, /VTODO/);
   });
@@ -619,7 +643,7 @@ if (!python) {
     assert.match(fetched.body, /STATUS:NEEDS-ACTION/);
   });
 
-  test('merges a partial VTODO exception PUT without dropping the series', async () => {
+  test('a complete VTODO PUT is authoritative, without application-side series rewriting', async () => {
     const href = `/dav/user-${userId}/tasks/http-todo-interval-two.ics`;
     const current = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
     assert.equal(current.status, 200, current.body);
@@ -653,13 +677,11 @@ if (!python) {
 
     const fetched = await request(href, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
     assert.equal(fetched.status, 200, fetched.body);
-    assert.match(fetched.body, /RRULE:FREQ=YEARLY;INTERVAL=2;COUNT=3/);
-    assert.match(fetched.body, /RDATE:20271124T170000Z/);
-    assert.match(fetched.body, /EXDATE:20301124T170000Z/);
+    assert.doesNotMatch(fetched.body, /RRULE:|RDATE:|EXDATE:/);
     assert.match(fetched.body, /SUMMARY:已调整的重复提醒例外/);
     assert.match(fetched.body, /RECURRENCE-ID:20271124T170000Z/);
     assert.match(fetched.body, /STATUS:COMPLETED/);
-    assert.match(fetched.body, /BEGIN:VALARM/);
+    assert.doesNotMatch(fetched.body, /BEGIN:VALARM/);
   });
 
   test('preserves隔两年 recurrence, exceptions and VALARM through time-range REPORT', async () => {
@@ -871,5 +893,45 @@ if (!python) {
       calendarObject: { url: createdTodo.url, etag: createdTodo.etag },
     });
     assert.equal(clientTodoDelete.ok, true, JSON.stringify(clientTodoDelete));
+  });
+
+  test('Yuvomi only imports server data after a manually named CalDAV account and list selection', async () => {
+    const { addAccount } = await import('../server/services/caldav-sync/accounts.js');
+    const reminders = await import('../server/services/caldav-reminders-sync.js');
+    const before = database.prepare('SELECT COUNT(*) AS n FROM tasks').get().n;
+    const name = '我自己起的来源名';
+    const account = await addAccount(database, name, `${base}/dav/`, username, password);
+    const accountId = account.accountId;
+    assert.ok(accountId);
+    const lists = await reminders.getReminderLists(database, accountId, { refresh: true });
+    const selected = lists.find((/** @type {{listUrl: string, enabled: boolean}} */ list) => list.listUrl.endsWith('/tasks/'));
+    assert.ok(selected);
+    assert.equal(selected.enabled, false, 'account discovery must not enable sync automatically');
+    await reminders.sync();
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM tasks').get().n, before);
+    reminders.updateReminderSelection(database, accountId, selected.listUrl, { enabled: true, targetModule: 'tasks' });
+    await reminders.sync();
+    const imported = /** @type {Array<{id: number, external_uid: string, external_source: string}>} */ (
+      database.prepare("SELECT * FROM tasks WHERE external_source = 'caldav' AND external_account_id = ?").all(accountId)
+    );
+    assert.ok(imported.some((task) => task.external_uid === 'http-todo-smoke@yuvomi.test'));
+    assert.equal(imported.some((task) => task.external_source === 'caldav-server'), false);
+    const catalog = await request('/api/v1/tasks/lists');
+    assert.ok(JSON.parse(catalog.body).data.some((/** @type {{provider: string, account_name: string}} */ list) => list.provider === 'caldav' && list.account_name === name));
+    const serverObject = await request(`/dav/user-${userId}/tasks/http-todo-smoke.ics`);
+    assert.equal(serverObject.status, 200);
+    assert.match(serverObject.body, /UID:http-todo-smoke@yuvomi.test/);
+
+    const mirror = imported.find((task) => task.external_uid === 'http-todo-smoke@yuvomi.test');
+    assert.ok(mirror);
+    const completed = await request(`/api/v1/tasks/${mirror.id}/status`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'done' }),
+    });
+    assert.equal(completed.status, 200, completed.body);
+    await reminders.sync();
+    const updatedOnServer = await request(`/dav/user-${userId}/tasks/http-todo-smoke.ics`);
+    assert.equal(updatedOnServer.status, 200);
+    assert.match(updatedOnServer.body, /STATUS:COMPLETED/);
+    assert.equal(database.prepare("SELECT COUNT(*) AS n FROM tasks WHERE external_source = 'caldav-server'").get().n, 0);
   });
 }

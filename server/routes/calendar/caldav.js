@@ -103,13 +103,10 @@ router.post('/caldav/accounts', requireAdmin, validateRequest(), async (req, res
     res.json({ data: result });
   } catch (err) {
     if (err instanceof RefusedNowError) return err.respond(res);
-    // Die zwei Faelle, die die App selbst kennt (#1909). Alles andere ist eine
-    // Absage des fremden Servers: die Seite zeigt dem Admin ihre Klasse.
+    // Only a duplicate account is a local refusal. All other failures come
+    // from the remote connection; an empty collection list is valid.
     if (err.code === 'caldav_account_exists') {
       return res.status(409).json({ error: err.message, code: 409, reason: 'caldav_account_exists' });
-    }
-    if (err.code === 'caldav_no_calendars') {
-      return res.status(400).json({ error: err.message, code: 400, reason: 'caldav_no_calendars' });
     }
     sendCaldavFailure(res, err, 'CalDAV account creation failed:');
   }

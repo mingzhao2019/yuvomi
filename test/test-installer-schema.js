@@ -240,8 +240,7 @@ const INTENTIONALLY_NOT_IN_INSTALLER = {
 
   // Native CalDAV runs the embedded Radicale adapter as an optional service.
   // These values are advanced/manual operations settings, not first-install
-  // questions; the public enable switch also exists in the admin UI.
-  CALDAV_SERVER_ENABLED: 'Native CalDAV is enabled from the admin settings; the env switch is an advanced deployment override.',
+  // questions; the service enable switch is managed only in the admin UI.
   YUVOMI_CALDAV_PYTHON: 'Advanced path override for the embedded Radicale Python runtime; production images provide the default path.',
   PYTHONPATH: 'Advanced Python module-path override for the embedded Radicale runtime, maintained by the operator.',
   CALDAV_RADICALE_LOG_LEVEL: 'Advanced logging detail for the embedded Radicale process, not an installation decision.',

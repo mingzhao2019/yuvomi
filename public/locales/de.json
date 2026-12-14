@@ -2724,7 +2724,7 @@
         "caldavTitle": "CalDAV Kalender",
         "nativeCaldav": {
             "title": "Nativer CalDAV-Server",
-            "description": "Kalender- und Erinnerungs-Apps mit lokalen Daten verbinden. Im Client erstellte Listen erscheinen direkt in den lokalen Yuvomi-Aufgaben.",
+            "description": "Ein unabhängiger CalDAV-Server ohne vorgegebene Kalender oder Aufgabenlisten. Serverdaten sind vom Yuvomi-Client getrennt.",
             "enable": "CalDAV-Server aktivieren",
             "disabled": "Server deaktiviert.",
             "ready": "Server läuft.",
@@ -2732,11 +2732,11 @@
             "applying": "Wird übernommen…",
             "loadFailed": "CalDAV-Einstellungen konnten nicht geladen werden.",
             "address": "Serveradresse",
-            "credentialsHint": "Verwende diesen Benutzernamen und dein Yuvomi-Anmeldepasswort. Aktualisiere nach einer Passwortänderung auch den Client. Eine Provider-Verbindung zu Yuvomi selbst ist nicht nötig.",
+            "credentialsHint": "Verwende diesen Benutzernamen und dein Yuvomi-Anmeldepasswort. Für Serverdaten in Yuvomi ein CalDAV-Synchronisationskonto manuell hinzufügen, die Quelle benennen und Listen auswählen.",
             "username": "Benutzername",
             "collections": "Kalender und Aufgabenlisten"
         },
-        "caldavCollectionDeleteDetail": "Die Sammlung und alle lokal gespeicherten Kalender- oder Aufgabendaten werden dauerhaft entfernt. Auf dem externen CalDAV-Server wird nichts gelöscht.",
+        "caldavCollectionDeleteDetail": "Diese CalDAV-Server-Sammlung und ihre Objekte werden dauerhaft gelöscht. Yuvomi-Clientdaten werden nicht direkt gelöscht; verbundene Clients erhalten die Löschungen bei der Synchronisation.",
         "birthdayFeedTitle": "Geburtstagskalender exportieren",
         "birthdayFeedDescription": "Alle gespeicherten Geburtstage und Namenstage als jährliche ganztägige Termine, auch ohne Erinnerung. In jeder Kalender-App mit ICS-Unterstützung abonnierbar.",
         "feedExportTitle": "Kalender-Feed exportieren",

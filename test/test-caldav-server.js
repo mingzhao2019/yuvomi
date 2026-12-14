@@ -17,6 +17,8 @@ import assert from 'node:assert/strict';
 const dbmod = await import('../server/db.js');
 const database = dbmod.get();
 const store = await import('../server/services/caldav-server-store.js');
+const { createCaldavStore } = await import('../server/services/caldav-dav-store.ts');
+const davStore = createCaldavStore(database);
 const auth = await import('../server/services/caldav-server-auth.js');
 const profiles = await import('../server/services/caldav-client-profiles.js');
 const {
@@ -29,9 +31,9 @@ const { ensureDefaultCalendar } = await import('../server/services/local-calenda
 const { setTaskReminderOutboundDirty } = await import('../server/services/caldav-task-reminders.js');
 const { hashPassword } = await import('../server/utils/password.js');
 
-let userId;
-let memberId;
-let calendarId;
+/** @type {number} */ let userId;
+/** @type {number} */ let memberId;
+/** @type {number} */ let calendarId;
 
 before(async () => {
   const user = database.prepare(`
@@ -2148,4 +2150,143 @@ test('a visibility refresh does not discard another principal\'s snapshot href',
     () => store.getObject(memberId, calendarKey(), source.href),
     (error) => error.status === 404,
   );
+});
+
+test('independent DAV starts empty even when application and legacy collections exist', () => {
+  assert.ok(store.getCollections(userId).length > 0);
+  assert.deepEqual(davStore.getCollections(userId), []);
+  assert.deepEqual(davStore.discover(userId, `user-${userId}`, `/user-${userId}/`, '1').children, []);
+  assert.throws(() => davStore.readableCollectionInfo(userId, 'tasks:local'), davStatus(404));
+  assert.throws(() => davStore.readableCollectionInfo(userId, calendarKey()), davStatus(404));
+});
+
+function applicationState() {
+  return Object.fromEntries(['tasks', 'task_lists', 'calendar_events', 'local_calendars', 'caldav_accounts', 'reminders']
+    .map((table) => [table, database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+}
+
+/** @param {number} status */
+function davStatus(status) {
+  return (/** @type {unknown} */ error) => error instanceof Error && 'status' in error && error.status === status;
+}
+
+const newDavCollection = (/** @type {string} */ href, component = 'VTODO', owner = userId) => davStore.createCollection(
+  owner, `user-${owner}`, `/user-${owner}/${href}/`,
+  { tag: 'VCALENDAR', 'C:supported-calendar-component-set': component, 'D:displayname': href },
+);
+
+test('independent DAV CRUD never touches client data, sync accounts, defaults or reminders', () => {
+  const before = applicationState();
+  const list = newDavCollection('standalone-list');
+  const target = newDavCollection('standalone-target');
+  const raw = recurringTodoIcs({ uid: 'isolated@test' });
+  const created = davStore.writeObject(userId, list.key, raw, { href: 'one.ics', ifNoneMatch: '*' });
+  assert.equal(created.object.raw_ics, raw);
+  davStore.setCollectionMeta(userId, list.key, { 'D:displayname': 'My list' });
+  const moved = davStore.moveObject(userId, list.key, 'one.ics', target.key, 'two.ics', { ifMatch: created.object.etag });
+  assert.equal(moved.object.raw_ics, raw);
+  davStore.deleteObject(userId, target.key, 'two.ics', { ifMatch: moved.object.etag });
+  davStore.deleteCollection(userId, list.key);
+  davStore.deleteCollection(userId, target.key);
+  assert.deepEqual(applicationState(), before);
+  assert.deepEqual(davStore.getCollections(userId), []);
+});
+
+test('isolated VEVENT storage preserves full ICS without creating an application event', () => {
+  const before = applicationState();
+  const list = newDavCollection('standalone-events', 'VEVENT');
+  const raw = seriesEventIcs({ uid: 'isolated-event@test' });
+  const created = davStore.writeObject(userId, list.key, raw, { href: 'event.ics' });
+  assert.equal(davStore.getObject(userId, list.key, 'event.ics').object.raw_ics, raw);
+  assert.throws(() => davStore.writeObject(userId, list.key, todoIcs(), { href: 'wrong.ics' }), davStatus(400));
+  assert.equal(created.info.displayName, 'standalone-events');
+  davStore.deleteCollection(userId, list.key);
+  assert.deepEqual(applicationState(), before);
+});
+
+test('independent DAV enforces ETags, UID uniqueness, MOVE and deletion sync', () => {
+  const list = newDavCollection('standalone-etags');
+  const raw = todoIcs({ uid: 'isolated-etag@test' });
+  const created = davStore.writeObject(userId, list.key, raw, { href: 'a.ics', ifNoneMatch: '*' });
+  assert.throws(() => davStore.writeObject(userId, list.key, raw, { href: 'a.ics', ifNoneMatch: '*' }), davStatus(412));
+  assert.throws(() => davStore.writeObject(userId, list.key, raw, { href: 'b.ics' }), davStatus(409));
+  assert.throws(() => davStore.deleteObject(userId, list.key, 'a.ics', { ifMatch: '"stale"' }), davStatus(412));
+  const initial = davStore.syncObjects(userId, list.key);
+  davStore.moveObject(userId, list.key, 'a.ics', list.key, 'b.ics', { ifMatch: created.object.etag });
+  const delta = davStore.syncObjects(userId, list.key, initial.token);
+  assert.deepEqual(delta.hrefs.sort(), ['a.ics', 'b.ics']);
+  davStore.deleteObject(userId, list.key, 'b.ics');
+  assert.deepEqual(davStore.syncObjects(userId, list.key, delta.token).hrefs, ['b.ics']);
+  assert.throws(() => davStore.syncObjects(memberId, list.key, delta.token), davStatus(404));
+  davStore.deleteCollection(userId, list.key);
+});
+
+test('independent DAV permissions use collection ACL, never application task visibility', () => {
+  const list = newDavCollection('standalone-access');
+  davStore.writeObject(userId, list.key, todoIcs(), { href: 'a.ics' });
+  assert.throws(() => davStore.listObjects(memberId, list.key), davStatus(404));
+  davStore.replaceCollectionAccessByHref(userId, list.href, [{ user_id: memberId, access: 'read' }]);
+  assert.equal(davStore.listObjects(memberId, list.key).objects.length, 1);
+  assert.equal(davStore.permissionsForPath(memberId, `user-${memberId}`, `/user-${memberId}/${list.href}/a.ics`), 'r');
+  assert.throws(() => davStore.deleteObject(memberId, list.key, 'a.ics'), {
+    status: 403, code: 'caldav_collection_read_only',
+  });
+  assert.throws(() => davStore.listCollectionAudit(memberId), {
+    status: 403, code: 'admin_required',
+  });
+  davStore.replaceCollectionAccessByHref(userId, list.href, [{ user_id: memberId, access: 'write' }]);
+  davStore.deleteObject(memberId, list.key, 'a.ics');
+  assert.throws(() => davStore.deleteCollection(memberId, list.key), {
+    status: 403, code: 'caldav_collection_read_only',
+  });
+  davStore.deleteCollection(userId, list.key);
+});
+
+test('hosting stays independent when client calendar and tasks modules are disabled', () => {
+  const permission = database.prepare(`INSERT INTO access_permissions
+    (subject_type, subject_id, resource_type, resource_key, access)
+    VALUES ('user', ?, 'module', ?, 'none')
+    ON CONFLICT(subject_type, subject_id, resource_type, resource_key) DO UPDATE SET access = 'none'`);
+  permission.run(String(memberId), 'calendar');
+  permission.run(String(memberId), 'tasks');
+  try {
+    const list = newDavCollection('standalone-no-client-module', 'VTODO', memberId);
+    const saved = davStore.writeObject(memberId, list.key, todoIcs({ uid: 'no-client-module@test' }), { href: 'a.ics' });
+    assert.equal(davStore.listObjects(memberId, list.key).objects.length, 1);
+    assert.equal(saved.info.readOnly, false);
+    davStore.deleteCollection(memberId, list.key);
+  } finally {
+    database.prepare(`DELETE FROM access_permissions WHERE subject_type = 'user' AND subject_id = ?
+      AND resource_type = 'module' AND resource_key IN ('calendar', 'tasks')`).run(String(memberId));
+  }
+});
+
+test('isolation migration preserves explicit DAV snapshots without copying application defaults', async () => {
+  const { default: Database } = await import('../server/utils/sqlite-driver.js');
+  const { default: migration } = await import('../server/migrations/0306.ts');
+  const conn = new Database(':memory:');
+  try {
+    conn.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY);
+      INSERT INTO users VALUES (1), (2);
+      CREATE TABLE task_lists (id INTEGER PRIMARY KEY, name TEXT);
+      INSERT INTO task_lists VALUES (1, 'iOS test');
+      CREATE TABLE local_calendars (id INTEGER PRIMARY KEY, name TEXT, color TEXT);
+      INSERT INTO local_calendars VALUES (1, 'Application default', '#ffffff');
+      CREATE TABLE caldav_server_collection_paths (id INTEGER PRIMARY KEY, href TEXT, calendar_id INTEGER,
+        task_list_id INTEGER, created_by INTEGER, created_at TEXT, created_via TEXT);
+      INSERT INTO caldav_server_collection_paths VALUES
+        (1, 'cal-1', 1, NULL, 1, '2026-12-12', 'application'),
+        (2, 'ios-test', NULL, 1, 1, '2026-12-12', 'caldav');
+      CREATE TABLE caldav_server_objects (collection_key TEXT, href TEXT, uid TEXT, raw_ics TEXT, etag TEXT, last_modified TEXT);
+      INSERT INTO caldav_server_objects VALUES ('calendar:1', 'default.ics', 'default', 'keep legacy', 'a', '2026-12-12'),
+        ('task-list:1', 'todo.ics', 'todo', 'keep raw ICS', 'b', '2026-12-12');
+      CREATE TABLE caldav_server_collection_access (collection_id INTEGER, user_id INTEGER, access TEXT);
+      INSERT INTO caldav_server_collection_access VALUES (2, 2, 'read');`);
+    conn.exec(migration.up);
+    assert.deepEqual(conn.prepare('SELECT href FROM dav_collections').all(), [{ href: 'ios-test' }]);
+    assert.equal(conn.prepare('SELECT raw_ics FROM dav_objects').get().raw_ics, 'keep raw ICS');
+    assert.equal(conn.prepare('SELECT access FROM dav_collection_access').get().access, 'read');
+    assert.equal(conn.prepare('SELECT COUNT(*) AS n FROM caldav_server_objects').get().n, 2);
+    assert.equal(conn.prepare('SELECT COUNT(*) AS n FROM task_lists').get().n, 1);
+  } finally { conn.close(); }
 });

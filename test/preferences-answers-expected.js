@@ -201,6 +201,11 @@ const CURRENT_PREFERENCE_DEFAULTS = {
 for (const answer of Object.values(EXPECTED)) {
   const data = answer.body && typeof answer.body === 'object' && 'data' in answer.body
     ? answer.body.data : null;
+  // This household flag also belongs to the paired display's allowlist; the
+  // personal defaults below must still stay out of those filtered responses.
+  if (data && typeof data === 'object' && Object.hasOwn(data, 'tasks_subtasks_expanded')) {
+    data.tasks_show_creator = false;
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.hasOwn(data, 'visible_meal_types')) continue;
   if (Array.isArray(data.calendar_default_reminders) && data.calendar_default_reminders.length === 0) {
     data.calendar_default_reminders = [15];

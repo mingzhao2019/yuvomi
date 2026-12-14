@@ -2677,7 +2677,7 @@
         "caldavTitle": "CalDAV Calendars",
         "nativeCaldav": {
             "title": "Native CalDAV server",
-            "description": "Connect calendar and reminders apps to your local data. Lists created by a client appear directly in Yuvomi's local tasks.",
+            "description": "An independent CalDAV server with no calendars or task lists by default. Server data is isolated from the Yuvomi client.",
             "enable": "Enable CalDAV server",
             "disabled": "Server disabled.",
             "ready": "Server running.",
@@ -2685,11 +2685,11 @@
             "applying": "Applying…",
             "loadFailed": "Could not load CalDAV settings.",
             "address": "Server address",
-            "credentialsHint": "Use this username and your Yuvomi sign-in password. Update the client when you change your password. No Provider connection to Yuvomi itself is needed.",
+            "credentialsHint": "Use this username and your Yuvomi sign-in password. To use server data in Yuvomi, manually add a CalDAV sync account, choose its source name and select lists.",
             "username": "Username",
             "collections": "Calendars and task lists"
         },
-        "caldavCollectionDeleteDetail": "This collection and all of its locally stored calendar or task data will be removed permanently. Nothing will be deleted from the external CalDAV server.",
+        "caldavCollectionDeleteDetail": "This CalDAV server collection and its objects will be removed permanently. Yuvomi client data is not deleted directly; connected clients receive the deletions when they sync.",
         "birthdayFeedTitle": "Birthday calendar export",
         "birthdayFeedDescription": "All saved birthdays and name days as yearly all-day events, including those with reminders off. Subscribe in any calendar app that supports ICS.",
         "feedExportTitle": "Export calendar feed",

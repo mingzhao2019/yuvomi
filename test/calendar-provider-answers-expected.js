@@ -184,7 +184,7 @@ const EXPECTED = {
   "cd add": {"status":200,"body":{"data":{"accountId":1,"calendars":[{"url":"http://127.0.0.1:<dav>/cal/family/","name":"Familie","color":"#4A90E2","enabled":false,"writable":null}]}}},
   "cd add duplicate": {"status":409,"body":{"error":"Account with this URL and username already exists.","code":409,"reason":"caldav_account_exists"}},
   "cd add second": {"status":200,"body":{"data":{"accountId":2,"calendars":[{"url":"http://127.0.0.1:<dav>/cal/family/","name":"Familie","color":"#4A90E2","enabled":false,"writable":null}]}}},
-  "cd add no calendars": {"status":400,"body":{"error":"CalDAV connection failed: Connected, but no calendars found.","code":400,"reason":"caldav_no_calendars"}},
+  "cd add no calendars": {"status":200,"body":{"data":{"accountId":3,"calendars":[]}}},
   "cd add refused": {"status":502,"body":{"error":"The CalDAV server refused the request or could not be reached.","code":502,"reason":"remote_auth_failed","detail":"HTTP 401"}},
   "cd add name empty": {"status":400,"body":{"error":"Missing required fields.","code":400}},
   "cd add url empty": {"status":400,"body":{"error":"Missing required fields.","code":400}},

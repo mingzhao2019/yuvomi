@@ -8,6 +8,7 @@
 
 import { api } from '/api.js';
 import { getLocale, t } from '/i18n.js';
+import { esc } from '/utils/html.js';
 import { confirmModal, refocusAfterRender } from '/components/modal.js';
 import { mountLoadError } from '/utils/empty-state.js';
 import { errorSentence } from '/utils/friendly-error.js';
@@ -84,7 +85,11 @@ export function taskListLabel(list: TaskList | null | undefined) {
 
 export function taskListSourceLabel(provider: string) {
   if (provider === 'local') return t('tasks.taskListLocal');
-  if (provider === 'caldav') return 'CalDAV';
+  if (provider === 'caldav') {
+    const names = [...new Set(state.taskLists.filter((list) => list.provider === provider)
+      .map((list) => list.account_name?.trim()).filter(Boolean))];
+    return names.length ? names.join(' / ') : 'CalDAV';
+  }
   if (provider === 'microsoft_todo') return 'Microsoft To Do';
   return provider || t('tasks.taskListLabel');
 }
@@ -516,7 +521,7 @@ function appendTaskListNavButton(parent: HTMLElement, item: any, container: HTML
   const icon = source
     ? (item.key === 'all' ? 'inbox' : item.key === 'local' ? 'hard-drive' : item.key === 'microsoft_todo' ? 'list-checks' : 'cloud')
     : 'list';
-  button.insertAdjacentHTML('beforeend', `<i data-lucide="${icon}" class="task-list-nav__icon" aria-hidden="true"></i><span class="task-list-nav__text"><span class="task-list-nav__label">${taskListLabel(item)}</span>${!source && taskListIsDisconnected(item) && isConcreteTaskList(item) ? `<span class="task-list-nav__status">${t('tasks.taskListSyncDisabled')}</span>` : ''}</span>`);
+  button.insertAdjacentHTML('beforeend', `<i data-lucide="${icon}" class="task-list-nav__icon" aria-hidden="true"></i><span class="task-list-nav__text"><span class="task-list-nav__label">${esc(taskListLabel(item))}</span>${!source && taskListIsDisconnected(item) && isConcreteTaskList(item) ? `<span class="task-list-nav__status">${t('tasks.taskListSyncDisabled')}</span>` : ''}</span>`);
   button.addEventListener('click', () => source ? activateTaskListSource(item, container) : activateTaskListScope(item.id, container));
   if (source) {
     parent.appendChild(button);
@@ -540,7 +545,7 @@ function renderMobileTaskListNav(parent: HTMLElement, groups: ReturnType<typeof 
   source.className = 'form-input task-list-mobile-select';
   source.id = 'task-source-mobile-select';
   source.setAttribute('aria-label', t('tasks.taskSourceLabel'));
-  source.insertAdjacentHTML('beforeend', groups.map((group) => `<option value="${group.key}"${taskListSourceKeyForScope() === group.key ? ' selected' : ''}>${group.name}</option>`).join(''));
+  source.insertAdjacentHTML('beforeend', groups.map((group) => `<option value="${esc(group.key)}"${taskListSourceKeyForScope() === group.key ? ' selected' : ''}>${esc(group.name)}</option>`).join(''));
   source.addEventListener('change', () => {
     const group = groups.find((entry) => entry.key === source.value);
     if (group) activateTaskListSource(group, container);
@@ -553,7 +558,7 @@ function renderMobileTaskListNav(parent: HTMLElement, groups: ReturnType<typeof 
   list.disabled = !group || group.key === 'all';
   const resetProvider = group?.key && group.key !== 'all' && group.lists.some((item) => String(item.id) === String(state.activeTaskListId))
     ? group.key : '';
-  list.insertAdjacentHTML('beforeend', group?.lists.map((item) => `<option value="${item.id}"${String(state.activeTaskListId) === String(item.id) ? ' selected' : ''}>${taskListOptionLabel(item)}</option>`).join('') || `<option value="">${t('tasks.taskListSelect')}</option>`);
+  list.insertAdjacentHTML('beforeend', group?.lists.map((item) => `<option value="${esc(item.id)}"${String(state.activeTaskListId) === String(item.id) ? ' selected' : ''}>${esc(taskListOptionLabel(item))}</option>`).join('') || `<option value="">${t('tasks.taskListSelect')}</option>`);
   list.addEventListener('change', () => { if (list.value) activateTaskListScope(list.value, container); });
   mobile.append(source, list);
   if (resetProvider) mobile.appendChild(makeTaskListResetButton(resetProvider, container));

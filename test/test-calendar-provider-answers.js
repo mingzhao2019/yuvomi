@@ -540,6 +540,7 @@ const STEPS = [
   ['cd add duplicate', 'POST', `${C}/caldav/accounts`, { name: 'Doppelt', caldavUrl: dav.url, username: 'u', password: 'p' }],
   ['cd add second', 'POST', `${C}/caldav/accounts`, { name: 'Zweites', caldavUrl: dav.url, username: 'v', password: 'p' }],
   ['cd add no calendars', 'POST', `${C}/caldav/accounts`, { name: 'Leer', caldavUrl: empty.url, username: 'u', password: 'p' }],
+  () => { database().prepare('DELETE FROM caldav_accounts WHERE id = ?').run(answered['cd add no calendars'].body.data.accountId); },
   () => { empty.refuse({ method: 'PROPFIND', status: 401 }); },
   ['cd add refused', 'POST', `${C}/caldav/accounts`, { name: 'Abgelehnt', caldavUrl: empty.url, username: 'u', password: 'p' }],
   () => { empty.allowAll(); },

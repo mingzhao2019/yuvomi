@@ -2607,7 +2607,7 @@
         "caldavTitle": "CalDAV 日历",
         "nativeCaldav": {
             "title": "原生 CalDAV 服务端",
-            "description": "让日历和提醒事项客户端连接本地数据。客户端创建的列表会直接出现在 Yuvomi 本地任务中。",
+            "description": "独立的 CalDAV 服务端，默认没有任何日历或任务列表。服务端数据与 Yuvomi 客户端隔离。",
             "enable": "启用 CalDAV 服务端",
             "disabled": "服务已关闭。",
             "ready": "服务正在运行。",
@@ -2615,11 +2615,11 @@
             "applying": "正在应用…",
             "loadFailed": "无法加载 CalDAV 设置。",
             "address": "服务端地址",
-            "credentialsHint": "使用这里的用户名和你登录 Yuvomi 的密码。修改密码后，请更新客户端保存的密码。无需在 Provider 同步中连接 Yuvomi 自己。",
+            "credentialsHint": "使用这里的用户名和 Yuvomi 登录密码。需要在 Yuvomi 中使用服务端数据时，请手动添加 CalDAV 同步账户、填写来源名称并选择列表。",
             "username": "用户名",
             "collections": "日历和任务列表"
         },
-        "caldavCollectionDeleteDetail": "这会永久删除此集合及其本地保存的日历或任务数据，不会删除外部 CalDAV 服务器上的任何内容。",
+        "caldavCollectionDeleteDetail": "这会永久删除此 CalDAV 服务端集合及其中的对象；不会直接删除 Yuvomi 客户端数据，已连接的客户端会在同步时收到删除变化。",
         "birthdayFeedTitle": "导出生日日历",
         "birthdayFeedDescription": "所有已保存的生日和命名日均以每年重复的全天活动导出，包括关闭提醒的记录。可在任何支持 ICS 的日历应用中订阅。",
         "feedExportTitle": "导出日历订阅源",
