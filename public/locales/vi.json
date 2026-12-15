@@ -2615,8 +2615,9 @@
         "backupSchedulerTriggeredToast": "Sao lưu được tạo thành công.",
         "caldavTitle": "Lịch CalDAV",
         "nativeCaldav": {
-            "title": "Máy chủ CalDAV tích hợp",
-            "description": "Kết nối ứng dụng lịch và công việc với dữ liệu Yuvomi cục bộ.",
+            "title": "Máy chủ CalDAV / CardDAV tích hợp",
+            "description": "Radicale gốc lưu lịch, công việc và liên hệ tách biệt với dữ liệu Yuvomi. Ban đầu không có bộ sưu tập nào.",
+            "backupHint": "Tệp máy chủ nằm trong thư mục radicale trên ổ dữ liệu. Bản sao lưu cơ sở dữ liệu không chứa các tệp này; hãy sao lưu cả thư mục đó.",
             "enable": "Bật máy chủ CalDAV",
             "disabled": "Máy chủ đã tắt.",
             "ready": "Máy chủ đang chạy.",
@@ -2626,7 +2627,7 @@
             "address": "Địa chỉ máy chủ",
             "credentialsHint": "Dùng tên người dùng này và mật khẩu đăng nhập Yuvomi của bạn. Khi đổi mật khẩu, hãy cập nhật cả mật khẩu đã lưu trong ứng dụng khách.",
             "username": "Tên người dùng",
-            "collections": "Lịch và danh sách công việc"
+            "collections": "Lịch, danh sách công việc và sổ địa chỉ"
         },
         "caldavCollectionDeleteDetail": "Bộ sưu tập này và toàn bộ dữ liệu lịch hoặc tác vụ được lưu cục bộ sẽ bị xóa vĩnh viễn. Không có dữ liệu nào trên máy chủ CalDAV bên ngoài bị xóa.",
         "birthdayFeedTitle": "Xuất lịch sinh nhật",

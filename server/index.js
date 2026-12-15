@@ -220,6 +220,7 @@ app.use(createRestoreWriteGate(db.isRestoreRunning, db.isDatabaseOpen));
 // DAV payloads are not JSON. Keep the public proxy and loopback adapter before
 // the global parsers so text/calendar and PROPFIND XML arrive unchanged.
 app.use('/.well-known/caldav', caldavWellKnownRouter);
+app.use('/.well-known/carddav', caldavWellKnownRouter);
 app.use('/dav', caldavDavRouter);
 app.use('/__internal/caldav', caldavServerInternalRouter);
 app.use(express.json({ limit: BODY_LIMIT }));

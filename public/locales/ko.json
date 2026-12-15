@@ -2686,8 +2686,9 @@
         "backupWebdavEnvHint": "이 구성은 환경 변수로 제어되며 여기서 편집할 수 없습니다.",
         "caldavTitle": "CalDAV 캘린더",
         "nativeCaldav": {
-            "title": "내장 CalDAV 서버",
-            "description": "캘린더 및 할 일 앱을 Yuvomi 로컬 데이터에 연결합니다.",
+            "title": "내장 CalDAV / CardDAV 서버",
+            "description": "기본 Radicale로 캘린더, 할 일, 연락처를 저장합니다. Yuvomi 앱 데이터와 분리되며 처음에는 컬렉션이 없습니다.",
+            "backupHint": "서버 파일은 데이터 볼륨의 radicale 디렉터리에 저장됩니다. 앱 데이터베이스 백업에는 포함되지 않으므로 이 디렉터리도 백업하세요.",
             "enable": "CalDAV 서버 활성화",
             "disabled": "서버가 비활성화되었습니다.",
             "ready": "서버가 실행 중입니다.",
@@ -2697,7 +2698,7 @@
             "address": "서버 주소",
             "credentialsHint": "이 사용자 이름과 Yuvomi 로그인 비밀번호를 사용하세요. 비밀번호를 변경하면 클라이언트에 저장된 비밀번호도 업데이트하세요.",
             "username": "사용자 이름",
-            "collections": "캘린더 및 할 일 목록"
+            "collections": "캘린더, 할 일 목록 및 주소록"
         },
         "caldavCollectionDeleteDetail": "이 컬렉션과 로컬에 저장된 모든 캘린더 또는 작업 데이터가 영구적으로 삭제됩니다. 외부 CalDAV 서버의 내용은 삭제되지 않습니다.",
         "birthdayFeedTitle": "생일 캘린더 내보내기",

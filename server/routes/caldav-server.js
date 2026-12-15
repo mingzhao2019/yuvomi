@@ -1,19 +1,18 @@
 /**
- * Native CalDAV endpoint and the loopback-only Node adapter used by Radicale.
+ * Native CalDAV/CardDAV proxy and loopback-only identity/permission integration.
  * The public path is intentionally mounted before Express JSON parsing so
  * text/calendar and text/vcard-like payloads reach Radicale byte-for-byte.
  */
 
 import express from 'express';
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { HttpError } from '../utils/http-error.js';
 import { canSignIn, isSplitExpenseGuest } from '../auth/users-shared.ts';
 import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
 import { authenticateCaldavRequest } from '../services/caldav-server-auth.js';
 import { caldavClientProfileContext } from '../services/caldav-client-profiles.js';
-import { createCaldavStore, MAX_ICS_BYTES } from '../services/caldav-dav-store.ts';
+import { nativeDavPermissions } from '../services/caldav-native-management.ts';
 import { activeAccountSql } from '../services/account-state.js';
 import * as db from '../db.js';
 import { getInternalSecret, getRadicaleTarget, isRadicaleReady } from '../services/caldav-radicale.js';
@@ -22,14 +21,9 @@ const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
-const activeMutations = new Map();
-const store = () => createCaldavStore(db.get());
-
+const MAX_ICS_BYTES = 2 * 1024 * 1024;
 function errorResponse(res, error) {
   const status = Number.isInteger(error?.status) ? error.status : 500;
-  // Preserve a storage refusal across Radicale's exception translation. In
-  // particular, a concurrent edit must remain HTTP 412 at the public endpoint.
-  if (res.locals?.caldavMutation) res.locals.caldavMutation.error = error;
   const body = {
     error: status >= 500 ? 'CalDAV server error.' : (error?.message || 'CalDAV request rejected.'),
     code: status,
@@ -201,8 +195,7 @@ async function publicDavProxy(req, res) {
   headers['x-remote-user'] = auth.principal;
   headers['x-yuvomi-client-profile'] = auth.profile;
   headers['x-yuvomi-client-profile-version'] = String(auth.profileVersion);
-  const requestId = randomUUID();
-  headers['x-yuvomi-request-id'] = requestId;
+  headers['x-yuvomi-caldav-internal'] = getInternalSecret() || '';
   const contentType = String(req.headers['content-type'] || '');
   const rewritesRequestBody = /xml/i.test(contentType)
     && ['ACL', 'MKCALENDAR', 'PROPFIND', 'PROPPATCH', 'REPORT'].includes(String(req.method || '').toUpperCase());
@@ -213,13 +206,6 @@ async function publicDavProxy(req, res) {
     headers['content-length'] = String(requestBody.length);
   }
 
-  const mutation = ['PUT', 'DELETE', 'MOVE', 'MKCALENDAR', 'PROPPATCH', 'ACL'].includes(req.method)
-    ? { error: null }
-    : null;
-  if (mutation) {
-    activeMutations.set(requestId, mutation);
-    res.once('close', () => activeMutations.delete(requestId));
-  }
   const upstream = http.request({
     host: '127.0.0.1',
     port: target.port,
@@ -234,10 +220,6 @@ async function publicDavProxy(req, res) {
     };
     response.once('error', failResponse);
     response.once('aborted', failResponse);
-    if (mutation?.error) {
-      response.resume();
-      return errorResponse(res, mutation.error);
-    }
     const contentType = String(response.headers['content-type'] || '');
     if (!/xml/i.test(contentType)) {
       res.status(response.statusCode || 502);
@@ -290,13 +272,8 @@ function internalRequest(req, res, next) {
   const secret = req.headers['x-yuvomi-caldav-internal'];
   const expected = getInternalSecret();
   if (!secret || !expected || secret !== expected) return res.status(404).end();
-  if (['PUT', 'POST', 'DELETE'].includes(req.method)) {
-    res.locals.caldavMutation = activeMutations.get(req.headers['x-yuvomi-request-id']);
-  }
-  // Radicale calls the health probe before it has a user-bound collection
-  // context.  The random loopback secret and socket check are sufficient for
-  // this non-data endpoint; all other adapter methods still require a
-  // validated principal below.
+  // Only identity/permission checks remain here. All object data, ETags and
+  // sync tokens are handled by native Radicale without a Node storage adapter.
   if (req.path === '/health') return next();
   const principal = String(req.headers['x-yuvomi-principal'] || '');
   const userId = userIdFromPrincipal(principal);
@@ -318,10 +295,6 @@ function internalRequest(req, res, next) {
   return next();
 }
 
-function internalClientProfileOptions(req) {
-  return { clientProfile: req.caldavInternalProfileContext };
-}
-
 const internal = express.Router();
 internal.use(internalRequest);
 
@@ -330,11 +303,10 @@ internal.get('/health', (_req, res) => res.json({ ok: true }));
 internal.get('/rights', (req, res) => {
   try {
     return res.json({
-      permissions: store().permissionsForPath(
+      permissions: nativeDavPermissions(
+        db.get(),
         req.caldavInternalUserId,
-        req.caldavInternalPrincipal,
         req.query.path || '/',
-        internalClientProfileOptions(req),
       ),
     });
   } catch (error) {
@@ -342,163 +314,6 @@ internal.get('/rights', (req, res) => {
   }
 });
 
-internal.get('/discover', (req, res) => {
-  try {
-    return res.json(store().discover(
-      req.caldavInternalUserId,
-      req.caldavInternalPrincipal,
-      req.query.path || '/',
-      req.query.depth || '0',
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.get('/collection', (req, res) => {
-  try {
-    return res.json(store().readableCollectionInfo(
-      req.caldavInternalUserId,
-      req.query.collection,
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.get('/objects', (req, res) => {
-  try {
-    const result = store().listObjects(
-      req.caldavInternalUserId,
-      req.query.collection,
-      internalClientProfileOptions(req),
-    );
-    return res.json({ info: result.info, objects: result.objects });
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.get('/object', (req, res) => {
-  try {
-    return res.json(store().getObject(
-      req.caldavInternalUserId,
-      req.query.collection,
-      req.query.href,
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.get('/sync', (req, res) => {
-  try {
-    return res.json(store().syncObjects(
-      req.caldavInternalUserId,
-      req.query.collection,
-      req.query.token || '',
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.post('/collection', express.json({ limit: '32kb' }), (req, res) => {
-  try {
-    return res.status(201).json(store().createCollection(
-      req.caldavInternalUserId,
-      req.caldavInternalPrincipal,
-      req.body?.path,
-      req.body?.props || {},
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.delete('/collection', (req, res) => {
-  try {
-    return res.json(store().deleteCollection(
-      req.caldavInternalUserId,
-      req.query.collection,
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.put('/object', express.raw({ type: '*/*', limit: MAX_ICS_BYTES }), (req, res) => {
-  try {
-    const result = store().writeObject(
-      req.caldavInternalUserId,
-      req.query.collection,
-      req.body,
-      {
-        href: req.query.href,
-        ifMatch: req.headers['x-yuvomi-if-match'] || null,
-        ifNoneMatch: req.headers['x-yuvomi-if-none-match'] || null,
-        clientProfile: req.caldavInternalProfileContext,
-      },
-    );
-    return res.status(201).json(result);
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.post('/move', express.json({ limit: '32kb' }), (req, res) => {
-  try {
-    const result = store().moveObject(
-      req.caldavInternalUserId,
-      req.body?.source_collection,
-      req.body?.source_href,
-      req.body?.target_collection,
-      req.body?.target_href,
-      {
-        ifMatch: req.headers['x-yuvomi-if-match'] || null,
-        clientProfile: req.caldavInternalProfileContext,
-      },
-    );
-    return res.json(result);
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.delete('/object', (req, res) => {
-  try {
-    return res.json(store().deleteObject(
-      req.caldavInternalUserId,
-      req.query.collection,
-      req.query.href,
-      {
-        ifMatch: req.headers['x-yuvomi-if-match'] || null,
-        clientProfile: req.caldavInternalProfileContext,
-      },
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
-
-internal.post('/meta', express.json({ limit: '32kb' }), (req, res) => {
-  try {
-    return res.json(store().setCollectionMeta(
-      req.caldavInternalUserId,
-      req.query.collection,
-      req.body || {},
-      internalClientProfileOptions(req),
-    ));
-  } catch (error) {
-    return errorResponse(res, error);
-  }
-});
 
 // The public proxy is gated by the database setting; the internal adapter is
 // additionally reachable only from loopback with the process secret.

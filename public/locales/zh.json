@@ -2606,8 +2606,9 @@
         "caldavSyncSuccess": "CalDAV 同步成功",
         "caldavTitle": "CalDAV 日历",
         "nativeCaldav": {
-            "title": "原生 CalDAV 服务端",
-            "description": "独立的 CalDAV 服务端，默认没有任何日历或任务列表。服务端数据与 Yuvomi 客户端隔离。",
+            "title": "原生 CalDAV / CardDAV 服务端",
+            "description": "使用原生 Radicale 保存日历、任务和通讯录，默认没有任何集合，与 Yuvomi 客户端数据隔离。",
+            "backupHint": "服务端文件保存在数据卷的 radicale 目录中；应用数据库备份不包含这些文件，请同时备份该目录。",
             "enable": "启用 CalDAV 服务端",
             "disabled": "服务已关闭。",
             "ready": "服务正在运行。",
@@ -2617,7 +2618,7 @@
             "address": "服务端地址",
             "credentialsHint": "使用这里的用户名和 Yuvomi 登录密码。需要在 Yuvomi 中使用服务端数据时，请手动添加 CalDAV 同步账户、填写来源名称并选择列表。",
             "username": "用户名",
-            "collections": "日历和任务列表"
+            "collections": "日历、任务列表和通讯录"
         },
         "caldavCollectionDeleteDetail": "这会永久删除此 CalDAV 服务端集合及其中的对象；不会直接删除 Yuvomi 客户端数据，已连接的客户端会在同步时收到删除变化。",
         "birthdayFeedTitle": "导出生日日历",

@@ -2768,8 +2768,9 @@
         "backupWebdavEnvHint": "Konfigurace je řízena proměnnými prostředí a nelze ji zde upravovat.",
         "caldavTitle": "CalDAV kalendáře",
         "nativeCaldav": {
-            "title": "Vestavěný server CalDAV",
-            "description": "Připojte aplikace kalendáře a úkolů k místním datům Yuvomi.",
+            "title": "Vestavěný server CalDAV / CardDAV",
+            "description": "Nativní Radicale ukládá kalendáře, úkoly a kontakty odděleně od dat aplikace Yuvomi. Ve výchozím stavu neobsahuje žádné kolekce.",
+            "backupHint": "Soubory serveru jsou ve složce radicale na datovém svazku. Zálohy databáze aplikace je neobsahují; zálohujte i tuto složku.",
             "enable": "Zapnout server CalDAV",
             "disabled": "Server je vypnutý.",
             "ready": "Server běží.",
@@ -2779,7 +2780,7 @@
             "address": "Adresa serveru",
             "credentialsHint": "Použijte toto uživatelské jméno a přihlašovací heslo do Yuvomi. Po změně hesla jej aktualizujte i v klientovi.",
             "username": "Uživatelské jméno",
-            "collections": "Kalendáře a seznamy úkolů"
+            "collections": "Kalendáře, seznamy úkolů a adresáře"
         },
         "caldavCollectionDeleteDetail": "Tato kolekce a všechna místně uložená data kalendáře nebo úkolů budou trvale odstraněna. Z externího serveru CalDAV se nic nesmaže.",
         "birthdayFeedTitle": "Exportovat kalendář narozenin",

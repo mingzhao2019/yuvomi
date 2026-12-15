@@ -1251,10 +1251,13 @@ The widget is not offered at all while it has no row to show, in the same way th
 
 **Visibility (migration v78):** the same `all` / `assignees` / `private` model and server-side, no-admin-bypass enforcement described under [Tasks](#tasks) applies to calendar events, on every read path (list, detail, upcoming, search, MCP). **The write paths use the same clause (v2.64.1, GHSA-fmrw-mmjw-5v9c):** `PUT` and `DELETE /api/v1/calendar/:id` load the event through `loadVisibleEvent()` (`server/routes/calendar/crud/core.ts`) and answer `404` for an event the caller cannot see, as the tasks routes do - before that they loaded by id alone, so a member could overwrite, un-hide or delete another member's private appointment. It is an **in-app** control — the ICS calendar export feed is deliberately not filtered by it. Set via the visibility selector in the event dialog.
 
-### Independent CalDAV server (custom, migration 306)
+### Native CalDAV / CardDAV server (custom, migrations 306–307)
 
-The opt-in `/dav/` service has its own `dav_collections`, `dav_objects`,
-`dav_collection_access` and metadata-only `dav_audit_log` tables. New installations
+The opt-in `/dav/` service uses Radicale's native `multifilesystem` storage for
+calendar/task objects and vCards, ETags, locking and durable incremental sync.
+The former SQL object store and Python storage bridge are retired. Migration 307
+adds only `dav_native_access` (owner ID, collection path, grantee ID, read/write),
+and `dav_audit_log` retains metadata-only management audit entries. New installations
 start with zero collections. Server discovery never creates or exports application
 calendars, task lists or a default reminders collection. Raw ICS, collection names,
 ETags and explicit collection ACLs are server-owned; server CRUD never mutates the
@@ -1269,6 +1272,17 @@ local-list path. Hosting settings live at `/settings/admin/caldav-server`, separ
 from client sync settings. Migration 306 copies explicitly client-created legacy
 collections, raw snapshots and grants once; existing application rows and legacy
 snapshots remain untouched, and no live bridge is retained.
+
+The native directory defaults to `radicale/` beside the application database
+(`/data/radicale` in Docker), with optional absolute `YUVOMI_DAV_STORAGE_DIR`.
+It must be backed up separately from SQLite and is not encrypted by SQLCipher.
+Both `/.well-known/caldav` and `/.well-known/carddav` redirect to `/dav/`.
+Management reads and edits native collections through DAV; it does not interpret
+object bodies. Existing SQL tables are retained for rollback/history, never
+silently exported or cleared on upgrade. A reset requires separate authorization.
+Provider recurrences outside the local completion algorithm remain provider-owned:
+show their original RRULE read-only instead of an empty recurrence editor, and
+do not send an implicit recurrence deletion when saving unrelated task fields.
 
 ### Local calendars
 

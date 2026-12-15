@@ -2606,8 +2606,9 @@
         "caldavSyncSuccess": "CalDAV-synkroniseringen lyckades",
         "caldavTitle": "CalDAV-kalendrar",
         "nativeCaldav": {
-            "title": "Inbyggd CalDAV-server",
-            "description": "Anslut kalender- och uppgiftsappar till dina lokala Yuvomi-data.",
+            "title": "Inbyggd CalDAV / CardDAV-server",
+            "description": "Inbyggda Radicale lagrar kalendrar, uppgifter och kontakter separat från Yuvomi-data. Inga samlingar skapas som standard.",
+            "backupHint": "Serverfilerna finns i mappen radicale på datavolymen. Databassäkerhetskopior innehåller dem inte; säkerhetskopiera även denna mapp.",
             "enable": "Aktivera CalDAV-server",
             "disabled": "Servern är inaktiverad.",
             "ready": "Servern körs.",
@@ -2617,7 +2618,7 @@
             "address": "Serveradress",
             "credentialsHint": "Använd det här användarnamnet och ditt Yuvomi-inloggningslösenord. Uppdatera även klienten när du byter lösenord.",
             "username": "Användarnamn",
-            "collections": "Kalendrar och uppgiftslistor"
+            "collections": "Kalendrar, uppgiftslistor och adressböcker"
         },
         "caldavCollectionDeleteDetail": "Den här samlingen och alla lokalt lagrade kalender- eller uppgiftsdata tas bort permanent. Ingenting raderas från den externa CalDAV-servern.",
         "birthdayFeedTitle": "Exportera födelsedagskalender",

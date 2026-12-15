@@ -110,6 +110,7 @@ export const TABLE_OWNERS: Readonly<Record<string, Owner>> = Object.freeze({
   dav_audit_log: 'core',
   dav_collection_access: 'core',
   dav_collections: 'core',
+  dav_native_access: 'core',
   dav_objects: 'core',
   device_pairing_codes: 'auth', // a code that signs a person in on a phone
   display_accounts: 'display',

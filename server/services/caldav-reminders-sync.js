@@ -1310,6 +1310,14 @@ function reconcileListedCollections(conn, account, serverCals) {
 function applyInboundTodo(conn, run, acc, sel, module, pending, obj, todo, taskListId = null) {
   const { listAssignees, tally } = run;
   const { account, createdBy, seenByModule, objectsByModule, taskRelations, completionTransitions } = acc;
+  // A RECURRENCE-ID component is an occurrence, not a replacement master row.
+  // Keep its UID seen (including override-only responses), but never let its
+  // dates/status overwrite the series or use a partial object for outbound.
+  // The full master object, including its exceptions, stays in objectsByModule.
+  if (todo.override) {
+    seenByModule[module].push(todo.uid);
+    return;
+  }
   try {
     // Für dieses Objekt steht die Notiz eines Uploads, der nie
     // gebucht wurde (#1882) - gleich über welches Konto er lief.

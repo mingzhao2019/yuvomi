@@ -99,7 +99,7 @@ function todoLines(data, name) {
 }
 
 let accountId;
-let listUrl;
+/** @type {string} */ let listUrl;
 
 function reset() {
   for (const table of [
@@ -548,8 +548,27 @@ test('EXDATE, RDATE oder ein geaendertes Vorkommen: die Regel allein reicht nich
     const row = rowOf(UID);
     assert.equal(row.is_recurring, 0, `${what}: als Serie eingelesen`);
     assert.equal(row.external_rrule, 'FREQ=DAILY;INTERVAL=1', `${what}: die Sperre fehlt`);
+    assert.equal(row.start_date, dayKey(0), `${what}: an exception must not overwrite the master start`);
+    assert.equal(row.due_date, dayKey(0), `${what}: an exception must not overwrite the master due date`);
     const res = await call('PATCH', `/${row.id}/status`, { status: 'done' });
     assert.equal(res.status, 409, `${what}: abgehakt`);
+  }
+});
+
+test('an override-only response preserves the existing master instead of replacing its dates or status', async () => {
+  reset();
+  const fake = /** @type {{putObject: (url: string, file: string, data: string) => void}} */ (dav);
+  fake.putObject(listUrl, FILE, appleSeries());
+  await remindersSync.sync();
+  const original = rowOf(UID);
+  const override = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', `UID:${UID}`,
+    `RECURRENCE-ID;VALUE=DATE:${icsDay(dayKey(2))}`, `DUE;VALUE=DATE:${icsDay(dayKey(3))}`,
+    'SUMMARY:One occurrence only', 'STATUS:COMPLETED', 'END:VTODO', 'END:VCALENDAR'].join('\r\n');
+  fake.putObject(listUrl, FILE, override);
+  await remindersSync.sync();
+  const after = rowOf(UID);
+  for (const field of ['id', 'title', 'start_date', 'due_date', 'status', 'external_rrule']) {
+    assert.equal(after[field], original[field], field);
   }
 });
 

@@ -19,8 +19,10 @@ function collectionPath(href) {
 function collectionCard(collection) {
   const canManage = collection.can_manage === true;
   const isCalendar = collection.component === 'VEVENT';
+  const isAddressbook = collection.component === 'VCARD';
   const name = collection.display_name || collection.href;
-  const status = t(isCalendar ? 'calendar.localCalendarEventCount' : 'tasks.tagUsageCount', {
+  const status = t(isAddressbook ? (collection.object_count === 1 ? 'contacts.countOne' : 'contacts.countMany')
+    : isCalendar ? 'calendar.localCalendarEventCount' : 'tasks.tagUsageCount', {
     count: collection.object_count ?? 0,
   });
   if (!canManage) {
@@ -138,6 +140,7 @@ function buildSection(user) {
   section.className = 'settings-section';
   section.insertAdjacentHTML('beforeend', `
     <p class="settings-card-description">${esc(t('settings.nativeCaldav.description'))}</p>
+    <p class="form-hint">${esc(t('settings.nativeCaldav.backupHint'))}</p>
     ${user?.role === 'admin' ? '<div id="native-caldav-service" class="row-carrier settings-group" aria-live="polite"></div>' : ''}
     <div class="row-carrier settings-group">
       ${settingRowHtml({

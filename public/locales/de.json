@@ -2723,8 +2723,9 @@
         "backupWebdavEnvHint": "Die Konfiguration wird über Umgebungsvariablen gesteuert und kann hier nicht bearbeitet werden.",
         "caldavTitle": "CalDAV Kalender",
         "nativeCaldav": {
-            "title": "Nativer CalDAV-Server",
-            "description": "Ein unabhängiger CalDAV-Server ohne vorgegebene Kalender oder Aufgabenlisten. Serverdaten sind vom Yuvomi-Client getrennt.",
+            "title": "Nativer CalDAV-/CardDAV-Server",
+            "description": "Natives Radicale speichert Kalender, Aufgaben und Adressbücher getrennt vom Yuvomi-Client, anfangs ohne Sammlungen.",
+            "backupHint": "Serverdateien liegen im Verzeichnis radicale auf dem Daten-Volume. Datenbank-Backups enthalten diese Dateien nicht; dieses Verzeichnis ebenfalls sichern.",
             "enable": "CalDAV-Server aktivieren",
             "disabled": "Server deaktiviert.",
             "ready": "Server läuft.",
@@ -2734,7 +2735,7 @@
             "address": "Serveradresse",
             "credentialsHint": "Verwende diesen Benutzernamen und dein Yuvomi-Anmeldepasswort. Für Serverdaten in Yuvomi ein CalDAV-Synchronisationskonto manuell hinzufügen, die Quelle benennen und Listen auswählen.",
             "username": "Benutzername",
-            "collections": "Kalender und Aufgabenlisten"
+            "collections": "Kalender, Aufgabenlisten und Adressbücher"
         },
         "caldavCollectionDeleteDetail": "Diese CalDAV-Server-Sammlung und ihre Objekte werden dauerhaft gelöscht. Yuvomi-Clientdaten werden nicht direkt gelöscht; verbundene Clients erhalten die Löschungen bei der Synchronisation.",
         "birthdayFeedTitle": "Geburtstagskalender exportieren",

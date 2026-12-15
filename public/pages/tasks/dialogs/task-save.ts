@@ -76,9 +76,13 @@ export async function handleFormSubmit(e: Event, { container = null, onChanged =
     due_date:        dueDate || null,
     assigned_to:     getSelectedUserIds(form, 'task_assigned'),
     visibility:      form.querySelector('#task-visibility')?.value || 'all',
-    is_recurring:    rrule.is_recurring ? 1 : 0,
-    recurrence_rule: rrule.recurrence_rule,
-    recurrence_from_completion: rrule.recurrence_from_completion ? 1 : 0,
+    // A provider rule outside the local editor's subset is displayed read-only.
+    // Saving its title/date must not submit an implicit "no recurrence" edit.
+    ...(form.querySelector('.task-external-recurrence') ? {} : {
+      is_recurring: rrule.is_recurring ? 1 : 0,
+      recurrence_rule: rrule.recurrence_rule,
+      recurrence_from_completion: rrule.recurrence_from_completion ? 1 : 0,
+    }),
     countdown:       form.querySelector('#task-countdown')?.checked ? 1 : 0,
     locked:          form.querySelector('#task-locked')?.checked ? 1 : 0,
     points:          Math.max(0, Math.trunc(Number(form.points?.value)) || 0),

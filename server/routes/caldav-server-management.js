@@ -9,10 +9,22 @@ import { validateRequest } from '../api/validate-request.ts';
 import * as db from '../db.js';
 import { hashPassword } from '../utils/password.js';
 import { isRadicaleReady, startRadicale, stopRadicale } from '../services/caldav-radicale.js';
-import { createCaldavStore } from '../services/caldav-dav-store.ts';
+import { createNativeDavManagement } from '../services/caldav-native-management.ts';
+import { runDbJob } from '../utils/db-job.ts';
+import { SKIPPED_FOR_RESTORE } from '../utils/restore-state.js';
 
 const router = express.Router();
-const store = () => createCaldavStore(db.get());
+/**
+ * @param {keyof ReturnType<typeof createNativeDavManagement>} method
+ * @param {unknown[]} args
+ */
+async function manage(method, ...args) {
+  const result = await runDbJob(database => Reflect.apply(createNativeDavManagement(database)[method], undefined, args));
+  if (result === SKIPPED_FOR_RESTORE) {
+    throw Object.assign(new Error('DAV management is unavailable during restore.'), { status: 503 });
+  }
+  return result;
+}
 const CREDENTIAL_NAME_MAX = 80;
 let settingsUpdate = Promise.resolve();
 
@@ -56,18 +68,18 @@ router.get('/settings', requireAuth, requireAdmin, validateRequest(), (_req, res
   });
 });
 
-router.get('/collections', requireAuth, validateRequest(), (req, res, next) => {
+router.get('/collections', requireAuth, validateRequest(), async (req, res, next) => {
   try {
-    return res.json({ data: store().listCollectionMetadata(actorId(req)) });
+    return res.json({ data: await manage('listCollectionMetadata', actorId(req)) });
   } catch (error) {
     return handleStoreError(res, next, error);
   }
 });
 
-router.get('/audit', requireAuth, requireAdmin, validateRequest(), (req, res, next) => {
+router.get('/audit', requireAuth, requireAdmin, validateRequest(), async (req, res, next) => {
   try {
     return res.json({
-      data: store().listCollectionAudit(actorId(req), {
+      data: await manage('listCollectionAudit', actorId(req), {
         limit: req.query.limit,
         beforeId: req.query.before_id,
       }),
@@ -77,10 +89,10 @@ router.get('/audit', requireAuth, requireAdmin, validateRequest(), (req, res, ne
   }
 });
 
-router.get('/collections/:href/access', requireAuth, validateRequest(), (req, res, next) => {
+router.get('/collections/:href/access', requireAuth, validateRequest(), async (req, res, next) => {
   try {
     return res.json({
-      data: store().getCollectionAccessByHref(
+      data: await manage('getCollectionAccessByHref',
         actorId(req),
         req.params.href,
         req.query.component,
@@ -91,10 +103,10 @@ router.get('/collections/:href/access', requireAuth, validateRequest(), (req, re
   }
 });
 
-router.put('/collections/:href/access', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
+router.put('/collections/:href/access', requireAuth, csrfMiddleware, validateRequest(), async (req, res, next) => {
   try {
     return res.json({
-      data: store().replaceCollectionAccessByHref(
+      data: await manage('replaceCollectionAccessByHref',
         actorId(req),
         req.params.href,
         req.body?.grants,
@@ -106,7 +118,7 @@ router.put('/collections/:href/access', requireAuth, csrfMiddleware, validateReq
   }
 });
 
-router.patch('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
+router.patch('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), async (req, res, next) => {
   try {
     const body = req.body || {};
     const props = { component: body.component };
@@ -129,16 +141,16 @@ router.patch('/collections/:href', requireAuth, csrfMiddleware, validateRequest(
         reason: 'caldav_collection_meta_empty',
       });
     }
-    const row = store().updateCollectionMetadata(actorId(req), req.params.href, props);
+    const row = await manage('updateCollectionMetadata', actorId(req), req.params.href, props);
     return res.json({ data: row });
   } catch (error) {
     return handleStoreError(res, next, error);
   }
 });
 
-router.delete('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), (req, res, next) => {
+router.delete('/collections/:href', requireAuth, csrfMiddleware, validateRequest(), async (req, res, next) => {
   try {
-    const result = store().deleteCollectionByHref(actorId(req), req.params.href, req.body?.component);
+    const result = await manage('deleteCollectionByHref', actorId(req), req.params.href, req.body?.component);
     return res.json({ data: result });
   } catch (error) {
     return handleStoreError(res, next, error);

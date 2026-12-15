@@ -691,7 +691,8 @@ test('die Aufgaben-Detailansicht führt die Leseinformationen der Karte', async 
   }
   // Der Anker ab Erledigung reist als zweites Argument mit (#658), die Zeile
   // bleibt aber die geteilte - deshalb offen bis zur Klammer statt exakt.
-  assert.match(fn, /recurrenceRow\(task\.recurrence_rule[),]/, 'Wiederholung über die geteilte Zeile');
+  assert.match(fn, /recurrenceRow\(task\.recurrence_rule \|\| task\.external_rrule[,)]/,
+    'Wiederholung über die geteilte Zeile, mit Rückfall auf die unveränderte externe Regel');
   assert.match(fn, /visibilityRow\(task\.visibility\)/, 'Sichtbarkeit über die geteilte Zeile');
   const head = src.slice(src.indexOf('function taskDetailHead'), src.indexOf('function renderTaskDetail'));
   assert.match(head, /subtitle: due\?\.label \?\? ''/, 'die Faelligkeit in den Worten der Liste');

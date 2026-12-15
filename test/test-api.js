@@ -1287,10 +1287,10 @@ test('jeder 403-Satz ohne reason sagt nur, dass die Berechtigung fehlt', () => {
       // rather than an inline response object; errorResponse() carries its
       // third argument as `reason: error.code`.
       if (file === 'services/caldav-server-store.js' && line.includes('new CaldavStoreError(403,')) return;
-      // The independent store uses fail(status, message, code); the adapter
-      // and management API carry that explicit code as the response reason.
+      // Native DAV management uses fail(status, message, code); its route
+      // carries that explicit code as the response reason.
       // A fail call without its third, literal reason still goes through the guard.
-      if (file === 'services/caldav-dav-store.ts' && /\bfail\(403, '[^']+', '[a-z_]+'\)/.test(line)) return;
+      if (file === 'services/caldav-native-management.ts' && /\bfail\(403, '[^']+', '[a-z_]+'\)/.test(line)) return;
       // Der Satz der Absage: das Literal hinter `error:` oder hinter der 403.
       const m = line.match(/error: '((?:[^'\\]|\\.)*)'/) ?? line.match(/\b403, '((?:[^'\\]|\\.)*)'/);
       if (!m) return;

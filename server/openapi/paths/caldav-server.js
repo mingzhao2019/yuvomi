@@ -26,7 +26,7 @@ export function caldavServerPaths() {
       get: op({
         summary: 'List native CalDAV collections',
         tag: 'CalDAV Server',
-        description: 'Lists independent CalDAV server VEVENT and VTODO collections visible through collection ACLs. New servers have no collections. Application calendars and tasks are never exported implicitly. The response exposes client-facing paths, display metadata, ownership and object counts, not internal keys or credentials.',
+        description: 'Lists native Radicale VEVENT, VTODO and VCARD collections visible through collection ACLs. New servers have no collections. Application calendars, tasks and contacts are never exported implicitly. Shared collection paths include their user-N owner prefix. The response exposes display metadata, ownership and object counts, not object bodies or credentials.',
       }),
     },
     '/api/v1/caldav-server/audit': {
@@ -38,7 +38,7 @@ export function caldavServerPaths() {
           { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } },
           { name: 'before_id', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } },
         ],
-        description: 'Returns metadata-only audit entries for native collection creation, display changes, member access replacement, and deletion. It never returns passwords, Authorization headers, raw ICS, or object contents. Use before_id for older pages.',
+        description: 'Returns metadata-only audit entries for management display changes, member access replacement and deletion. Native DAV request logging remains with Radicale. It never returns passwords, Authorization headers, raw ICS, vCards or object contents. Use before_id for older pages.',
         responses: {
           200: { description: 'Native CalDAV administration audit entries' },
           400: { $ref: '#/components/responses/BadRequest' },
@@ -67,7 +67,7 @@ export function caldavServerPaths() {
         tag: 'CalDAV Server',
         params: [stringPathParam('href', 'Client-facing collection path segment.')],
         stateChanging: true,
-        requestBody: jsonBody(null, 'Body: { grants: [{ user_id: number, access: "read"|"write" }], component?: "VEVENT"|"VTODO" }. Replaces the complete explicit grant list; only active household members may be listed. Grants apply to objects in this independent server collection, not to application tasks or calendars.'),
+        requestBody: jsonBody(null, 'Body: { grants: [{ user_id: number, access: "read"|"write" }], component?: "VEVENT"|"VTODO"|"VCARD" }. Replaces the complete explicit grant list; only active household members may be listed. Grants apply to this native server collection, not to application rows.'),
         responses: {
           200: { description: 'Collection access grants replaced' },
           400: { $ref: '#/components/responses/BadRequest' },
@@ -84,7 +84,7 @@ export function caldavServerPaths() {
         tag: 'CalDAV Server',
         params: [stringPathParam('href', 'Client-facing collection path segment.')],
         stateChanging: true,
-        requestBody: jsonBody(null, 'Body: { display_name?: string, color?: string, component?: "VEVENT"|"VTODO" }. At least one of display_name or color is required; color applies to VEVENT collections.'),
+        requestBody: jsonBody(null, 'Body: { display_name?: string, color?: string, component?: "VEVENT"|"VTODO"|"VCARD" }. At least one of display_name or color is required; color applies to VEVENT collections.'),
         responses: {
           200: { description: 'Updated collection metadata' },
           400: { $ref: '#/components/responses/BadRequest' },

@@ -2606,8 +2606,9 @@
         "caldavSyncSuccess": "CalDAV 同步成功",
         "caldavTitle": "CalDAV 日曆",
         "nativeCaldav": {
-            "title": "原生 CalDAV 伺服器",
-            "description": "讓行事曆和待辦用戶端連線至 Yuvomi 的本機資料。",
+            "title": "原生 CalDAV / CardDAV 伺服器",
+            "description": "使用原生 Radicale 儲存行事曆、任務和通訊錄，預設沒有任何集合，與 Yuvomi 用戶端資料隔離。",
+            "backupHint": "伺服器檔案儲存在資料卷的 radicale 目錄；應用資料庫備份不包含這些檔案，請一併備份該目錄。",
             "enable": "啟用 CalDAV 伺服器",
             "disabled": "服務已關閉。",
             "ready": "服務正在執行。",
@@ -2617,7 +2618,7 @@
             "address": "伺服器位址",
             "credentialsHint": "使用這裡的使用者名稱和你登入 Yuvomi 的密碼。修改帳戶密碼後，也請更新用戶端儲存的密碼。",
             "username": "使用者名稱",
-            "collections": "行事曆和工作清單"
+            "collections": "行事曆、任務清單和通訊錄"
         },
         "caldavCollectionDeleteDetail": "這會永久刪除此集合及其本地儲存的日曆或任務資料，不會刪除外部 CalDAV 伺服器上的任何內容。",
         "birthdayFeedTitle": "匯出生日日曆",

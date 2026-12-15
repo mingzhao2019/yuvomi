@@ -242,6 +242,7 @@ const INTENTIONALLY_NOT_IN_INSTALLER = {
   // These values are advanced/manual operations settings, not first-install
   // questions; the service enable switch is managed only in the admin UI.
   YUVOMI_CALDAV_PYTHON: 'Advanced path override for the embedded Radicale Python runtime; production images provide the default path.',
+  YUVOMI_DAV_STORAGE_DIR: 'Advanced native DAV storage override; defaults beside the database on the existing data volume. A custom directory requires manual persistent mounts and backups, not a first-install wizard choice.',
   PYTHONPATH: 'Advanced Python module-path override for the embedded Radicale runtime, maintained by the operator.',
   CALDAV_RADICALE_LOG_LEVEL: 'Advanced logging detail for the embedded Radicale process, not an installation decision.',
   CALDAV_RADICALE_BACKTRACE: 'Advanced Radicale debug backtraces, disabled by default and not an installation decision.',

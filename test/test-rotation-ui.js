@@ -62,6 +62,16 @@ const wiederkehrend = (over = {}) => ({
   assigned_users: [], tags: [], documents: [], ...over,
 });
 
+test('an unmappable provider recurrence stays visible and cannot masquerade as no recurrence', () => {
+  const rule = 'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1;COUNT=3';
+  const html = tasks.renderModalContent({ task: wiederkehrend({
+    recurrence_rule: null, is_recurring: 0, external_source: 'caldav', external_rrule: rule,
+  }), users: MITGLIEDER });
+  assert.match(html, /task-external-recurrence/);
+  assert.ok(html.includes(`<code>${rule}</code>`));
+  assert.doesNotMatch(html, /id="task-rrule-freq"/);
+});
+
 /** Der Rotationsabschnitt aus dem echten Dialog-Markup, oder ''. */
 function rotationsSection(html) {
   const start = html.search(/<div class="form-group" id="task-rotation-section"[\s>]/);
@@ -291,7 +301,7 @@ function attrappenDokument(taskId = '7') {
  * Server ging - und ob die Fehlerzeile sich gemeldet hat (ein stiller Abbruch
  * waere kein Befund).
  */
-async function speichernUndSenden({ recurring, mode = '', poolIds = [], rotationRows = null, taskId = '7' }) {
+async function speichernUndSenden({ recurring, mode = '', poolIds = [], rotationRows = null, taskId = '7', externalRule = false }) {
   const calls = [];
   const record = (method) => async (path, body) => {
     calls.push({ method, path, body });
@@ -322,6 +332,7 @@ async function speichernUndSenden({ recurring, mode = '', poolIds = [], rotation
       '#task-rotation-mode': feld(mode),
       '#task-visibility': feld('all'),
       '#reminder-toggle': { checked: false },
+      '.task-external-recurrence': externalRule ? {} : null,
     },
   });
   try {
@@ -339,6 +350,15 @@ async function speichernUndSenden({ recurring, mode = '', poolIds = [], rotation
   const writes = calls.filter((c) => (c.method === 'put' || c.method === 'post') && c.path.startsWith('/tasks'));
   return { body: writes[0]?.body, writes, fehler: doc.errorNode.hidden ? null : doc.errorNode.textContent };
 }
+
+test('saving unrelated fields does not send an implicit deletion of a provider-owned recurrence', async () => {
+  const { body, fehler } = await speichernUndSenden({ recurring: false, externalRule: true });
+  assert.equal(fehler, null);
+  assert.ok(body);
+  assert.equal(Object.hasOwn(body, 'is_recurring'), false);
+  assert.equal(Object.hasOwn(body, 'recurrence_rule'), false);
+  assert.equal(Object.hasOwn(body, 'recurrence_from_completion'), false);
+});
 
 test('der Pool geht in der Reihenfolge der Auswahl als rotation_pool hinaus', async () => {
   // Der Kernfall: die Auswahl-Reihenfolge IST die Ablieferungsreihenfolge -

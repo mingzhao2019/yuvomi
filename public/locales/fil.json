@@ -2723,8 +2723,9 @@
         "backupWebdavEnvHint": "Kinokontrol ng mga environment variable ang pagsasaayos at hindi ito mae-edit dito.",
         "caldavTitle": "Mga CalDAV na Kalendaryo",
         "nativeCaldav": {
-            "title": "Naka-built-in na CalDAV server",
-            "description": "Ikonekta ang mga calendar at task app sa iyong lokal na datos sa Yuvomi.",
+            "title": "Naka-built-in na CalDAV / CardDAV server",
+            "description": "Iniimbak ng native Radicale ang mga kalendaryo, gawain at contact nang hiwalay sa data ng Yuvomi. Walang koleksyon sa simula.",
+            "backupHint": "Nasa folder na radicale ng data volume ang mga file ng server. Hindi kasama ang mga ito sa backup ng database ng app; i-backup din ang folder na ito.",
             "enable": "Paganahin ang CalDAV server",
             "disabled": "Naka-disable ang server.",
             "ready": "Gumagana ang server.",
@@ -2734,7 +2735,7 @@
             "address": "Address ng server",
             "credentialsHint": "Gamitin ang username na ito at ang iyong password sa pag-sign in sa Yuvomi. I-update rin ang client kapag nagpalit ka ng password.",
             "username": "Username ng account",
-            "collections": "Mga kalendaryo at listahan ng gawain"
+            "collections": "Mga kalendaryo, listahan ng gawain at address book"
         },
         "caldavCollectionDeleteDetail": "Permanenteng aalisin ang koleksyong ito at lahat ng lokal na naka-save na data ng kalendaryo o gawain. Walang buburahin sa panlabas na CalDAV server.",
         "birthdayFeedTitle": "I-export ang kalendaryo ng kaarawan",

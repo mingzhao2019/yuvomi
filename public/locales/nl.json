@@ -2639,8 +2639,9 @@
         "backupWebdavEnvHint": "De configuratie wordt beheerd via omgevingsvariabelen en kan hier niet worden bewerkt.",
         "caldavTitle": "CalDAV-kalenders",
         "nativeCaldav": {
-            "title": "Ingebouwde CalDAV-server",
-            "description": "Verbind agenda- en takenapps met je lokale Yuvomi-gegevens.",
+            "title": "Ingebouwde CalDAV / CardDAV-server",
+            "description": "Native Radicale slaat agenda’s, taken en contacten gescheiden van Yuvomi-gegevens op. Er worden standaard geen verzamelingen aangemaakt.",
+            "backupHint": "Serverbestanden staan in de map radicale op het datavolume. Databaseback-ups bevatten deze niet; maak ook een back-up van deze map.",
             "enable": "CalDAV-server inschakelen",
             "disabled": "Server uitgeschakeld.",
             "ready": "Server actief.",
@@ -2650,7 +2651,7 @@
             "address": "Serveradres",
             "credentialsHint": "Gebruik deze gebruikersnaam en je Yuvomi-aanmeldwachtwoord. Werk de client ook bij als je je wachtwoord wijzigt.",
             "username": "Gebruikersnaam",
-            "collections": "Agenda’s en takenlijsten"
+            "collections": "Agenda’s, takenlijsten en adresboeken"
         },
         "caldavCollectionDeleteDetail": "Deze verzameling en alle lokaal opgeslagen agenda- of taakgegevens worden permanent verwijderd. Er wordt niets van de externe CalDAV-server verwijderd.",
         "birthdayFeedTitle": "Verjaardagskalender exporteren",

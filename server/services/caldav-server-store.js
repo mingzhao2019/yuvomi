@@ -1,6 +1,6 @@
 /**
  * Legacy application-backed adapter retained for pre-isolation task history.
- * Live DAV and server-management routes use caldav-dav-store.ts instead.
+ * Live DAV uses native Radicale storage; management uses standard DAV requests.
  * Do not reconnect this module to the CalDAV server or create new projections.
  *
  * Radicale owns RFC 4791/6578 protocol handling and filtering.  This module

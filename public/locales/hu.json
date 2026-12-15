@@ -2714,8 +2714,9 @@
         "backupWebdavEnvHint": "A konfigurációt környezeti változók vezérlik, és itt nem szerkeszthető.",
         "caldavTitle": "CalDAV Naptárak",
         "nativeCaldav": {
-            "title": "Beépített CalDAV-kiszolgáló",
-            "description": "Csatlakoztassa naptár- és feladatalkalmazásait a Yuvomi helyi adataihoz.",
+            "title": "Beépített CalDAV / CardDAV-kiszolgáló",
+            "description": "A natív Radicale a naptárakat, feladatokat és névjegyeket a Yuvomi adataitól elkülönítve tárolja. Alapértelmezés szerint nincs gyűjtemény.",
+            "backupHint": "A kiszolgáló fájljai az adatkötet radicale könyvtárában vannak. Az adatbázis biztonsági mentése nem tartalmazza őket; ezt a könyvtárat is mentse.",
             "enable": "CalDAV-kiszolgáló engedélyezése",
             "disabled": "A kiszolgáló letiltva.",
             "ready": "A kiszolgáló fut.",
@@ -2725,7 +2726,7 @@
             "address": "Kiszolgáló címe",
             "credentialsHint": "Használja ezt a felhasználónevet és a Yuvomi bejelentkezési jelszavát. Jelszóváltoztatáskor frissítse a klienst is.",
             "username": "Felhasználónév",
-            "collections": "Naptárak és feladatlisták"
+            "collections": "Naptárak, feladatlisták és címjegyzékek"
         },
         "caldavCollectionDeleteDetail": "Ez a gyűjtemény és minden helyben tárolt naptár- vagy feladatadat véglegesen törlődik. A külső CalDAV-szerverről semmi sem törlődik.",
         "caldavDescription": "Csatlakoztasson több CalDAV fiókot (iCloud, Nextcloud, Radicale, Baikal, stb.) és válassza ki, mely naptárakat szinkronizálja.",

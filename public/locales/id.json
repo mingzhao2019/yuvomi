@@ -2686,8 +2686,9 @@
         "backupWebdavEnvHint": "Konfigurasi dikendalikan melalui variabel lingkungan dan tidak dapat diubah di sini.",
         "caldavTitle": "Kalender CalDAV",
         "nativeCaldav": {
-            "title": "Server CalDAV bawaan",
-            "description": "Hubungkan aplikasi kalender dan tugas ke data lokal Yuvomi Anda.",
+            "title": "Server CalDAV / CardDAV bawaan",
+            "description": "Radicale asli menyimpan kalender, tugas, dan kontak terpisah dari data aplikasi Yuvomi. Tidak ada koleksi bawaan.",
+            "backupHint": "File server berada di direktori radicale pada volume data. Cadangan basis data aplikasi tidak menyertakannya; cadangkan direktori ini juga.",
             "enable": "Aktifkan server CalDAV",
             "disabled": "Server dinonaktifkan.",
             "ready": "Server sedang berjalan.",
@@ -2697,7 +2698,7 @@
             "address": "Alamat server",
             "credentialsHint": "Gunakan nama pengguna ini dan kata sandi masuk Yuvomi Anda. Perbarui juga kata sandi di klien saat Anda mengubahnya.",
             "username": "Nama pengguna",
-            "collections": "Kalender dan daftar tugas"
+            "collections": "Kalender, daftar tugas, dan buku alamat"
         },
         "caldavCollectionDeleteDetail": "Koleksi ini dan semua data kalender atau tugas yang tersimpan secara lokal akan dihapus permanen. Tidak ada yang dihapus dari server CalDAV eksternal.",
         "birthdayFeedTitle": "Ekspor kalender ulang tahun",

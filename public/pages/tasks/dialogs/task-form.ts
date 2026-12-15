@@ -56,6 +56,7 @@ export function renderModalContent({ task = null, users = [], reminder = null }:
   // Microsoft Graph owns recurrence on an existing To Do task. Keep the
   // stored rule visible, but prevent a local edit from being rejected later.
   const todoRecurrenceLocked = isEdit && task?.external_source === 'microsoft_todo';
+  const externalRuleOnly = Boolean(task?.external_rrule && !task?.recurrence_rule);
 
   const selectedIds = task?.assigned_users?.map((u) => u.id) ?? (task?.assigned_to ? [task.assigned_to] : []);
   // Wen der Zustaendigen-Picker anbietet: die Mitglieder und wer schon an der
@@ -141,7 +142,12 @@ export function renderModalContent({ task = null, users = [], reminder = null }:
    * nichts Gesetztes versteckt sein, und eine Serie in eine Zusammenfassung zu
    * kuerzen hiesse, ihre Regel zu verschweigen. Der Abschnitt selbst entfaellt
    * ohne Recht (`renderReminderSection` liefert dann nichts). */
-  const recurrenceHtml = `${renderRRuleFields('task', task?.recurrence_rule, {
+  const recurrenceHtml = externalRuleOnly ? `
+    <div class="form-group task-external-recurrence" role="note">
+      <label>${esc(t('rrule.labelRepeat'))}</label>
+      <code>${esc(task!.external_rrule)}</code>
+      <p class="form-hint">${esc(t('tasks.foreignSeriesDetail'))}</p>
+    </div>` : `${renderRRuleFields('task', task?.recurrence_rule, {
     allowFromCompletion: true,
     fromCompletion: !!task?.recurrence_from_completion,
     // AUSDRUECKLICH FALSE, nicht weggelassen (#960). Eine Aufgabe ist eine
@@ -159,7 +165,7 @@ export function renderModalContent({ task = null, users = [], reminder = null }:
   // Rotation und Wiederholung sind ein Paar: derselbe Platz, dasselbe Ein- und
   // Ausklappen (renderRotationSection erklaert die Regel).
   const rotationHtml = renderRotationSection(users, task);
-  const recurrenceTucked = !task?.recurrence_rule;
+  const recurrenceTucked = !task?.recurrence_rule && !task?.external_rrule;
   const reminderTucked = !reminder && reminderHtml !== '';
   const advancedHint = taskAdvancedTopics({
     countdown: !task?.countdown,

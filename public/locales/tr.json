@@ -2606,8 +2606,9 @@
         "caldavSyncSuccess": "CalDAV eşitlemesi başarılı",
         "caldavTitle": "CalDAV takvimleri",
         "nativeCaldav": {
-            "title": "Yerleşik CalDAV sunucusu",
-            "description": "Takvim ve görev uygulamalarını yerel Yuvomi verilerinize bağlayın.",
+            "title": "Yerleşik CalDAV / CardDAV sunucusu",
+            "description": "Yerel Radicale takvimleri, görevleri ve kişileri Yuvomi uygulama verilerinden ayrı saklar. Varsayılan koleksiyon oluşturulmaz.",
+            "backupHint": "Sunucu dosyaları veri biriminin radicale dizinindedir. Uygulama veritabanı yedekleri bunları içermez; bu dizini de yedekleyin.",
             "enable": "CalDAV sunucusunu etkinleştir",
             "disabled": "Sunucu devre dışı.",
             "ready": "Sunucu çalışıyor.",
@@ -2617,7 +2618,7 @@
             "address": "Sunucu adresi",
             "credentialsHint": "Bu kullanıcı adını ve Yuvomi oturum açma parolanızı kullanın. Parolanızı değiştirdiğinizde istemciyi de güncelleyin.",
             "username": "Kullanıcı adı",
-            "collections": "Takvimler ve görev listeleri"
+            "collections": "Takvimler, görev listeleri ve adres defterleri"
         },
         "caldavCollectionDeleteDetail": "Bu koleksiyon ve yerel olarak depolanan tüm takvim veya görev verileri kalıcı olarak silinecek. Harici CalDAV sunucusundan hiçbir şey silinmez.",
         "birthdayFeedTitle": "Doğum günü takvimini dışa aktar",

@@ -458,9 +458,8 @@ async function testConnection(cardavUrl, username, password) {
     const client = await createCardDAVClient({ carddav_url: cardavUrl, username, password });
 
     const addressbooks = await client.fetchAddressBooks();
-    if (!addressbooks.length) {
-      throw new Error('Connected, but no addressbooks found.');
-    }
+    // A freshly deployed, authenticated CardDAV server may have no books yet.
+    // Discovery succeeded; do not invent a default book or reject the account.
 
     return { ok: true, addressbooks };
   } catch (err) {

@@ -3,14 +3,14 @@
  *
  * Radicale is deliberately kept on loopback.  The public HTTP server performs
  * account-password authentication and forwards only a verified Yuvomi principal;
- * the random per-process secret protects the Node storage adapter as a second
- * boundary.
+ * the random per-process secret protects the proxy/authentication boundary.
+ * Object storage and synchronization use unmodified native multifilesystem.
  */
 
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -130,7 +130,9 @@ function configText(port) {
     'type = yuvomi_rights',
     '',
     '[storage]',
-    'type = yuvomi_storage',
+    'type = multifilesystem',
+    `filesystem_folder = ${getNativeDavDirectory().replaceAll('%', '%%')}`,
+    'folder_umask = 0077',
     '',
     '[web]',
     'type = none',
@@ -141,6 +143,20 @@ function configText(port) {
     'mask_passwords = true',
     '',
   ].join('\n');
+}
+
+/** Native Radicale data is independent of the application database. */
+export function getNativeDavDirectory() {
+  const configured = process.env.YUVOMI_DAV_STORAGE_DIR;
+  const databasePath = db.getPath();
+  if (!configured && databasePath === ':memory:') {
+    throw new Error('In-memory tests must provide an isolated YUVOMI_DAV_STORAGE_DIR.');
+  }
+  const directory = configured || join(dirname(databasePath), 'radicale');
+  if (!isAbsolute(directory) || ['\r', '\n', '\0'].some(character => directory.includes(character))) {
+    throw new Error('YUVOMI_DAV_STORAGE_DIR must be an absolute persistent directory.');
+  }
+  return directory;
 }
 
 export function startRadicale({ internalPort = internalHttpPort } = {}) {
@@ -172,6 +188,7 @@ async function startRadicaleProcess() {
     env: {
       ...process.env,
       PYTHONPATH: pythonPath,
+      PYTHONDONTWRITEBYTECODE: '1',
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });

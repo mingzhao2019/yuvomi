@@ -1049,7 +1049,7 @@ function renderTaskDetail(task, reminders = [], ctx) {
     // FAELLIGKEIT und PERSONEN stehen seit R18 im Kopf (taskDetailHead): "Heute
     // faellig" als die eine Angabe ueber den Zeilen, die Personen als Avatare.
     { icon: 'calendar-clock', label: t('tasks.startDateLabel'), value: task.start_date ? dateText(task.start_date) : '' },
-    recurrenceRow(task.recurrence_rule, { fromCompletion: !!task.recurrence_from_completion }),
+    recurrenceRow(task.recurrence_rule || task.external_rrule, { fromCompletion: !!task.recurrence_from_completion }),
     task.external_source === 'caldav-server' && task.is_recurring
       ? { icon: 'repeat', label: t('tasks.recurring'), node: nativeTodoOccurrencesNode(task, ctx), multiline: true }
       : null,

@@ -61,7 +61,7 @@ export function needsDatabase(rawPath) {
     // Ausserhalb von production prueft /docs Token und Sitzung (#1531).
     || bare === '/docs'
     // Native CalDAV authenticates against the database even for discovery.
-    || bare === '/.well-known/caldav' || bare === '/dav'
+    || bare === '/.well-known/caldav' || bare === '/.well-known/carddav' || bare === '/dav'
     || pathOnly.startsWith('/dav/') || pathOnly.startsWith('/__internal/caldav');
 }
 

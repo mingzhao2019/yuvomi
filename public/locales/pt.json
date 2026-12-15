@@ -2606,8 +2606,9 @@
         "caldavSyncSuccess": "Sincronização CalDAV concluída",
         "caldavTitle": "Calendários CalDAV",
         "nativeCaldav": {
-            "title": "Servidor CalDAV nativo",
-            "description": "Ligue as aplicações de calendário e tarefas aos dados locais do Yuvomi.",
+            "title": "Servidor CalDAV / CardDAV nativo",
+            "description": "O Radicale nativo guarda calendários, tarefas e contactos separados dos dados do Yuvomi. Não são criadas coleções por predefinição.",
+            "backupHint": "Os ficheiros do servidor estão na pasta radicale do volume de dados. As cópias da base de dados não os incluem; faça também uma cópia desta pasta.",
             "enable": "Ativar servidor CalDAV",
             "disabled": "Servidor desativado.",
             "ready": "Servidor em execução.",
@@ -2617,7 +2618,7 @@
             "address": "Endereço do servidor",
             "credentialsHint": "Utilize este nome de utilizador e a sua palavra-passe de início de sessão do Yuvomi. Atualize também o cliente ao mudar a palavra-passe.",
             "username": "Nome de utilizador",
-            "collections": "Calendários e listas de tarefas"
+            "collections": "Calendários, listas de tarefas e livros de endereços"
         },
         "caldavCollectionDeleteDetail": "Esta coleção e todos os dados locais de calendário ou tarefas serão removidos permanentemente. Nada será apagado do servidor CalDAV externo.",
         "birthdayFeedTitle": "Exportar calendário de aniversários",

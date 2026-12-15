@@ -1,8 +1,8 @@
 /**
  * Protocol-level smoke tests for the embedded Radicale/Yuvomi server.
  *
- * `test-caldav-server.js` deliberately tests the Node-owned storage adapter
- * without a Python runtime.  This file exercises the real public HTTP path so
+ * `test-caldav-server.js` covers the application-side DAV integration
+ * without a Python runtime. This file exercises the real public HTTP path so
  * regressions in Radicale discovery, collection properties, ETag handling or
  * VTODO transport cannot hide behind a green storage-only suite.
  *
@@ -20,6 +20,8 @@ process.env.DB_PATH = ':memory:';
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tempDir } from './tmp-dir.js';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -68,13 +70,14 @@ if (!python) {
   const { createCalDAVClient } = await import('../server/utils/caldav-client.js');
   const { createTasksApp } = await import('./tasks-app.js');
 
-  let server;
+  /** @type {import('node:http').Server} */ let server;
   /** @type {string} */ let base;
   /** @type {number} */ let userId;
   /** @type {string} */ let username;
   /** @type {string} */ let password;
   /** @type {number} */ let calendarId;
   /** @type {string} */ let authHeader;
+  /** @type {string} */ let nativeDirectory;
 
   const listen = (app) => new Promise((resolve) => {
     const handle = app.listen(0, '127.0.0.1', () => resolve(handle));
@@ -273,6 +276,8 @@ if (!python) {
   }
 
   before(async () => {
+    nativeDirectory = tempDir('yuvomi-native-dav-test-');
+    process.env.YUVOMI_DAV_STORAGE_DIR = nativeDirectory;
     username = 'caldav-http-smoke';
     password = 'caldav-http-smoke-password';
     const user = database.prepare(`
@@ -286,6 +291,7 @@ if (!python) {
     const app = express();
     // Keep both routers before any JSON parser, matching server/index.js.
     app.use('/.well-known/caldav', caldavWellKnownRouter);
+    app.use('/.well-known/carddav', caldavWellKnownRouter);
     app.use('/dav', caldavDavRouter);
     app.use('/__internal/caldav', caldavServerInternalRouter);
     app.use(await createTasksApp({
@@ -296,13 +302,16 @@ if (!python) {
       },
     }));
     server = await listen(app);
-    base = `http://127.0.0.1:${server.address().port}`;
-    await startRadicale({ internalPort: server.address().port });
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    base = `http://127.0.0.1:${address.port}`;
+    await startRadicale({ internalPort: address.port });
   });
 
   after(async () => {
     await stopRadicale();
     await close(server);
+    await rm(nativeDirectory, { recursive: true, force: true });
   });
 
   test('redirects CalDAV discovery methods without requiring authentication', async () => {
@@ -330,6 +339,9 @@ if (!python) {
     assert.deepEqual(account.calendars, []);
     assert.equal(database.prepare('SELECT COUNT(*) AS n FROM caldav_calendar_selection').get().n, 0);
     deleteAccount(database, account.accountId);
+    const { testConnection } = await import('../server/services/cardav-sync.js');
+    const emptyCarddav = await testConnection(`${base}/dav/`, username, password);
+    assert.deepEqual(emptyCarddav, { ok: true, addressbooks: [] });
   });
 
   test('DAV-created empty lists and objects stay isolated from client task data', async () => {
@@ -933,5 +945,263 @@ if (!python) {
     assert.equal(updatedOnServer.status, 200);
     assert.match(updatedOnServer.body, /STATUS:COMPLETED/);
     assert.equal(database.prepare("SELECT COUNT(*) AS n FROM tasks WHERE external_source = 'caldav-server'").get().n, 0);
+  });
+
+  test('native storage accepts Apple alarm UIDs and preserves task dates, recurrence and stale-write conflicts', async () => {
+    const path = `/dav/user-${userId}/apple-interop/`;
+    const created = await request(path, {
+      method: 'MKCALENDAR', headers: { 'Content-Type': 'application/xml' },
+      body: `<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop>
+        <D:displayname>Apple interoperability</D:displayname>
+        <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+        </D:prop></D:set></C:mkcalendar>`,
+    });
+    assert.equal(created.status, 201, created.body);
+    const raw = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Apple Inc.//iOS//EN',
+      'BEGIN:VTODO', 'UID:apple-recurring@test', 'DTSTAMP:20261215T060000Z',
+      'DTSTART;TZID=Europe/Helsinki:20261215T090000', 'DUE;TZID=Europe/Helsinki:20261215T100000',
+      'RRULE:FREQ=DAILY;COUNT=3', 'EXDATE;TZID=Europe/Helsinki:20261216T090000',
+      'SUMMARY:Apple recurrence', 'X-APPLE-SORT-ORDER:42',
+      'BEGIN:VALARM', 'UID:apple-alarm@test', 'X-WR-ALARMUID:apple-alarm@test',
+      'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'DESCRIPTION:Reminder', 'END:VALARM', 'END:VTODO',
+      'BEGIN:VTODO', 'UID:apple-recurring@test', 'DTSTAMP:20261215T060000Z',
+      'RECURRENCE-ID;TZID=Europe/Helsinki:20261217T090000', 'DUE;TZID=Europe/Helsinki:20261217T110000',
+      'SUMMARY:Rescheduled occurrence', 'END:VTODO', 'END:VCALENDAR', ''].join('\r\n');
+    const put = await request(`${path}apple.ics`, { method: 'PUT',
+      headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*', 'User-Agent': 'iOS dataaccessd' }, body: raw });
+    assert.equal(put.status, 201, put.body);
+    const fetched = await request(`${path}apple.ics`, { headers: { 'User-Agent': 'Tasks.org/4.9' } });
+    assert.equal(fetched.status, 200, fetched.body);
+    for (const field of ['UID:apple-alarm@test', 'DTSTART;TZID=Europe/Helsinki:20261215T090000',
+      'DUE;TZID=Europe/Helsinki:20261215T100000', 'RRULE:FREQ=DAILY;COUNT=3',
+      'EXDATE;TZID=Europe/Helsinki:20261216T090000', 'RECURRENCE-ID;TZID=Europe/Helsinki:20261217T090000',
+      'X-APPLE-SORT-ORDER:42']) assert.ok(fetched.body.includes(field), field);
+    const changed = await request(`${path}apple.ics`, { method: 'PUT', headers: {
+      'Content-Type': 'text/calendar', 'If-Match': fetched.headers.get('etag'), 'User-Agent': 'Thunderbird/145.0',
+    }, body: fetched.body.replace('SUMMARY:Apple recurrence', 'SUMMARY:Edited in another client') });
+    assert.equal(changed.status, 204, changed.body);
+    const conflict = await request(`${path}apple.ics`, { method: 'PUT', headers: {
+      'Content-Type': 'text/calendar', 'If-Match': fetched.headers.get('etag'), 'User-Agent': 'iOS dataaccessd',
+    }, body: raw });
+    assert.equal(conflict.status, 412, conflict.body);
+    const final = await request(`${path}apple.ics`);
+    assert.match(final.body, /SUMMARY:Edited in another client/);
+    assert.match(final.body, /RRULE:FREQ=DAILY;COUNT=3/);
+    assert.match(final.body, /UID:apple-alarm@test/);
+    const { parseVTODO } = await import('../server/services/ics-parser.js');
+    const parsed = parseVTODO(final.body).find(todo => !todo.override);
+    assert.ok(parsed);
+    assert.equal(parsed.dtstartDate, '2026-12-15');
+    assert.equal(parsed.dtstart, '2026-12-15T07:00:00Z');
+    assert.equal(parsed.due, '2026-12-15T08:00:00Z');
+    assert.equal(parsed.rrule, 'FREQ=DAILY;COUNT=3');
+    assert.equal('seriesExceptions' in parsed && parsed.seriesExceptions, true);
+    const reminders = await import('../server/services/caldav-reminders-sync.js');
+    const accountId = database.prepare('SELECT id FROM caldav_accounts ORDER BY id DESC LIMIT 1').get().id;
+    const lists = await reminders.getReminderLists(database, accountId, { refresh: true });
+    const selected = lists.find((/** @type {{listUrl: string}} */ list) => list.listUrl.endsWith('/apple-interop/'));
+    assert.ok(selected);
+    reminders.updateReminderSelection(database, accountId, selected.listUrl, { enabled: true, targetModule: 'tasks' });
+    await reminders.sync();
+    const mirror = database.prepare('SELECT * FROM tasks WHERE external_uid = ?').get('apple-recurring@test');
+    assert.equal(mirror.start_date, '2026-12-15');
+    assert.equal(mirror.external_rrule, 'FREQ=DAILY;COUNT=3');
+    const { householdTimeZone, utcToWall } = await import('../server/utils/timezone.js');
+    const expectedDue = utcToWall('2026-12-15T08:00:00Z', householdTimeZone(database));
+    assert.ok(expectedDue);
+    assert.equal(mirror.due_date, expectedDue.date);
+    assert.equal(mirror.due_time, expectedDue.time.slice(0, 5));
+    const completion = await request(`/api/v1/tasks/${mirror.id}/status`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'done' }) });
+    assert.equal(completion.status, 409, completion.body);
+    assert.equal(JSON.parse(completion.body).reason, 'task_foreign_series');
+    const stillOriginal = await request(`${path}apple.ics`);
+    assert.equal(stillOriginal.body, final.body, 'a refused completion must not rewrite the series');
+    // A supported recurrence must also complete through the real native server,
+    // advancing its master rather than ending the entire series.
+    const { todayKey, shiftDateKey } = await import('../server/utils/timezone.js');
+    const today = todayKey(database);
+    const nextDay = shiftDateKey(today, 1).replaceAll('-', '');
+    const simple = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:apple-simple@test',
+      'DTSTAMP:20261215T060000Z', `DTSTART;VALUE=DATE:${today.replaceAll('-', '')}`,
+      `DUE;VALUE=DATE:${today.replaceAll('-', '')}`, 'RRULE:FREQ=DAILY',
+      'SUMMARY:Simple Apple recurrence', 'STATUS:NEEDS-ACTION', 'BEGIN:VALARM', 'UID:simple-alarm@test',
+      'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'DESCRIPTION:Reminder', 'END:VALARM', 'END:VTODO', 'END:VCALENDAR', ''].join('\r\n');
+    const simplePut = await request(`${path}simple.ics`, { method: 'PUT',
+      headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*', 'User-Agent': 'iOS dataaccessd' }, body: simple });
+    assert.equal(simplePut.status, 201, simplePut.body);
+    await reminders.sync();
+    const simpleMirror = database.prepare('SELECT id,is_recurring FROM tasks WHERE external_uid = ?').get('apple-simple@test');
+    assert.equal(simpleMirror.is_recurring, 1);
+    const finished = await request(`/api/v1/tasks/${simpleMirror.id}/status`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'done' }) });
+    assert.equal(finished.status, 200, finished.body);
+    await reminders.sync();
+    const advanced = await request(`${path}simple.ics`, { headers: { 'User-Agent': 'iOS dataaccessd' } });
+    assert.equal(advanced.status, 200, advanced.body);
+    assert.match(advanced.body, /UID:apple-simple@test/);
+    assert.match(advanced.body, /RRULE:FREQ=DAILY/);
+    assert.match(advanced.body, /STATUS:NEEDS-ACTION/);
+    assert.ok(advanced.body.includes(`DUE;VALUE=DATE:${nextDay}`), advanced.body);
+    assert.match(advanced.body, /UID:simple-alarm@test/);
+    assert.doesNotMatch(advanced.body, /STATUS:COMPLETED/);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM dav_objects').get().n, 0);
+    assert.equal((await request(path, { method: 'DELETE' })).status, 200);
+  });
+
+  test('native CardDAV stores contacts independently and advertises addressbook discovery', async () => {
+    const discovery = await fetch(`${base}/.well-known/carddav`, { method: 'PROPFIND', redirect: 'manual' });
+    assert.equal(discovery.status, 301);
+    assert.equal(discovery.headers.get('location'), '/dav/');
+    await discovery.arrayBuffer();
+    const path = `/dav/user-${userId}/contacts-test/`;
+    const created = await request(path, { method: 'MKCOL', headers: { 'Content-Type': 'application/xml' },
+      body: `<D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:set><D:prop>
+        <D:resourcetype><D:collection/><C:addressbook/></D:resourcetype><D:displayname>Contacts</D:displayname>
+        </D:prop></D:set></D:mkcol>` });
+    assert.equal(created.status, 201, created.body);
+    const before = database.prepare('SELECT COUNT(*) AS n FROM contacts').get().n;
+    const put = await request(`${path}test.vcf`, { method: 'PUT', headers: { 'Content-Type': 'text/vcard', 'If-None-Match': '*' },
+      body: 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:native-contact@test\r\nFN:Native test contact\r\nN:Contact;Test;;;\r\nEND:VCARD\r\n' });
+    assert.equal(put.status, 201, put.body);
+    const fetched = await request(`${path}test.vcf`);
+    assert.equal(fetched.status, 200, fetched.body);
+    assert.match(fetched.body, /UID:native-contact@test/);
+    const report = await request(path, { method: 'REPORT', headers: { 'Content-Type': 'application/xml', Depth: '1' },
+      body: `<C:addressbook-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
+        <D:prop><D:getetag/><C:address-data/></D:prop><C:filter/></C:addressbook-query>` });
+    assert.equal(report.status, 207, report.body);
+    assert.match(report.body, /native-contact@test/);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM contacts').get().n, before);
+    const { createNativeDavManagement } = await import('../server/services/caldav-native-management.ts');
+    const management = createNativeDavManagement(database);
+    const listed = await management.listCollectionMetadata(userId);
+    const addressbook = listed.find(row => row.href === 'contacts-test');
+    assert.ok(addressbook);
+    assert.equal(addressbook?.component, 'VCARD');
+    assert.equal(addressbook.object_count, 1);
+    const renamed = await management.updateCollectionMetadata(userId, 'contacts-test', { 'D:displayname': 'Renamed contacts' });
+    assert.equal(renamed.display_name, 'Renamed contacts');
+    await management.deleteCollectionByHref(userId, 'contacts-test', 'VCARD');
+    assert.equal((await request(`${path}test.vcf`)).status, 404);
+  });
+
+  test('native collection grants do not bypass ownership, and metadata management never writes object tables', async () => {
+    const { createNativeDavManagement } = await import('../server/services/caldav-native-management.ts');
+    const management = createNativeDavManagement(database);
+    const memberName = 'native-dav-member';
+    const member = database.prepare(`INSERT INTO users (username, display_name, password_hash, role)
+      SELECT ?, 'Native DAV Member', password_hash, 'member' FROM users WHERE id = ?`).run(memberName, userId);
+    const memberId = Number(member.lastInsertRowid);
+    const memberAuth = `Basic ${Buffer.from(`${memberName}:${password}`).toString('base64')}`;
+    const href = 'tasks';
+    const path = `/dav/user-${userId}/${href}/http-todo-smoke.ics`;
+    const denied = await request(path, { headers: { Authorization: memberAuth } });
+    assert.equal(denied.status, 403);
+    await management.replaceCollectionAccessByHref(userId, href, [{ user_id: memberId, access: 'read' }]);
+    const readable = await request(path, { headers: { Authorization: memberAuth } });
+    assert.equal(readable.status, 200, readable.body);
+    const writeDenied = await request(path, { method: 'PUT', headers: {
+      Authorization: memberAuth, 'Content-Type': 'text/calendar', 'If-Match': readable.headers.get('etag'),
+    }, body: readable.body });
+    assert.equal(writeDenied.status, 403);
+    await assert.rejects(() => management.updateCollectionMetadata(memberId, `user-${userId}/${href}`, { 'D:displayname': 'Not allowed' }), { status: 403 });
+    const visible = await management.listCollectionMetadata(memberId);
+    assert.ok(visible.some(row => row.href === `user-${userId}/${href}` && row.read_only));
+    await management.replaceCollectionAccessByHref(userId, href, [{ user_id: memberId, access: 'write' }]);
+    const write = await request(path, { method: 'PUT', headers: {
+      Authorization: memberAuth, 'Content-Type': 'text/calendar', 'If-Match': readable.headers.get('etag'),
+    }, body: readable.body });
+    assert.equal(write.status, 204, write.body);
+    await management.replaceCollectionAccessByHref(userId, href, []);
+    const revoked = await request(path, { headers: { Authorization: memberAuth } });
+    assert.equal(revoked.status, 403);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM dav_collections').get().n, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM dav_objects').get().n, 0);
+  });
+
+  test('native management rejects unsafe collection paths before making a DAV request', async () => {
+    const { createNativeDavManagement } = await import('../server/services/caldav-native-management.ts');
+    const management = createNativeDavManagement(database);
+    for (const href of ['..', 'bad\\path', 'bad\u0000path', 'bad\npath', 'bad\u007fpath']) {
+      await assert.rejects(() => management.getCollectionAccessByHref(userId, href), {
+        status: 400, code: 'caldav_invalid_collection_href',
+      });
+    }
+  });
+
+  test('native storage overrides reject relative directories and configuration line breaks', async () => {
+    const { getNativeDavDirectory } = await import('../server/services/caldav-radicale.js');
+    const original = process.env.YUVOMI_DAV_STORAGE_DIR;
+    try {
+      for (const directory of ['relative', '/tmp/native\nother', '/tmp/native\rother']) {
+        process.env.YUVOMI_DAV_STORAGE_DIR = directory;
+        assert.throws(() => getNativeDavDirectory(), /absolute persistent directory/);
+      }
+    } finally {
+      process.env.YUVOMI_DAV_STORAGE_DIR = original;
+    }
+  });
+
+  test('a native write grant permits object edits but never collection administration', async () => {
+    const { createNativeDavManagement } = await import('../server/services/caldav-native-management.ts');
+    const management = createNativeDavManagement(database);
+    const member = database.prepare('SELECT id FROM users WHERE username = ?').get('native-dav-member');
+    const memberAuth = `Basic ${Buffer.from(`native-dav-member:${password}`).toString('base64')}`;
+    const path = `/dav/user-${userId}/grant-boundary/`;
+    const created = await request(path, { method: 'MKCALENDAR', headers: { 'Content-Type': 'application/xml' },
+      body: '<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop><C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set></D:prop></D:set></C:mkcalendar>' });
+    assert.equal(created.status, 201, created.body);
+    const raw = todoIcs.replaceAll('http-todo-smoke', 'grant-boundary');
+    const put = await request(`${path}one.ics`, { method: 'PUT',
+      headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*' }, body: raw });
+    assert.equal(put.status, 201, put.body);
+    await management.replaceCollectionAccessByHref(userId, 'grant-boundary', [{ user_id: member.id, access: 'write' }]);
+    const read = await request(`${path}one.ics`, { headers: { Authorization: memberAuth } });
+    assert.equal(read.status, 200, read.body);
+    const edit = await request(`${path}one.ics`, { method: 'PUT', headers: {
+      Authorization: memberAuth, 'Content-Type': 'text/calendar', 'If-Match': read.headers.get('etag'),
+    }, body: read.body });
+    assert.equal(edit.status, 204, edit.body);
+    const rename = await request(path, { method: 'PROPPATCH', headers: {
+      Authorization: memberAuth, 'Content-Type': 'application/xml',
+    }, body: '<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:displayname>Not the owner</D:displayname></D:prop></D:set></D:propertyupdate>' });
+    assert.equal(rename.status, 403, rename.body);
+    const replace = await request(path, { method: 'PUT', headers: {
+      Authorization: memberAuth, 'Content-Type': 'text/calendar',
+    }, body: raw });
+    assert.equal(replace.status, 403, replace.body);
+    assert.equal((await request(path, { method: 'DELETE', headers: { Authorization: memberAuth } })).status, 403);
+    const retained = await request(`${path}one.ics`);
+    assert.equal(retained.status, 200, retained.body);
+    assert.equal(retained.body, read.body);
+    await management.deleteCollectionByHref(userId, 'grant-boundary');
+  });
+
+  test('native objects and sync tokens survive a Radicale process restart; retired storage endpoints are absent', async () => {
+    const { getRadicaleTarget } = await import('../server/services/caldav-radicale.js');
+    const target = getRadicaleTarget();
+    const forged = await fetch(`http://${target.host}:${target.port}/user-${userId}/`, {
+      method: 'PROPFIND', headers: { 'X-Remote-User': `user-${userId}`, Depth: '0' },
+    });
+    assert.ok([401, 403].includes(forged.status), 'an untrusted remote-user header must not authorize access');
+    await forged.arrayBuffer();
+    const path = `/dav/user-${userId}/tasks/http-todo-smoke.ics`;
+    const before = await request(path);
+    assert.equal(before.status, 200, before.body);
+    const initial = await request(`/dav/user-${userId}/tasks/`, syncReport());
+    assert.equal(initial.status, 207, initial.body);
+    const token = initial.body.match(/<[^>]*sync-token[^>]*>([^<]+)<\/[^>]*sync-token>/i)?.[1];
+    assert.ok(token);
+    await stopRadicale();
+    await startRadicale({ internalPort: Number(new URL(base).port) });
+    const after = await request(path);
+    assert.equal(after.status, 200, after.body);
+    assert.equal(after.body, before.body);
+    assert.equal(after.headers.get('etag'), before.headers.get('etag'));
+    const incremental = await request(`/dav/user-${userId}/tasks/`, syncReport(token));
+    assert.equal(incremental.status, 207, incremental.body);
+    assert.doesNotMatch(incremental.body, /http-todo-smoke\.ics/);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM dav_objects').get().n, 0);
   });
 }
