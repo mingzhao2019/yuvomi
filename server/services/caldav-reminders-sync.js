@@ -156,17 +156,17 @@ async function getReminderLists(conn, accountId, { refresh = false, createClient
     throw new Error(`Account ${accountId} not found.`);
   }
 
-  // Ohne gelaufene Suche entdeckt ein frisch angelegtes Konto nur Kalender: die
-  // Seite zeigte einen leeren Zustand, bis jemand "Aktualisieren" drückte, und wer
-  // den Knopf nicht fand, hielt den Aufgaben-Abgleich für kaputt (#617). Deshalb
-  // sucht der erste Aufruf selbst. Der Zeitstempel (v125) merkt sich, dass die
-  // Suche lief, auch wenn sie nichts fand - sonst befragte ein Server ohne
-  // VTODO-Sammlungen bei jedem Seitenaufruf erneut das Netz.
-  if (!refresh && account.reminders_discovered_at) return storedReminderLists(conn, accountId);
+  // Discovery is a short-lived cache, including an empty account. A permanent
+  // timestamp hid lists created by another client after the first discovery.
+  // The settings page requests a fresh listing so availability is current.
+  const discoveredAt = Date.parse(account.reminders_discovered_at || '');
+  const discoveryAge = Date.now() - discoveredAt;
+  if (!refresh && discoveryAge >= 0 && discoveryAge < 60_000) return storedReminderLists(conn, accountId);
 
   // Refresh from server, preserving existing enabled/target_module settings
   const client    = await (makeClient || createClient)(account);
   const calendars = await client.fetchCalendars();
+  if (!Array.isArray(calendars)) throw new Error('Invalid CalDAV collection response.');
   const lists     = calendars.filter(isReminderCollection);
 
   // NACH DEM AWAIT NOCH EINMAL (#2947): waehrend der Abfrage kann das Konto
@@ -208,8 +208,10 @@ async function getReminderLists(conn, accountId, { refresh = false, createClient
 
       stored.push({
         listUrl: cal.url, listName: name, targetModule, enabled: enabled === 1,
+        available: true,
         defaultAssigneeUserIds: existing ? readDefaultAssignees(conn, 'reminderList', existing.id) : [],
         writable: writableFromColumn(writableColumn(cal)),
+        waitingUploads: todoOutbound.countWaitingTodoUploads(conn, accountId, cal.url),
       });
     }
 
@@ -218,11 +220,17 @@ async function getReminderLists(conn, accountId, { refresh = false, createClient
          SET reminders_discovered_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
        WHERE id = ?
     `).run(accountId);
-    return stored;
+    // Keep the old identity and its local data, but never present it as a live
+    // list or match a replacement by its display name. A server reset creates
+    // different collections even when the names are unchanged.
+    const missing = storedReminderLists(conn, accountId)
+      .filter((list) => !lists.some((cal) => sameDavPath(cal.url, list.listUrl)))
+      .map((list) => ({ ...list, available: false }));
+    return [...stored, ...missing];
   });
   if (!result) return storedReminderLists(conn, accountId);
 
-  log.info(`Discovered ${result.length} reminder list(s) for account ${accountId}.`);
+  log.info(`Discovered ${lists.length} reminder list(s) for account ${accountId}.`);
   return result;
 }
 
@@ -1088,6 +1096,7 @@ async function syncReminderAccount(conn, account, enabledLists, run) {
     if (!serverCal) {
       log.warn(`Reminder list ${sel.list_url} not found on server, disabling.`);
       conn.prepare('UPDATE caldav_reminder_selection SET enabled = 0 WHERE id = ?').run(sel.id);
+      conn.prepare('UPDATE caldav_accounts SET reminders_discovered_at = NULL WHERE id = ?').run(account.id);
       acc.incompleteModules.add(module);
       continue;
     }

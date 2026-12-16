@@ -27,7 +27,7 @@ function lastSyncDetail(value) {
 }
 
 function enabledReminderListCount(lists) {
-  return lists.filter((list) => list.enabled).length;
+  return lists.filter((list) => list.enabled && list.available !== false).length;
 }
 
 /**
@@ -144,13 +144,16 @@ function buildTargetSelect(account, list) {
 function buildReminderRow(account, list) {
   const wrapper = document.createElement('div');
   wrapper.className = 'caldav-reminder-item';
+  const unavailable = list.available === false;
 
   const toggle = document.createElement('input');
   toggle.type = 'checkbox';
   toggle.className = 'caldav-reminder-checkbox';
   toggle.checked = Boolean(list.enabled);
+  toggle.disabled = unavailable;
 
   const select = buildTargetSelect(account, list);
+  select.disabled = unavailable;
 
   toggle.addEventListener('change', async () => {
     const enabled = toggle.checked;
@@ -186,11 +189,20 @@ function buildReminderRow(account, list) {
     control: toggle,
   });
   const assignees = buildListAssigneeMenu(account, list, wrapper);
+  assignees.disabled = unavailable;
   wrapper.addEventListener('reminder-module-changed', () => {
     assignees.hidden = list.targetModule !== 'tasks';
   });
   wrapper.append(row, select, assignees);
-  if (readOnlyNote) {
+  if (unavailable) {
+    const note = document.createElement('p');
+    note.className = 'caldav-calendar-source caldav-reminder-note';
+    note.id = `${toggle.id}-unavailable`;
+    note.textContent = t('tasks.syncTargetUnavailable');
+    toggle.setAttribute('aria-describedby', note.id);
+    wrapper.appendChild(note);
+  }
+  if (readOnlyNote && !unavailable) {
     const note = document.createElement('p');
     note.className = 'caldav-calendar-source caldav-reminder-note';
     note.id = `${toggle.id}-read-only`;
@@ -251,9 +263,9 @@ function renderAccount(container, account, reminderLists, refresh) {
   refreshBtn.addEventListener('click', async () => {
     refreshBtn.disabled = true;
     try {
-      await api.get(`/calendar/caldav/accounts/${account.id}/reminder-lists?refresh=true`);
+      const result = await api.get(`/calendar/caldav/accounts/${account.id}/reminder-lists?refresh=true`);
+      await refresh({ accountId: account.id, lists: result.data || [] });
       showToast(t('settings.reminderListsRefreshed'), 'success');
-      await refresh();
     } catch (err) {
       showToast(errorSentenceWithDetail(err, 'settings.connectionFailedDetail'), 'danger');
       refreshBtn.disabled = false;
@@ -265,12 +277,12 @@ function renderAccount(container, account, reminderLists, refresh) {
   container.appendChild(card);
 }
 
-async function loadAccounts(container) {
+async function loadAccounts(container, discovered = null) {
   const listEl = container.querySelector('#reminders-accounts');
   if (!listEl) return;
   listEl.replaceChildren();
 
-  const reload = () => loadAccounts(container);
+  const reload = (fresh = null) => loadAccounts(container, fresh);
 
   let accounts;
   try {
@@ -295,8 +307,12 @@ async function loadAccounts(container) {
   for (const account of accounts) {
     let reminderLists = [];
     try {
-      const remindersRes = await api.get(`/calendar/caldav/accounts/${account.id}/reminder-lists`);
-      reminderLists = remindersRes.data || [];
+      if (discovered?.accountId === account.id) {
+        reminderLists = discovered.lists;
+      } else {
+        const remindersRes = await api.get(`/calendar/caldav/accounts/${account.id}/reminder-lists?refresh=true`);
+        reminderLists = remindersRes.data || [];
+      }
     } catch (err) {
       const wrapper = document.createElement('div');
       wrapper.className = 'caldav-account-item';

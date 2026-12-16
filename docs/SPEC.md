@@ -1273,6 +1273,19 @@ from client sync settings. Migration 306 copies explicitly client-created legacy
 collections, raw snapshots and grants once; existing application rows and legacy
 snapshots remain untouched, and no live bridge is retained.
 
+The reminders provider settings request fresh list discovery on every load. Other
+discovery reads cache results for at most 60 seconds, including empty accounts.
+Fresh results distinguish available collections from retained, unavailable selections;
+the latter remain visible with disabled controls. A missing list during sync invalidates
+the discovery cache. Collection identity is its URL, never its display name: a reset
+does not automatically bind existing tasks to a same-named replacement. New lists
+require explicit selection; existing local tasks are preserved.
+
+The DAV proxy logs write results and failed requests as method, client profile,
+HTTP status and elapsed time only. It does not log credentials, object paths or
+calendar/contact bodies. These records distinguish rejected uploads from client
+discovery/import problems without enabling verbose native request logging.
+
 The native directory defaults to `radicale/` beside the application database
 (`/data/radicale` in Docker), with optional absolute `YUVOMI_DAV_STORAGE_DIR`.
 It must be backed up separately from SQLite and is not encrypted by SQLCipher.

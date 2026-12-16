@@ -7,6 +7,7 @@
 import express from 'express';
 import http from 'node:http';
 import rateLimit from 'express-rate-limit';
+import { createLogger } from '../logger.js';
 import { HttpError } from '../utils/http-error.js';
 import { canSignIn, isSplitExpenseGuest } from '../auth/users-shared.ts';
 import { isLoopbackAddress, userIdFromPrincipal } from '../services/caldav-server-auth.js';
@@ -22,6 +23,8 @@ const HOP_BY_HOP = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
 const MAX_ICS_BYTES = 2 * 1024 * 1024;
+const log = createLogger('DAVRequests');
+const DAV_WRITE_METHODS = new Set(['PUT', 'DELETE', 'MKCALENDAR', 'MKCOL', 'PROPPATCH', 'MOVE', 'COPY', 'ACL']);
 function errorResponse(res, error) {
   const status = Number.isInteger(error?.status) ? error.status : 500;
   const body = {
@@ -168,8 +171,20 @@ function rewriteDavDestination(req, value) {
 }
 
 async function publicDavProxy(req, res) {
+  const method = String(req.method || '').toUpperCase();
+  const startedAt = Date.now();
+  let profile = 'generic';
+  res.once('finish', () => {
+    if (res.statusCode < 400 && !DAV_WRITE_METHODS.has(method)) return;
+    // Metadata only: enough to distinguish an Apple upload from a provider
+    // read without recording credentials, object paths or calendar contents.
+    const details = { method, profile, status: res.statusCode, durationMs: Date.now() - startedAt };
+    if (res.statusCode >= 400) log.warn('DAV request failed.', details);
+    else log.info('DAV write completed.', details);
+  });
   const auth = await authenticateCaldavRequest(req);
   if (!auth.ok) return sendAuthFailure(res, auth);
+  profile = caldavClientProfileContext(auth.profile).id;
   if (!isRadicaleReady()) {
     return res.status(503).json({
       error: 'The CalDAV server is not ready.',

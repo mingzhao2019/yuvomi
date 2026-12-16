@@ -443,7 +443,7 @@ export function calendarPaths() {
         summary: 'List reminder lists for a CalDAV account',
         tag: 'Calendar',
         admin: true,
-        description: 'Each list carries `writable` (#1840, same meaning as on the calendars of the account) and, when read from the database, `waitingUploads`: for a list mapped to tasks the local tasks that name it as their target, for a list mapped to shopping the local items of its shopping list. A read-only list is still read, is not offered in `GET /tasks/sync-targets`, and nothing is uploaded to it.',
+        description: 'Discovery is cached for at most 60 seconds; refresh=true always queries the server. Fresh responses include available=true for discovered lists and available=false for retained selections absent from discovery. Cached responses omit availability (unknown). Missing selections and their local data are retained; new lists require explicit selection. Each list carries writable (#1840, same meaning as on the calendars of the account) and waitingUploads: for tasks, local tasks targeting the list; for shopping, local items of its shopping list. A read-only list is still read, is not offered in GET /tasks/sync-targets, and nothing is uploaded to it.',
         params: [idParam(), REFRESH_PARAM],
         responses: answers({ ...OK, 404: CALDAV_ACCOUNT_NOT_FOUND, 502: REMOTE_REFUSED, 503: RESTORING }),
       }),
