@@ -603,7 +603,15 @@ function renderCalDAVAccount(container, account, calendars, refresh, user) {
   syncBtn.addEventListener('click', async () => {
     syncBtn.disabled = true;
     try {
-      await api.post('/calendar/caldav/sync');
+      // This is the account's sync action on the combined Provider page.
+      // VEVENT and VTODO have separate jobs; refreshing only events left
+      // edited tasks stale while the shared last-sync time appeared current.
+      const results = await Promise.allSettled([
+        api.post('/calendar/caldav/sync'),
+        api.post('/calendar/caldav/reminders/sync'),
+      ]);
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
       showToast(t('settings.caldavSyncSuccess'), 'success');
       await reloadAfterSave(() => refresh());
     } catch (err) {

@@ -305,8 +305,10 @@ export async function render(container: HTMLElement, { user, signal }: { user?: 
     : KNOWN_VIEWS.includes(savedView!) ? savedView!
     : 'list';
 
-  // showFuture aus localStorage wiederherstellen
-  try { state.showFuture = localStorage.getItem(SHOW_FUTURE_KEY) === '1'; } catch {}
+  // Include planned tasks by default: importing Apple's DTSTART must not
+  // silently remove a task from its list. Preserve an explicit user choice.
+  state.showFuture = true;
+  try { state.showFuture = localStorage.getItem(SHOW_FUTURE_KEY) !== '0'; } catch {}
   // „Bis heute faellig" kommt nur aus der Adresse (siehe state.dueToday).
   applyDueTodayFromAddress(window.location.search);
 

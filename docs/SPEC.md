@@ -1286,6 +1286,20 @@ HTTP status and elapsed time only. It does not log credentials, object paths or
 calendar/contact bodies. These records distinguish rejected uploads from client
 discovery/import problems without enabling verbose native request logging.
 
+The proxy sets (and overrides incoming) `X-Script-Name: /dav`, letting native
+Radicale generate mounted hrefs and redirects without rewriting response XML or
+embedded object data. REPORT hrefs and same-host MOVE destinations retain that
+prefix. Observed Apple requests to `/user-<positive integer>/...` without `/dav`
+are accepted through the same proxy authentication, rate limit, native rights and
+restore gate; only this principal namespace is supported, not a generic root
+proxy. Unmounted principal hrefs in request XML and MOVE destinations are
+normalized to `/dav`; responses use the canonical mounted namespace. This is
+transport compatibility only, with no application data bridge or collection creation.
+
+The provider account card's manual sync action starts both existing VEVENT and
+VTODO sync endpoints and waits for both, even if one request fails. The periodic
+sync interval remains unchanged; server writes do not trigger application sync.
+
 The native directory defaults to `radicale/` beside the application database
 (`/data/radicale` in Docker), with optional absolute `YUVOMI_DAV_STORAGE_DIR`.
 It must be backed up separately from SQLite and is not encrypted by SQLCipher.
@@ -6156,7 +6170,7 @@ coupled display (`req.authMethod === 'display'`) before it leaves the server.
 - Inline reminder presets: offset from due date/time — 15 min, 1 h, 1 d, 2 d, 1 w, 2 w, or fully custom offset
 - **Bulk actions (list view only):** select multiple tasks via checkboxes and apply batch operations (mark done, mark open, archive, delete, add tag, remove tag); bulk select toggle in toolbar
 - **Tags (#586):** free-form labels alongside the single category — see [Task Tags data model](#task-tags-migration-v115-586). Chips on the task card and the Kanban card (three, then a `+N` summary) filter the list on click; several selected tags narrow it. A tag editor with suggestions sits in the task dialog (Enter or comma confirms, Backspace takes the last one back), and a "Manage tags" action in the toolbar opens the `yuvomi-tag-manager` modal to rename, merge and remove a tag across the whole household. Renaming onto an existing tag merges the two.
-- **Start date:** tasks can have an optional start date; tasks with a future start date are hidden from the default list view to reduce cognitive load. A "Show scheduled" toggle chip in the filter bar reveals all upcoming planned tasks. Task cards display a "Starts on …" badge when a start date is set.
+- **Start date:** tasks can have an optional start date. The task page includes future-start tasks by default (`include_future=1`), so an imported Apple `DTSTART` does not silently hide a task from its list. An explicit saved choice to hide planned tasks is preserved; resetting filters includes them again, and hiding them counts as an active filter. The existing filter-panel toggle remains available. The REST API and dashboard defaults are unchanged. Task cards display a "Starts on …" badge when a start date is set.
 - **"Assigned to me" quick filter:** a toggle chip in the filter bar limits the list to tasks assigned to the current user (a shortcut for the person filter); the choice is remembered per device. Shown only in multi-member households.
 - **Per-task visibility:** an "all / assignees only / private" selector in the task dialog controls who can see the task (server-enforced, no admin bypass — see [Tasks data model](#tasks)); restricted tasks carry a lock/people icon in the list.
 - **Customizable categories:** a "Manage categories" action in the toolbar opens the shared `yuvomi-category-manager` modal to add, rename, reorder, and delete task categories (predefined set localized, custom categories added inline). Deletion is blocked while a category is in use or when it is the last one — see [Task Categories data model](#task-categories-migration-v83).

@@ -76,7 +76,7 @@ export const state: TaskPageState = {
   // als `tasks`: nicht Aufgaben, sondern Vorgänge. Er wird geblättert statt
   // gefiltert - deshalb ein Cursor und kein Seitenindex.
   history:         { entries: [], hasMore: false, cursor: null, userId: null, loading: null, error: null },
-  showFuture:      false,
+  showFuture:      true,
   subtasksExpandedByDefault: false,
   showCreator:     false,
   // Persönliche Standard-Erinnerungsliste für neue Aufgaben (#695), leer = nur

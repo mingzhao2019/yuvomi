@@ -25,10 +25,8 @@ import type { TaskFilters } from '../types.ts';
  *
  * Im Kanban zaehlt der Statusfilter nicht mit: die Spalten SIND der Status,
  * er wird dort weder gesendet noch angeboten, und eine Zahl, die ihn mitzaehlt,
- * behauptete einen unsichtbaren Filter (Audit P3). „Geplante anzeigen" zaehlt
- * dagegen mit, obwohl es die Liste erweitert statt sie einzuengen: auch das ist
- * ein gesetzter Zustand, den man von aussen sehen muss - vorher trug ihn ein
- * eigener Chip, jetzt nur noch diese Zahl.
+ * behauptete einen unsichtbaren Filter (Audit P3). Planned tasks are included
+ * by default; only hiding them counts as an active restriction.
  */
 export function activeFilterCount() {
   return statusDeviationCount()
@@ -36,7 +34,7 @@ export function activeFilterCount() {
     + state.filters.assigned_to.length
     + state.filters.category.length
     + state.filters.tags.length
-    + (state.showFuture ? 1 : 0)
+    + (state.showFuture ? 0 : 1)
     + (state.dueToday ? 1 : 0)
     + (activeCreatorFilter() ? 1 : 0);
 }
@@ -476,18 +474,18 @@ export async function onFilterSheetClick(e: Event, container: HTMLElement) {
 
 /**
  * „Filter zuruecksetzen": zurueck auf den STANDARD (Status „Offen", sonst
- * nichts), und auch „Geplante anzeigen" aus - sonst bliebe nach dem
+ * nichts), und auch „Geplante anzeigen" an - sonst bliebe nach dem
  * Zuruecksetzen eine Zahl am Knopf stehen, die das Blatt gerade weggenommen
  * haben will. Bis R16 leerte der Knopf auch den Status: ein dritter Zustand,
  * der Erledigtes mitzeigt und weder Ruhezustand noch gewaehlt war.
  */
 export async function resetTaskFilters(container: HTMLElement) {
   state.filters = defaultFilters();
-  state.showFuture = false;
+  state.showFuture = true;
   state.dueToday = false;
   state.dueTodayWidened = false;
   writeDueTodayToUrl(false);
-  try { localStorage.setItem(SHOW_FUTURE_KEY, '0'); } catch {}
+  try { localStorage.setItem(SHOW_FUTURE_KEY, '1'); } catch {}
   renderFilters(container);
   await loadTasks(container);
 }

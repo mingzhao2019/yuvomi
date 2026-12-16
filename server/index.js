@@ -122,6 +122,7 @@ import { createStaticAssets } from './utils/static-assets.js';
 import {
   caldavWellKnownRouter,
   caldavDavRouter,
+  caldavLegacyPathRouter,
   caldavServerInternalRouter,
 } from './routes/caldav-server.js';
 import caldavServerManagementRouter from './routes/caldav-server-management.js';
@@ -222,6 +223,7 @@ app.use(createRestoreWriteGate(db.isRestoreRunning, db.isDatabaseOpen));
 app.use('/.well-known/caldav', caldavWellKnownRouter);
 app.use('/.well-known/carddav', caldavWellKnownRouter);
 app.use('/dav', caldavDavRouter);
+app.use('/user-:principalId', caldavLegacyPathRouter);
 app.use('/__internal/caldav', caldavServerInternalRouter);
 app.use(express.json({ limit: BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: BODY_LIMIT }));

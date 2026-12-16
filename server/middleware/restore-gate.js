@@ -62,7 +62,9 @@ export function needsDatabase(rawPath) {
     || bare === '/docs'
     // Native CalDAV authenticates against the database even for discovery.
     || bare === '/.well-known/caldav' || bare === '/.well-known/carddav' || bare === '/dav'
-    || pathOnly.startsWith('/dav/') || pathOnly.startsWith('/__internal/caldav');
+    || pathOnly.startsWith('/dav/') || pathOnly.startsWith('/__internal/caldav')
+    // Compatibility mount uses the same DAV authentication/database boundary.
+    || pathOnly.startsWith('/user-');
 }
 
 function refuse(res, status, error) {

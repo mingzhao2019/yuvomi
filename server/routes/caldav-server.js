@@ -23,6 +23,7 @@ const HOP_BY_HOP = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
 const MAX_ICS_BYTES = 2 * 1024 * 1024;
+const DAV_MOUNT = '/dav';
 const log = createLogger('DAVRequests');
 const DAV_WRITE_METHODS = new Set(['PUT', 'DELETE', 'MKCALENDAR', 'MKCOL', 'PROPPATCH', 'MOVE', 'COPY', 'ACL']);
 function errorResponse(res, error) {
@@ -44,71 +45,28 @@ function sendAuthFailure(res, result) {
   });
 }
 
-function copyResponseHeaders(upstream, res, { omitContentLength = false } = {}) {
+function copyResponseHeaders(upstream, res) {
   for (const [name, value] of Object.entries(upstream.headers)) {
     if (HOP_BY_HOP.has(name.toLowerCase()) || value == null) continue;
-    if (omitContentLength && name.toLowerCase() === 'content-length') continue;
     res.setHeader(name, value);
   }
 }
 
-function rewriteDavHref(req, target, value) {
-  const raw = String(value || '').trim();
-  if (!raw) return raw;
-  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
-  const publicOrigin = `${req.protocol || 'http'}://${String(req.headers.host || 'localhost')}`;
-  const backendOrigin = `http://${target.host}:${target.port}`;
-  let path = raw;
-  let absolute = false;
-  let query = '';
-  let hash = '';
-  try {
-    if (/^https?:\/\//i.test(raw)) {
-      const parsed = new URL(raw);
-      if (parsed.origin !== backendOrigin && parsed.origin !== publicOrigin) return raw;
-      absolute = true;
-      path = parsed.pathname || '/';
-      query = parsed.search;
-      hash = parsed.hash;
-    } else if (!raw.startsWith('/')) {
-      path = `/${raw}`;
-    }
-  } catch {
-    return raw;
-  }
-  if (path === mount || path.startsWith(`${mount}/`)) return raw;
-  const publicPath = `${mount}${path === '/' ? '/' : path.startsWith('/') ? path : `/${path}`}`;
-  return absolute ? `${publicOrigin}${publicPath}${query}${hash}` : `${publicPath}${query}${hash}`;
-}
-
-/**
- * Radicale is mounted on loopback at `/`, while the public proxy is mounted at
- * `/dav`.  Its absolute DAV hrefs therefore need the public mount restored so
- * CalDAV clients can follow principal/home/collection links.  Restrict this
- * rewrite to XML DAV responses; calendar-data and other object bodies must
- * remain byte-for-byte untouched.
- */
-function rewriteDavXmlHrefs(req, target, body) {
-  return String(body).replace(
-    /(<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>)([\s\S]*?)(<\/(?:[A-Za-z_][\w.-]*:)?href>)/gi,
-    (_match, open, value, close) => `${open}${rewriteDavHref(req, target, value)}${close}`,
-  );
-}
-
+// Native Radicale receives the public script name and therefore expects
+// mounted hrefs in REPORT and MOVE too. Only normalize the old, unmounted
+// principal namespace; leave foreign URLs, mailto identities and other DAV
+// property values untouched.
 function rewriteDavHrefForBackend(req, value) {
   const raw = String(value || '').trim();
   if (!raw) return raw;
-  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
   const publicOrigin = `${req.protocol || 'http'}://${String(req.headers.host || 'localhost')}`;
   let path = raw;
-  let absolute = false;
   let query = '';
   let hash = '';
   try {
     if (/^https?:\/\//i.test(raw)) {
       const parsed = new URL(raw);
       if (parsed.origin !== publicOrigin) return raw;
-      absolute = true;
       path = parsed.pathname || '/';
       query = parsed.search;
       hash = parsed.hash;
@@ -118,10 +76,8 @@ function rewriteDavHrefForBackend(req, value) {
   } catch {
     return raw;
   }
-  if (path === mount) path = '/';
-  else if (path.startsWith(`${mount}/`)) path = path.slice(mount.length) || '/';
-  else if (absolute) return raw;
-  return `${path}${query}${hash}`;
+  if (!/^\/user-[1-9]\d*(?:\/|$)/.test(path)) return raw;
+  return `${DAV_MOUNT}${path}${query}${hash}`;
 }
 
 function rewriteDavXmlHrefsForBackend(req, body) {
@@ -162,11 +118,11 @@ function rewriteDavDestination(req, value) {
   }
   if (parsed.host && publicHost && parsed.host.toLowerCase() !== publicHost) return raw;
 
-  const mount = String(req.baseUrl || '/dav').replace(/\/+$/, '') || '/dav';
   let path = parsed.pathname || '/';
-  if (path === mount) path = '/';
-  else if (path.startsWith(`${mount}/`)) path = path.slice(mount.length) || '/';
-  else if (parsed.host) return raw;
+  if (/^\/user-[1-9]\d*(?:\/|$)/.test(path)) path = `${DAV_MOUNT}${path}`;
+  if (path !== DAV_MOUNT && !path.startsWith(`${DAV_MOUNT}/`)) return raw;
+  // Same-host destinations become origin-relative for the loopback Host;
+  // Radicale validates and strips the script name itself.
   return `${path}${parsed.search || ''}`;
 }
 
@@ -202,9 +158,9 @@ async function publicDavProxy(req, res) {
     if (value !== undefined) headers[name] = value;
   }
   headers.host = `127.0.0.1:${target.port}`;
-  // DAV XML hrefs may need the public `/dav` mount restored below.  Ask the
-  // loopback backend for an uncompressed representation so the proxy can
-  // rewrite XML without copying a stale Content-Encoding header.
+  // Let native Radicale generate all public hrefs and redirects. Never trust
+  // a client-supplied script name, and never regex-rewrite response object data.
+  headers['x-script-name'] = DAV_MOUNT;
   headers['accept-encoding'] = 'identity';
   if (headers.destination) headers.destination = rewriteDavDestination(req, headers.destination);
   headers['x-remote-user'] = auth.principal;
@@ -235,21 +191,9 @@ async function publicDavProxy(req, res) {
     };
     response.once('error', failResponse);
     response.once('aborted', failResponse);
-    const contentType = String(response.headers['content-type'] || '');
-    if (!/xml/i.test(contentType)) {
-      res.status(response.statusCode || 502);
-      copyResponseHeaders(response, res);
-      response.pipe(res);
-      return;
-    }
-    const chunks = [];
-    response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-    response.once('end', () => {
-      const body = rewriteDavXmlHrefs(req, target, Buffer.concat(chunks).toString('utf8'));
-      res.status(response.statusCode || 502);
-      copyResponseHeaders(response, res, { omitContentLength: true });
-      res.end(body);
-    });
+    res.status(response.statusCode || 502);
+    copyResponseHeaders(response, res);
+    response.pipe(res);
   });
   upstream.once('error', (error) => {
     if (!res.headersSent) return res.status(502).json({ error: 'CalDAV backend unavailable.', code: 502, reason: error.code || 'caldav_proxy_error' });
@@ -281,6 +225,21 @@ caldavDavRouter.use(rateLimit({
   message: { error: 'Too many CalDAV sign-in attempts. Please wait.', code: 429, reason: 'caldav_auth_rate_limited' },
 }));
 caldavDavRouter.use(publicDavProxy);
+
+// Existing Apple Calendar requests have been observed using /user-N/... even
+// after discovery at /dav/. Accept that exact namespace through the SAME
+// authentication, rate limit and native rights checks; no generic root proxy
+// and no redirect that might discard a PUT body. Responses remain canonical.
+const caldavLegacyPathRouter = express.Router({ mergeParams: true });
+caldavLegacyPathRouter.use((req, res, next) => {
+  if (!/^[1-9]\d*$/.test(String(req.params.principalId || ''))) return next('router');
+  const originalUrl = req.url;
+  req.url = `${req.baseUrl}${req.url}`;
+  return caldavDavRouter(req, res, (error) => {
+    req.url = originalUrl;
+    next(error);
+  });
+});
 
 function internalRequest(req, res, next) {
   if (!isLoopbackAddress(req.socket.remoteAddress)) return res.status(404).end();
@@ -335,5 +294,6 @@ internal.get('/rights', (req, res) => {
 export {
   caldavWellKnownRouter,
   caldavDavRouter,
+  caldavLegacyPathRouter,
   internal as caldavServerInternalRouter,
 };
